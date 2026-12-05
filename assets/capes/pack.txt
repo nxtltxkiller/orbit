@@ -1,0 +1,26 @@
+pack-swords-crimson 12 Crimson Blade
+pack-swords-ice 12 Ice Blade
+pack-swords-gold 12 Gold Blade
+pack-swords-royal 12 Royal Blade
+pack-swords-emerald 12 Emerald Blade
+pack-swords-shadow 12 Shadow Blade
+pack-toriimoon-ocean 8 Ocean Torii Moon
+pack-toriimoon-royal 8 Royal Torii Moon
+pack-toriimoon-rose 8 Rose Torii Moon
+pack-celestial-ocean 8 Ocean Celestial
+pack-celestial-royal 8 Royal Celestial
+pack-celestial-crimson 8 Crimson Celestial
+pack-celestial-emerald 8 Emerald Celestial
+pack-celestial-shadow 8 Shadow Celestial
+pack-centurion-gold 12 Centurion
+pack-ceo-gold 12 CEO
+pack-planet-royal 12 Royal Orbit Planet
+pack-planet-ocean 12 Ocean Orbit Planet
+pack-planet-crimson 12 Crimson Orbit Planet
+pack-planet-emerald 12 Emerald Orbit Planet
+pack-planet-gold 12 Gold Orbit Planet
+pack-reaper-shadow 12 Shadow Reaper
+pack-reaper-crimson 12 Crimson Reaper
+pack-reaper-emerald 12 Emerald Reaper
+pack-reaper-royal 12 Royal Reaper
+pack-reaper-ice 12 Ice Reaper

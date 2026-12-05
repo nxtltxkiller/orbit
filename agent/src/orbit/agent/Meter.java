@@ -1,0 +1,180 @@
+package orbit.agent;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * frame(): called on the render thread once per frame (RenderSystem.flipFrame).
+ * enter()/exit(): around every glfwPollEvents(), on whichever thread polls input.
+ *
+ * "Pause - pollEvents - Nms": an input poll ON THE RENDER THREAD took >= 20 ms, so the picture
+ *   froze (same threshold and wording as Lunar's detector, so both launchers compare 1:1).
+ * "[Orbit] Poll-thread pause - Nms": a slow poll on a separate input thread (e.g. with Ixeris);
+ *   frames keep rendering, so it is logged but not counted as a freeze.
+ * "[Orbit] Hitch - Nms": a whole frame took >= 50 ms while recent frames were smooth (< 20 ms
+ *   average). Time inside Minecraft's own FPS limiter (menus, AFK) is excluded.
+ * "[Orbit] FPS dips - N frames ...": at high FPS, frames that took 5x the usual time (e.g. 1 ms
+ *   frames suddenly taking 10 ms: 1000 FPS dropping to 100 on a wind charge). Summed per 5 s so a
+ *   burst is one line, with the code that was running during the slow frames.
+ * "[Orbit] Agent bench fps N": only with -Dorbit.bench=true, the frames of each full second, so a
+ *   benchmark (Submergeble's auto-tuner) gets an FPS number on OpenGL too, not just Vulkan.
+ *
+ * Lines end with " @ <code> (n/m)": a sampler thread snapshots the stalled thread every 3 ms,
+ * and the most frequent snapshot names what was running.
+ */
+public final class Meter {
+    private static volatile Thread render;      // thread that calls flipFrame (or, before that, polls)
+    private static volatile Thread poller;
+    private static volatile boolean inPoll;
+    private static volatile boolean frameHooked;
+    private static volatile long pollStartNs;
+    private static volatile long frameStartNs;
+    private static double avgFrameMs;
+    private static boolean samplerStarted;
+    private static final Map<String, Integer> pollSamples = new ConcurrentHashMap<>();
+    private static final Map<String, Integer> frameSamples = new ConcurrentHashMap<>();
+    private static final Map<String, Integer> dipSamples = new ConcurrentHashMap<>();
+    private static volatile double sampleAfterMs = 30;   // start sampling a frame once it runs this long
+    private static int dips;
+    private static double dipWorstMs;
+    private static long dipWindowNs;
+    private static final boolean BENCH = Boolean.getBoolean("orbit.bench");
+    private static int benchFrames;
+    private static long benchWindowNs;
+
+    private Meter() {}
+
+    public static void frame() {
+        if (!frameHooked) { frameHooked = true; render = Thread.currentThread(); }
+        endFrame(System.nanoTime());
+        AiFrames.frame();   // the AI's frame recorder shoots finished frames only
+        Pets.testShot();
+        Party.testShot();
+        TitleMenu.testShot();
+    }
+
+    public static void enter() {
+        long now = System.nanoTime();
+        Thread t = Thread.currentThread();
+        if (render == null) render = t;
+        if (!frameHooked && t == render) endFrame(now); // fallback: frames measured at the poll
+        poller = t;
+        pollSamples.clear();
+        pollStartNs = now;
+        inPoll = true;
+    }
+
+    public static void exit() {
+        inPoll = false;
+        long ms = (System.nanoTime() - pollStartNs) / 1_000_000L;
+        if (ms < 20) return;
+        if (Thread.currentThread() == render) System.out.println("Pause - pollEvents - " + ms + "ms" + where(pollSamples));
+        else System.out.println("[Orbit] Poll-thread pause - " + ms + "ms" + where(pollSamples));
+    }
+
+    private static synchronized void endFrame(long now) {
+        if (!samplerStarted) { samplerStarted = true; startSampler(); }
+        if (BENCH) {
+            // A gap of 2 s or more (loading, a frozen window) starts a fresh window instead of one tiny second.
+            if (benchWindowNs == 0 || now - benchWindowNs >= 2_000_000_000L) { benchWindowNs = now; benchFrames = 0; }
+            benchFrames++;
+            if (now - benchWindowNs >= 1_000_000_000L) {
+                System.out.println("[Orbit] Agent bench fps " + benchFrames);
+                benchFrames = 0; benchWindowNs = now;
+            }
+        }
+        if (frameStartNs != 0) {
+            double frameMs = (now - frameStartNs) / 1e6;
+            String at = where(frameSamples);
+            boolean limiter = at.contains("glfwWaitEventsTimeout") || at.contains("limitDisplayFPS");
+            if (!limiter) minuteFrame(now, frameMs);   // tabbed-out / menu-capped frames would fake a bad 1% low
+            if (frameMs >= 50 && avgFrameMs > 0 && avgFrameMs < 20 && !limiter) {
+                System.out.println("[Orbit] Hitch - " + Math.round(frameMs) + "ms" + at);
+            } else if (!limiter && avgFrameMs > 0 && avgFrameMs < 8 && frameMs >= Math.max(8, avgFrameMs * 5)) {
+                dips++;
+                dipWorstMs = Math.max(dipWorstMs, frameMs);
+                frameSamples.forEach((k, v) -> dipSamples.merge(k, v, Integer::sum));
+            }
+            avgFrameMs = avgFrameMs == 0 ? frameMs : avgFrameMs * 0.95 + Math.min(frameMs, 100) * 0.05;
+            // Sample a frame early enough to catch dips: at 1000 FPS a 10 ms frame is already slow.
+            sampleAfterMs = avgFrameMs < 8 ? Math.max(3, avgFrameMs * 3) : 30;
+        }
+        if (dipWindowNs == 0) dipWindowNs = now;
+        if (now - dipWindowNs >= 5_000_000_000L) {
+            if (dips >= 3) {
+                System.out.println("[Orbit] FPS dips - " + dips + " frames over " + Math.round(Math.max(8, avgFrameMs * 5))
+                        + "ms in 5s, worst " + Math.round(dipWorstMs) + "ms, normal " + String.format("%.1f", avgFrameMs) + "ms" + where(dipSamples));
+            }
+            dips = 0; dipWorstMs = 0; dipSamples.clear(); dipWindowNs = now;
+        }
+        frameSamples.clear();
+        frameStartNs = now;
+    }
+
+    // Once a minute of play: "[Orbit] fps 60s avg N, 1% low N, worst N ms" so a real session's numbers are in the log
+    // (the dip lines alone never said what normal was). A 50 us frame-time histogram gives an exact 1% low with no
+    // per-frame allocation. Frames over 250 ms (loading, alt-tab) are left out.
+    private static final int[] hist = new int[1000];   // 50 us buckets up to 50 ms; longer frames land in the last
+    private static long minuteStart, minuteFrames;
+    private static double minuteMs, minuteWorst;
+    // Last full second, for the Frame Time HUD module: average FPS and the slowest frame (limiter frames excluded).
+    static volatile int secFps; static volatile double secWorst;
+    private static long secStart; private static int secFrames; private static double secMax;
+    private static void minuteFrame(long now, double frameMs) {
+        if (frameMs > 250) return;
+        if (secStart == 0) secStart = now;
+        secFrames++; secMax = Math.max(secMax, frameMs);
+        if (now - secStart >= 1_000_000_000L) { secFps = (int) Math.round(secFrames * 1e9 / (now - secStart)); secWorst = secMax; secStart = now; secFrames = 0; secMax = 0; }
+        if (minuteStart == 0) minuteStart = now;
+        minuteFrames++; minuteMs += frameMs; minuteWorst = Math.max(minuteWorst, frameMs);
+        hist[Math.min(hist.length - 1, (int) (frameMs * 20))]++;
+        if (now - minuteStart < 60_000_000_000L) return;
+        long want = Math.max(1, minuteFrames / 100), got = 0; double sum = 0;   // the slowest 1% of frames, averaged
+        for (int i = hist.length - 1; i >= 0 && got < want; i--) { long take = Math.min(hist[i], want - got); sum += take * (i + 0.5) / 20.0; got += take; }
+        if (minuteFrames >= 1800) System.out.println(String.format("[Orbit] fps 60s avg %d, 1%% low %d, worst %.1f ms (%d frames)", Math.round(minuteFrames * 1000 / minuteMs), Math.round(1000 / (sum / got)), minuteWorst, minuteFrames));
+        java.util.Arrays.fill(hist, 0);
+        minuteStart = now; minuteFrames = 0; minuteMs = 0; minuteWorst = 0;
+    }
+
+    private static String where(Map<String, Integer> samples) {
+        String best = null;
+        int bestN = 0, total = 0;
+        for (Map.Entry<String, Integer> e : samples.entrySet()) {
+            total += e.getValue();
+            if (e.getValue() > bestN) { bestN = e.getValue(); best = e.getKey(); }
+        }
+        return best == null ? "" : " @ " + best + " (" + bestN + "/" + total + ")";
+    }
+
+    private static void startSampler() {
+        Thread t = new Thread(() -> {
+            for (;;) {
+                try { Thread.sleep(3); } catch (InterruptedException e) { return; }
+                long now = System.nanoTime();
+                Thread p = poller, r = render;
+                if (inPoll && p != null && now - pollStartNs > 12_000_000L) record(pollSamples, p.getStackTrace());
+                if (r != null && now - frameStartNs > (long) (sampleAfterMs * 1_000_000L) && !(inPoll && p == r)) record(frameSamples, r.getStackTrace());
+            }
+        }, "Orbit stutter sampler");
+        t.setDaemon(true);
+        t.setPriority(Thread.MAX_PRIORITY);
+        t.start();
+    }
+
+    // Signature = the top frames that say something: skips JDK internals, keeps up to 4 frames.
+    private static void record(Map<String, Integer> samples, StackTraceElement[] st) {
+        StringBuilder sb = new StringBuilder();
+        int kept = 0;
+        for (StackTraceElement f : st) {
+            String c = f.getClassName();
+            if (c.startsWith("java.") || c.startsWith("jdk.") || c.startsWith("sun.")) continue;
+            if (kept > 0) sb.append(" < ");
+            String simple = c.substring(c.lastIndexOf('.') + 1);
+            String pkg = c.startsWith("net.minecraft.") ? "mc." : c.startsWith("org.lwjgl.") ? "lwjgl." : c.substring(0, Math.max(0, c.lastIndexOf('.') + 1));
+            sb.append(pkg).append(simple).append('.').append(f.getMethodName());
+            if (++kept == 4) break;
+        }
+        if (kept == 0) sb.append(st.length > 0 ? st[0].toString() : "?");
+        samples.merge(sb.toString(), 1, Integer::sum);
+    }
+}

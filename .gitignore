@@ -1,0 +1,26 @@
+# build output
+dist/
+node_modules/
+agent/build/
+agent/stutter-agent.jar
+**/__pycache__/
+*.log
+
+# local dev notes and tool settings
+LOOP.md
+MODULES-AUDIT.md
+.devconfig/
+scripts/bench-sweep.json
+
+# secrets never live here (the signing key is in ~/.orbit-owner, relay keys in ~/.orbit), but just in case
+*.pem
+*.key
+.env*
+
+# Mojang's own art (panorama, block textures, Steve) and packs built from it: not ours to redistribute.
+# Copy them from your own Minecraft 1.21.11 client jar (see README).
+ui/pano/
+ui/blocks/
+ui/steve.png
+assets/packs/
+ui/dev-tex/*.png

@@ -1,0 +1,732 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://textures.minecraft.net https://cdn.modrinth.com https://mc-heads.net https://cdn.cloudflare.steamstatic.com https://shared.akamai.steamstatic.com https://cdn.akamai.steamstatic.com https://store-images.s-microsoft.com https://icons.duckduckgo.com; media-src 'self' blob: mediastream:; style-src 'self'; script-src 'self'">
+<title>Orbit</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="party.css">
+</head>
+<body data-tab="games">
+<div class="pano" id="pano" aria-hidden="true"></div>
+<div class="shade" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="brand"><img src="orbit.png" alt=""><span>ORBIT</span></div>
+  <nav class="nav">
+    <button class="tab active" data-tab="games">Games</button>
+    <button class="tab" data-tab="play">Play</button>
+    <button class="tab" data-tab="mods">Mods</button>
+    <button class="tab" data-tab="hud">HUD</button>
+    <button class="tab" data-tab="skins">Skins</button>
+    <button class="tab" data-tab="ranked">Ranked</button>
+    <button class="tab" data-tab="ai">AI</button>
+    <button class="tab" data-tab="history">Stats</button>
+    <div class="more" id="navMore">
+      <button class="tab more-btn" id="navMoreBtn" type="button" aria-haspopup="true" aria-expanded="false">More<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="more-menu" id="navMoreMenu" role="menu">
+        <button class="tab" data-tab="settings" role="menuitem">Tune</button>
+        <button class="tab" data-tab="nitro" role="menuitem">LiquidRebounce</button>
+        <button class="tab" data-tab="support" role="menuitem">Support</button>
+        <button class="tab" data-tab="console" role="menuitem">Log</button>
+        <button class="tab hidden" data-tab="admin" id="adminTab" role="menuitem">Admin</button>
+      </div>
+    </div>
+  </nav>
+  <div class="drag"></div>
+  <button class="mini-play" id="miniPlay"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>PLAY</button>
+  <div class="party-dock" id="partyDock"></div>
+  <div class="acct-wrap" id="acctWrap">
+    <button class="chip" id="acctChip" type="button" aria-haspopup="true" aria-expanded="false"><span class="chip-face" id="chipFace"></span><span class="chip-name" id="chipName"></span><svg class="chip-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <div class="acct-pop"><div class="acct" id="accountCard"></div>
+      <div class="pop-label">Renderer</div>
+      <div class="seg hero-seg" id="rendererSeg">
+        <button data-r="opengl">OpenGL<small>Sodium</small></button>
+        <button data-r="vulkan">Vulkan<small>VulkanMod</small></button>
+      </div>
+    </div>
+  </div>
+  <button class="wbtn" data-win="minimize" aria-label="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+  <button class="wbtn close" data-win="close" aria-label="Close"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+</header>
+
+<div class="scroll-progress" aria-hidden="true"></div>
+<main>
+  <!-- PLAY -->
+  <section id="page-games" class="page active">
+    <div class="gh">
+      <div class="gh-head">
+        <div><h2>Your games</h2><p id="ghSub">Everything Orbit can start. Installed games launch; the rest install from their official store.</p></div>
+        <div class="gh-tools">
+          <div class="subtabs small" id="ghFilter"><button class="active" data-f="all" type="button">All</button><button data-f="installed" type="button">Installed</button><button data-f="get" type="button">Get</button></div>
+          <input id="ghSearch" placeholder="Search games" spellcheck="false">
+        </div>
+      </div>
+      <div class="gh-status hidden" id="ghStatus"><span id="ghStatusText"></span><div class="gh-bar"><i id="ghBar"></i></div></div>
+      <div class="gh-grid" id="ghGrid"></div>
+      <div class="gh-detail hidden" id="ghDetail">
+        <div class="gh-d-hero" id="ghHero"><button class="gh-d-close" id="ghClose" type="button" title="Back (Esc)">&larr; All games</button></div>
+        <div class="gh-d-body">
+          <div class="gh-d-cover" id="ghDCover"></div>
+          <div class="gh-d-main">
+            <h2 id="ghDName"></h2>
+            <div class="gh-d-facts" id="ghDFacts"></div>
+            <div class="gh-d-actions"><button class="btn primary gh-d-go" id="ghGo" type="button"></button><span id="ghDVia" class="gh-d-via"></span></div>
+            <p class="gh-d-short" id="ghDShort"></p>
+            <div class="gh-d-desc" id="ghDDesc"></div>
+            <div class="gh-d-shots" id="ghDShots"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="page-play" class="page">
+    <div class="banner hidden" id="lunarBanner">
+      <svg viewBox="0 0 24 24" class="banner-icon"><path d="M12 3l10 18H2zM12 10v5M12 18h.01"/></svg>
+      <span><b>Lunar Client is open.</b> Its Overwolf overlay injects into every Minecraft on this PC, Orbit's too. That overlay caused your freezes.</span>
+      <button class="btn small danger" id="lunarCloseBtn">Close Lunar</button>
+    </div>
+
+    <!-- 1. home: stats left, you in the middle, launch card right -->
+    <div class="hero home">
+      <div class="home-word" id="homeWord" aria-hidden="true"></div>
+      <div class="home-left">
+        <h1 class="title">ORBIT</h1>
+        <section class="hcard hidden" id="homePlayers" aria-label="Orbit players"></section>
+        <section class="hcard hc-rank" aria-label="Ranked and last session">
+          <div class="hc-part" id="homeRanked"></div>
+          <div class="hc-part hc-split" id="homeSession"></div>
+          <div class="hc-part hc-split" id="homePlaytime"></div>
+        </section>
+      </div>
+      <div class="hero-right home-center">
+        <div class="nametag" id="nametag"></div>
+        <div class="stage" id="stage" title="Click to wave, drag to throw"></div>
+        <div class="platform"></div>
+        <div class="party-lineup" id="partyLineup" aria-label="Party"></div>
+      </div>
+      <aside class="home-launch" aria-label="Launch">
+        <div class="hl-head"><span>Join</span><button class="hl-all" id="homeAll" type="button">All servers</button></div>
+        <div class="hl-target" id="homeTarget"></div>
+        <div class="hl-recent" id="homeRecent"></div>
+        <div class="tile-hint renderer-hint hidden" id="rendererHint"></div>
+        <button class="play" id="playBtn">
+          <svg viewBox="0 0 24 24" class="play-icon"><path d="M8 5v14l11-7z"/></svg>
+          <span class="play-text"><span class="play-label" id="playText">PLAY</span><span class="play-sub" id="playSub"></span></span>
+          <kbd class="play-key" aria-hidden="true">Enter</kbd>
+        </button>
+        <div class="eyebrow"><span id="versionTag">FABRIC 1.21.11</span><span class="dot"></span><span><b id="modCount">0</b> mods</span><span class="dot"></span><span class="ok">No Overwolf</span></div>
+      </aside>
+      <button class="scroll-hint" id="scrollHint" aria-label="Scroll down"><span>Scroll</span><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+    </div>
+
+    <!-- 2. performance -->
+    <section class="band">
+      <div class="band-head">
+        <div class="kicker">Performance</div>
+        <h2>Built to kill the stutter.</h2>
+        <p>Lunar's Overwolf overlay froze your game about 72 times a minute. Orbit measures every input poll the same way, so these numbers compare one to one.</p>
+      </div>
+      <div class="stats-row">
+        <div class="stat reveal meter-card" id="meterCard"><div class="stat-num num count" id="meterBig">--</div><div class="stat-lbl">input freezes / min on Orbit <span id="meterState"></span></div></div>
+        <div class="stat reveal versus"><div class="stat-num num count">72</div><div class="stat-lbl">on Lunar with Overwolf</div></div>
+        <div class="stat reveal"><div class="stat-num num count" id="statWorst">--</div><div class="stat-lbl">worst freeze</div></div>
+        <div class="stat reveal"><div class="stat-num num count" id="statHitch">--</div><div class="stat-lbl">frame hitches / min</div></div>
+      </div>
+      <div class="chart glass reveal" id="chart">
+        <div class="chart-head"><span>Freezes per minute, last sessions</span><span class="legend"><i class="lg-bad"></i>Lunar <i class="lg-good"></i>Orbit</span></div>
+        <div class="chart-bars" id="spark"></div>
+        <div class="tile-hint" id="meterHint"></div>
+      </div>
+    </section>
+
+    <!-- 3. setup -->
+    <section class="band">
+      <div class="band-head">
+        <div class="kicker">Your setup</div>
+        <h2>Tuned for this PC.</h2>
+        <p>Ryzen 5 7600X3D, Radeon RX 7900 XT, and the RAM that's actually free. Change it here or let Auto-Optimize decide.</p>
+      </div>
+      <div class="setup-grid">
+        <div class="tile reveal">
+          <div class="tile-label">Memory <span class="tile-val num" id="ramVal"></span></div>
+          <input type="range" id="ram" min="2048" max="8192" step="256" aria-label="Memory">
+          <div class="tile-hint" id="ramHint"></div>
+          <div class="tile-hint ram-free" id="ramFree"></div>
+        </div>
+        <div class="tile reveal tune-tile">
+          <div class="tile-label">Tuning</div>
+          <div class="tune-summary" id="tuneSummary"></div>
+          <button class="btn small primary" id="tuneGo">Auto-Optimize</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. menu worlds (in-game title + multiplayer backgrounds) -->
+    <section class="band" id="worldsBand">
+      <div class="band-head">
+        <div class="kicker">Menu backgrounds</div>
+        <h2>Pick your worlds.</h2>
+        <p>Shader-rendered panoramas for the title screen and multiplayer menus, like Lunar's. Add a few and Minecraft shows a different one every launch. This launcher's world switches to match.</p>
+      </div>
+      <label class="switch-row bg-shuffle"><input type="checkbox" id="bgShuffle"><span class="switch"></span><span>Shuffle every launch<small>Off: always show the one marked "Now showing".</small></span></label>
+      <div class="world-grid" id="worldGrid"></div>
+    </section>
+
+    <!-- 5. servers: pinned while the cards slide sideways -->
+    <section class="band hband" id="serversBand">
+      <div class="hs-sticky">
+        <div class="band-head">
+          <div class="kicker">Your servers</div>
+          <h2>Jump straight in.</h2>
+          <p>Straight from your multiplayer list. Join drops you right into the server.</p>
+        </div>
+        <div class="server-track" id="serverGrid"></div>
+      </div>
+    </section>
+
+    <!-- 5. modrinth -->
+    <section class="band">
+      <div class="band-head">
+        <div class="kicker">Popular on Modrinth</div>
+        <h2>Level up your client.</h2>
+        <p>The most downloaded Fabric 1.21.11 mods you don't have yet. One click installs them with their dependencies.</p>
+      </div>
+      <div class="mr-grid" id="trendGrid"></div>
+    </section>
+
+    <div class="mega-wrap" aria-hidden="true"><div class="mega" id="mega">ORBIT</div></div>
+    <footer class="foot"><img src="orbit.png" alt=""><span id="appVersion">ORBIT</span><span class="dot"></span><span>Fabric 1.21.11</span><span class="dot"></span><span>No Overwolf. Ever.</span></footer>
+  </section>
+
+  <!-- MODS -->
+  <section id="page-mods" class="page">
+    <div class="page-head">
+      <h2>Mods <span class="count" id="modsSummary"></span></h2>
+      <div class="subtabs" id="modTabs">
+        <button class="active" data-mtab="installed">Installed</button>
+        <button data-mtab="browse">Modrinth</button>
+      </div>
+    </div>
+
+    <div class="mtab active" id="mtab-installed">
+      <div class="filterbar">
+        <input type="search" id="modSearch" placeholder="Filter installed mods">
+        <button class="btn" id="openModsBtn">Open folder</button>
+        <button class="btn" id="reimportBtn">Re-import from Lunar</button>
+      </div>
+      <p class="note" id="modsNote"></p>
+      <div class="mod-grid" id="modGrid"></div>
+    </div>
+
+    <div class="mtab" id="mtab-browse">
+      <div class="filterbar">
+        <input type="search" id="mrQuery" placeholder="Search Modrinth: sodium, zoom, pvp, fresh animations...">
+        <div class="subtabs small" id="mrTypes">
+          <button class="active" data-type="mod">Mods</button>
+          <button data-type="resourcepack">Packs</button>
+          <button data-type="shader">Shaders</button>
+        </div>
+        <select id="mrSort" aria-label="Sort">
+          <option value="relevance">Relevance</option>
+          <option value="downloads">Most downloaded</option>
+          <option value="follows">Most followed</option>
+          <option value="updated">Recently updated</option>
+          <option value="newest">Newest</option>
+        </select>
+      </div>
+      <p class="note">Only things built for Fabric 1.21.11. Required dependencies install automatically; every download is checked against Modrinth's SHA-512.</p>
+      <div class="mr-grid" id="mrGrid"></div>
+      <div class="mr-more"><button class="btn hidden" id="mrMore">Load more</button></div>
+    </div>
+  </section>
+
+
+  <!-- HUD -->
+  <section id="page-hud" class="page">
+    <div class="hud-hero">
+      <div class="eyebrow">Orbit HUD · built into the client</div>
+      <h2 class="hud-title"><span class="w">Your</span> <span class="w">screen.</span> <span class="w accent">Your</span> <span class="w accent">rules.</span></h2>
+      <p class="hud-lede">Drag a module to move it. Pull its corner to resize. Everything lands in a running game within half a second, no mod and no restart. In game, press <b>Right Shift</b> to edit it right on your screen.</p>
+      <div class="hud-actions">
+        <label class="switch-row inline"><input type="checkbox" id="hudEnabled"><span class="switch"></span><span>HUD on</span></label>
+        <div class="hud-import">
+          <select id="hudLunarProfile" aria-label="Lunar profile"></select>
+          <button class="btn" id="hudLunarBtn"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Import from Lunar</button>
+        </div>
+        <button class="btn" id="hudResetBtn">Reset</button>
+      </div>
+    </div>
+
+    <div class="hud-editor">
+      <div class="hud-stage-col">
+        <div class="hud-stage" id="hudStage">
+          <canvas id="hudCanvas" tabindex="0" aria-label="HUD layout editor"></canvas>
+        </div>
+        <div class="hud-caption"><span class="num" id="hudRes"></span><span>Drag to move · corner to scale · arrows nudge · Del hides</span></div>
+      </div>
+      <aside class="hud-side">
+        <div class="hud-props" id="hudProps"></div>
+        <div class="section-label">Modules</div>
+        <div class="hud-list" id="hudList"></div>
+      </aside>
+    </div>
+
+    <section class="band hud-gallery-band">
+      <div class="band-head">
+        <div class="eyebrow">Every module</div>
+        <h2>Pick what matters in a fight.</h2>
+        <p>Each card is drawn with Minecraft's own font and textures, exactly as it shows in game. Click one to switch it on and jump to it in the editor.</p>
+      </div>
+      <div class="hud-gallery" id="hudGallery"></div>
+    </section>
+  </section>
+
+  <!-- SKINS -->
+  <section id="page-skins" class="page">
+    <div class="sk-layout">
+      <div class="sk-main">
+        <div class="sk-hero">
+          <div class="eyebrow">Skins · straight onto your Minecraft account</div>
+          <h2 class="sk-title"><span class="w">Wear</span> <span class="w">your</span> <span class="w accent">legend.</span></h2>
+          <p class="sk-lede">Suit up as the Frost Knight, drop in a skin you made, or copy one from any player. Wear it puts it on your Microsoft account, so every server sees it the next time you join.</p>
+        </div>
+
+        <section class="band sk-band">
+          <div class="band-head">
+            <div class="kicker">Wardrobe</div>
+            <h2>Every look you own.</h2>
+            <p>Hover a skin to see its back, click it to try it on. The skin on your account is saved here the first time you open this page, so you can always switch back.</p>
+          </div>
+          <div class="sk-tools">
+            <form class="sk-steal" id="skSteal">
+              <input type="search" id="skPlayer" maxlength="16" spellcheck="false" autocomplete="off" placeholder="Copy a skin from any player's name" aria-label="Player name">
+              <button class="btn primary" id="skStealBtn" type="submit">Copy skin</button>
+            </form>
+            <button class="btn" id="skBrowse"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Upload PNG</button>
+            <button class="btn" data-open="skins">Open folder</button>
+            <input type="file" id="skFile" accept="image/png,.png" multiple hidden>
+          </div>
+          <div class="sk-grid" id="skGrid"></div>
+        </section>
+
+        <section class="band sk-band" id="skOrbitCapesBand">
+          <div class="band-head">
+            <div class="kicker">Orbit capes</div>
+            <h2>Capes only Orbit players see.</h2>
+            <p>Your Orbit cape rides inside your skin, so everyone playing on Orbit sees it on any server. Rare ones need a code from the Orbit owner. Players without Orbit see your normal cape.</p>
+          </div>
+          <form class="sk-steal sk-redeem" id="skRedeem">
+            <input type="search" id="skCode" spellcheck="false" autocomplete="off" placeholder="Got a rare cape code? Paste it here" aria-label="Cape code">
+            <button class="btn primary" type="submit">Redeem</button>
+          </form>
+          <div class="sk-capes" id="skOrbitCapes"></div>
+          <div class="band-head sk-pets-head">
+            <div class="kicker">Shoulder bunny</div>
+            <p>A bunny that rides on your shoulder, seen by every Orbit player. In game, hold <b>B</b> and scroll to pick an emote: say hi, dance, backflips, Kamehameha, a lightning aura. Everyone on Orbit sees it live. Try them on the model above.</p>
+          </div>
+          <div class="sk-pets" id="skPets"></div>
+          <div class="sk-emotes" id="skEmotes"></div>
+
+          <div class="sk-owner glass hidden" id="skOwner">
+            <div class="sk-owner-head">
+              <div><span class="sk-owner-badge">OWNER</span><b>Rare cape codes</b><small>Only on this PC: it holds the Orbit signing key. Each code works on one account.</small></div>
+              <button class="btn" id="skOwnerMine">Unlock all on my account</button>
+            </div>
+            <form class="sk-owner-grant" id="skOwnerGrant">
+              <input type="search" id="skOwnerName" maxlength="16" spellcheck="false" autocomplete="off" placeholder="Player name" aria-label="Player name" list="skOwnerNames">
+              <datalist id="skOwnerNames"></datalist>
+              <button class="btn small" type="button" id="skOwnerAll">Select all</button>
+              <button class="btn primary" type="submit" id="skOwnerGo">Gift ticked capes</button>
+            </form>
+            <div class="sk-owner-picks" id="skOwnerCape"></div>
+            <div class="sk-owner-recent" id="skOwnerRecent"></div>
+            <div class="sk-owner-list" id="skOwnerList"></div>
+          </div>
+        </section>
+
+        <section class="band sk-band hidden" id="skCapesBand">
+          <div class="band-head">
+            <div class="kicker">Capes</div>
+            <h2>Capes on your account.</h2>
+            <p>Pick one to try it on the model, then hit Wear it.</p>
+          </div>
+          <div class="sk-capes" id="skCapes"></div>
+        </section>
+      </div>
+
+      <aside class="sk-side">
+        <div class="sk-show">
+          <div class="sk-aura" id="skAura" aria-hidden="true"></div>
+          <div class="nametag" id="skNametag"></div>
+          <div class="sk-stage" id="skStage" title="Drag to spin"></div>
+          <div class="sk-pedestal" aria-hidden="true"><i></i></div>
+          <div class="sk-burst" id="skBurst" aria-hidden="true"></div>
+        </div>
+        <div class="sk-now glass">
+          <div class="sk-now-head"><input class="sk-name" id="skName" maxlength="32" spellcheck="false" aria-label="Skin name"><span class="sk-tag" id="skTag"></span></div>
+          <div class="sk-row">
+            <div class="seg sk-seg" id="skModel"><button data-v="classic">Classic</button><button data-v="slim">Slim</button></div>
+            <div class="seg sk-seg three" id="skPose"><button data-p="idle">Idle</button><button data-p="walk">Walk</button><button data-p="wave">Wave</button></div>
+          </div>
+          <div class="sk-foot">
+            <label class="switch-row compact"><input type="checkbox" id="skLayer" checked><span class="switch"></span><span>Outer layer</span></label>
+            <button class="btn small" id="skDelete">Remove</button>
+          </div>
+          <button class="sk-wear" id="skWear">
+            <svg viewBox="0 0 24 24" class="sk-wear-icon"><path d="M12 2.5l2.2 6.1 6.3.4-4.9 4 1.6 6.2L12 15.7l-5.2 3.5 1.6-6.2-4.9-4 6.3-.4z"/></svg>
+            <svg viewBox="0 0 24 24" class="sk-worn-icon"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+            <span class="play-text"><span class="play-label" id="skWearText">WEAR IT</span><span class="play-sub" id="skWearSub"></span></span>
+          </button>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- AI: the PvP bot -->
+  <section id="page-ranked" class="page">
+    <div class="rk">
+      <div class="rk-hero">
+        <span class="rk-face" id="rkFace"></span>
+        <div class="rk-who"><span class="rk-kicker">Orbit Ranked</span><b id="rkName">You</b><span id="rkRecord">0W · 0L</span></div>
+        <div class="rk-score"><b id="rkSr">1000</b><span>SR</span></div>
+        <span class="rk-badge t5" id="rkTier">LT5</span>
+        <div class="rk-kits" id="rkKits"></div>
+        <div class="rk-progress"><div class="rk-bar" id="rkBar"></div><span id="rkNext"></span><button class="btn small" id="rkRefresh">Refresh</button></div>
+      </div>
+      <div class="rk-section-head"><h3>Tier list</h3><div class="subtabs rk-view" id="rkView"><button class="active" data-view="all">All (incl. demo)</button><button data-view="verified">Verified</button></div><span id="rkBoardNote"></span></div>
+      <div class="rk-tiers" id="rkTiers"></div>
+      <div class="rk-section-head rk-all-head hidden" id="rkAllHead"><h3>Every player</h3><span id="rkAllNote"></span></div>
+      <div class="ad-players rk-all hidden" id="rkAll"></div>
+      <div class="rk-section-head"><h3>Coach</h3><span id="coachNote"></span></div>
+      <div class="coach" id="coach"></div>
+      <div class="rk-section-head"><h3>Recent rounds</h3><span>Max 6 counted rounds against the same player per day · needs 4 s and 2 hits · singleplayer never counts</span></div>
+      <div class="rk-matches" id="rkMatches"></div>
+      <p class="rk-foot">SR works like Elo: 1000 SR is LT5 and every 100 SR is one tier up, to HT1 at 1900. Beating someone stronger gains more, and a clean win gains more than a close one. How strong a non-Orbit opponent is comes from their best tier on PvPTiers, SubTiers, PvPHQ and MCPVP. Orbit players see your SR and tier next to your name in game.</p>
+    </div>
+  </section>
+
+  <section id="page-nitro" class="page">
+    <div class="sp lr">
+      <div class="lr-top">
+        <div class="lr-brand"><img src="liquidrebounce.svg" alt=""><div><h2>LiquidRebounce</h2><p>FPS, ping and smooth gaming. Every change can be undone.</p></div></div>
+        <div class="subtabs" id="lrTabs"><button class="active" data-lr="dash" type="button">Dashboard</button><button data-lr="boost" type="button">Boost</button><button data-lr="latency" type="button">Latency</button><button data-lr="network" type="button">Network</button><button data-lr="games" type="button">Games &amp; Apps</button><button data-lr="privacy" type="button">Privacy</button></div>
+      </div>
+
+      <div class="lr-pane active" id="lr-dash">
+        <div class="lr-hero glass">
+          <div><h3>Ready to boost your PC?</h3><p id="lrHeroSub">Applies every recommended tweak in one go. Windows asks for admin once.</p></div>
+          <button class="btn primary lr-big" id="lrBoostNow" type="button">Start boosting</button>
+        </div>
+        <div class="lr-checks" id="lrChecks"></div>
+        <div class="lr-tiles" id="lrTiles"></div>
+      </div>
+
+      <div class="lr-pane" id="lr-boost">
+      <div class="nx-actions">
+        <button class="btn primary" id="nxDoRec" type="button">Apply all recommended</button>
+        <button class="btn" id="nxApply" type="button">Apply ticked</button>
+        <button class="btn" id="nxUndo" type="button">Undo ticked</button>
+        <span id="nxStatus"></span>
+      </div>
+      <pre class="nx-log hidden" id="nxLog"></pre>
+      <div id="nxGroups"></div>
+      </div>
+
+      <div class="lr-pane" id="lr-latency">
+        <div class="lr-row"><button class="btn primary" id="lrPingRun" type="button">Test now</button>
+          <label class="lr-switch"><input type="checkbox" id="lrPingLive"><span></span>Live</label>
+          <form id="lrPingAdd" class="lr-add"><input id="lrPingHost" placeholder="server or IP (play.example.net)" spellcheck="false"><input id="lrPingPort" placeholder="25565" inputmode="numeric"><button class="btn" type="submit">Add</button></form></div>
+        <div id="lrPing"></div>
+        <p class="lr-note">Measured as connection time to each server, the same route your game takes. Jitter is how much it jumps between tries; loss is tries that never answered.</p>
+      </div>
+
+      <div class="lr-pane" id="lr-network">
+        <div class="lr-card glass">
+          <div class="lr-card-head"><b>DNS speed</b><span id="lrDnsCur"></span><button class="btn small" id="lrDnsRun" type="button">Test again</button></div>
+          <div id="lrDns"></div>
+          <div class="lr-row"><button class="btn small" id="lrDnsFlush" type="button">Flush DNS cache</button><button class="btn small hidden" id="lrDnsRestore" type="button">Put my old DNS back</button><span id="lrDnsMsg" class="lr-msg"></span></div>
+        </div>
+        <div class="sp-card glass nx-net">
+          <div><b>Network fix</b><small>Faster DNS (1.1.1.1 + 9.9.9.9), no Wi-Fi roaming scans, no packet coalescing, Wi-Fi at full power, no update sharing. Prints your ping before and after.</small></div>
+          <div class="nx-net-btns"><button class="btn primary" id="nxNet" type="button">Run network fix</button><button class="btn" id="nxNetUndo" type="button">Undo</button></div>
+        </div>
+      </div>
+
+      <div class="lr-pane" id="lr-games">
+        <div class="lr-card glass">
+          <div class="lr-card-head"><b>Running now</b><span id="lrRunning"></span>
+            <label class="lr-switch"><input type="checkbox" id="lrPrio"><span></span>High priority for games</label></div>
+          <p class="lr-note">While a game runs, Windows gives it the CPU first. Applies to Minecraft, Roblox, Valorant, CS2, Fortnite and your Steam / Epic games.</p>
+        </div>
+        <div class="lr-card glass">
+          <div class="lr-card-head"><b>Background apps</b><button class="btn small" id="lrApps" type="button">Scan</button><button class="btn small" id="lrAppsClose" type="button" disabled>Close ticked</button><span id="lrAppsMsg" class="lr-msg"></span></div>
+          <div id="lrAppList" class="lr-apps"></div>
+        </div>
+        <div class="lr-card glass"><div class="lr-card-head"><b>Your games</b><span id="lrGamesCount"></span></div><div id="lrGames" class="lr-games"></div></div>
+      </div>
+
+      <div class="lr-pane" id="lr-privacy">
+        <div class="lr-card glass lr-ip">
+          <div><span class="lr-k">What the internet sees</span><b id="lrIp">...</b><small id="lrIpWhere"></small></div>
+          <button class="btn small" id="lrIpRefresh" type="button">Check again</button>
+        </div>
+        <div class="lr-card glass">
+          <div class="lr-card-head"><b>Change my IP</b></div>
+          <div class="lr-opt"><div><b>Cloudflare WARP</b><small id="lrWarpSub">Routes everything through Cloudflare. Sites and games see a Cloudflare IP, your ISP sees only encrypted traffic. Free. Can add a few ms of ping.</small></div><button class="btn primary" id="lrWarp" type="button">...</button></div>
+          <div class="lr-opt"><div><b>Renew connection</b><small>Asks your router for a fresh address. You always get a new local IP; a new public IP only if your ISP gives one out. Internet drops for a few seconds.</small></div><button class="btn" id="lrRenew" type="button">Renew</button></div>
+          <div class="lr-opt"><div><b>Tor or your own VPN</b><small>Lowkey (the browser) can route through Tor or any SOCKS / HTTP proxy. Games need a system VPN like WARP.</small></div></div>
+          <p class="lr-msg" id="lrIpMsg"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="page-admin" class="page">
+    <div class="sp">
+      <div class="sp-hero glass"><span class="kicker-red">Owner only</span><h2>Admin</h2>
+        <p>Staff roles show in game next to the name, signed with your key so nobody can fake one. Downloads are GitHub's real counts.</p></div>
+      <div class="ad-stats" id="adStats"></div>
+      <h3 class="sp-head">Staff roles</h3>
+      <form class="sp-form glass ad-staff-form" id="adStaffForm">
+        <div class="sp-row"><input id="adName" maxlength="16" placeholder="Minecraft name (e.g. inwardo)" autocomplete="off">
+          <input id="adRole" maxlength="16" placeholder="Role (e.g. CEO)" autocomplete="off" list="adRoles"><button class="btn primary" type="submit">Appoint</button></div>
+        <datalist id="adRoles"><option value="CEO"><option value="Co-Owner"><option value="Admin"><option value="Mod"><option value="Dev"><option value="Helper"><option value="Partner"><option value="Media"></datalist>
+      </form>
+      <div class="sp-list" id="adStaff"></div>
+      <h3 class="sp-head hidden" id="adPlayHead">Playtime (only you see this)</h3>
+      <div class="ad-players hidden" id="adPlay"></div>
+      <h3 class="sp-head" id="adPlayersHead">Orbit players seen (last 12 h)</h3>
+      <div class="ad-players" id="adPlayers"></div>
+    </div>
+  </section>
+  <section id="page-support" class="page">
+    <div class="sp">
+      <div class="sp-hero glass">
+        <span class="kicker-red" id="spKicker">Support</span>
+        <h2 id="spTitle">Ask anything, suggest anything</h2>
+        <p id="spSub">Questions, ideas for Orbit, or something broken: it goes straight to the Orbit owner, encrypted so only they can read it. Replies show up here.</p>
+      </div>
+      <form class="sp-form glass" id="spForm">
+        <div class="sp-kinds" id="spKinds">
+          <label><input type="radio" name="spKind" value="question" checked><span>Question</span></label>
+          <label><input type="radio" name="spKind" value="idea"><span>Suggestion</span></label>
+          <label><input type="radio" name="spKind" value="bug"><span>Bug</span></label>
+        </div>
+        <textarea id="spText" maxlength="1500" placeholder="Write it here..."></textarea>
+        <div class="sp-row"><span id="spCount">0 / 1500</span><button class="btn primary" type="submit">Send</button></div>
+      </form>
+      <h3 class="sp-head" id="spListHead">Your messages</h3>
+      <div class="sp-list" id="spList"></div>
+    </div>
+  </section>
+
+
+  <section id="page-ai" class="page">
+    <div class="ai-hero">
+      <div class="eyebrow">Orbit AI · your PvP bot</div>
+      <h2 class="ai-title"><span class="w">Teach</span> <span class="w">it</span> <span class="w accent">to fight.</span></h2>
+      <p class="ai-lede">You set up the practice, it does the fighting. Every fight teaches it a little more, and the bars fill as it gets better. It only ever plays in singleplayer and on servers you list as your own.</p>
+      <div class="ai-actions">
+        <button class="play ai-go" id="aiTrain"><svg viewBox="0 0 24 24" class="play-icon"><path d="M8 5v14l11-7z"/></svg><span class="play-text"><span class="play-label" id="aiTrainText">START TRAINING</span><span class="play-sub" id="aiTrainSub">Then press F8 in your practice world</span></span></button>
+        <button class="btn danger hidden" id="aiStop">Stop training</button>
+      </div>
+      <p class="ai-note" id="aiNote"></p>
+      <ol class="ai-how">
+        <li><b>Start training</b> here. It keeps learning in the background while it runs.</li>
+        <li>In Minecraft, open a <b>singleplayer world</b> with something to fight: a PvP bot, a practice map. Stand near it.</li>
+        <li>Press <b>F8</b>. The AI takes over your player and practises on it. <b>F8</b> again gives you control back.</li>
+        <li>No training running? F8 still works: it fights with the best brain it has, so you can watch how good it got.</li>
+      </ol>
+    </div>
+
+    <div class="ai-bars">
+      <div class="ai-bar glass">
+        <div class="ai-bar-head"><span>Understanding</span><b class="num" id="aiU">0%</b></div>
+        <div class="ai-track"><i id="aiUBar"></i></div>
+        <div class="ai-bar-foot"><span class="ai-rank" id="aiRank">Clueless</span><small>Wins and how well it trades hits, over its last 100 fights.</small></div>
+      </div>
+      <div class="ai-bar glass">
+        <div class="ai-bar-head"><span>Training progress</span><b class="num" id="aiP">0%</b></div>
+        <div class="ai-track progress"><i id="aiPBar"></i></div>
+        <div class="ai-bar-foot"><span class="num" id="aiSteps">0 steps</span><small>Fighting practice toward version 1 (2 million steps).</small></div>
+      </div>
+    </div>
+    <div class="ai-stats" id="aiStats"></div>
+
+    <section class="band ai-band hidden" id="aiExamCard">
+      <div class="band-head">
+        <div class="kicker">Exam</div>
+        <h2>Report card.</h2>
+      </div>
+      <div class="ai-exam-grid">
+        <div class="ai-exam-col"><h3>Theory</h3><p class="ai-exam-sub" id="aiExamTheorySub"></p><div id="aiExamTheory"></div></div>
+        <div class="ai-exam-col"><h3>Practical</h3><p class="ai-exam-sub" id="aiExamPracSub"></p><div id="aiExamPractical"></div></div>
+      </div>
+    </section>
+
+    <section class="band ai-band">
+      <div class="band-head">
+        <div class="kicker">Videos</div>
+        <h2>Feed it videos.</h2>
+        <p>PvP clips, your own recordings, YouTube links (1.9+ sword fights work best). While he trains, he practises reading footage on his own fights; then he watches these, works out what the player pressed, and copies how they move.</p>
+      </div>
+      <div class="ai-video-tools"><button class="btn primary" id="aiAddVideos"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Add videos</button><span class="num" id="aiVidSum"></span></div>
+      <form class="ai-links" id="aiLinks" novalidate><input id="aiLinkInput" type="url" placeholder="Paste YouTube links (videos or playlists)" aria-label="YouTube links" autocomplete="off"><button class="btn" type="submit">Add links</button></form>
+      <p class="ai-vid-brain" id="aiVidBrain"></p>
+      <div class="ai-videos" id="aiVideos"></div>
+    </section>
+  </section>
+
+  <!-- TUNE -->
+  <section id="page-settings" class="page">
+    <div class="page-head">
+      <h2>Tune</h2>
+      <div class="subtabs" id="subtabs">
+        <button class="active" data-sub="perf">FPS Boost</button>
+        <button data-sub="video">Video</button>
+        <button data-sub="launcher">Launcher</button>
+      </div>
+    </div>
+
+    <div class="sub active" id="sub-perf">
+      <button class="auto-card" id="autoBtn">
+        <span class="auto-text">
+          <span class="auto-kicker">Recommended · 5 questions</span>
+          <span class="auto-title">Auto-Optimize</span>
+          <span class="auto-desc">You pick render and simulation distance. Orbit tunes the rest for the highest, smoothest frame rate: video settings, Sodium and VulkanMod internals, RAM, garbage collector and CPU priority.</span>
+          <span class="auto-status" id="autoStatus"></span>
+        </span>
+        <span class="auto-go">Start<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      </button>
+      <div class="section-label">Presets</div>
+      <div class="presets" id="presets">
+        <button class="preset" data-preset="lowend"><span class="p-name">Low-end</span><span class="p-tag">Weak PCs</span><span class="p-desc">4 chunks, everything fancy off, and Lite mode: static capes, no cape physics or aura particles.</span></button>
+        <button class="preset" data-preset="competitive"><span class="p-name">Competitive</span><span class="p-tag">Max FPS</span><span class="p-desc">6 chunks. No clouds, shadows, smooth lighting or mipmaps. Minimal particles, instant chunks.</span></button>
+        <button class="preset" data-preset="balanced"><span class="p-name">Balanced</span><span class="p-tag">Smooth + clean</span><span class="p-desc">10 chunks, fast clouds, smooth lighting, fewer particles.</span></button>
+        <button class="preset" data-preset="quality"><span class="p-name">Quality</span><span class="p-tag">Looks best</span><span class="p-desc">16 chunks, fancy clouds, shadows, full particles.</span></button>
+      </div>
+      <div class="section-label">System</div>
+      <div class="form">
+        <label class="switch-row"><input type="checkbox" id="highPriority"><span class="switch"></span><span>High CPU priority<small>Windows runs Minecraft ahead of Discord, browsers and background apps.</small></span></label>
+        <label class="switch-row" id="fsrModRow"><input type="checkbox" id="fsrMod"><span class="switch"></span><span>FSR upscaling + frame generation<small>AMD FidelityFX (FSR 1-4, FSR 3 frame generation) through the FSR Reloaded mod, installed when you switch it on and set up in game. Renders the world at a lower resolution and sharpens it back; frame generation adds frames for a little input delay. Biggest gain when the GPU is the limit (1440p/4K, shaders, far render distance). Off is best for PvP.</small></span></label>
+        <label class="switch-row" id="fsrRow"><input type="checkbox" id="fsr"><span class="switch"></span><span>FSR upscaling (Performance)<small>Linux: renders at half resolution and upscales with AMD FSR. More FPS when the GPU is the limit (shaders), a little more input delay. Off is best for PvP.</small></span></label>
+        <label class="switch-row"><input type="checkbox" id="zgc"><span class="switch"></span><span>Low-pause garbage collector (ZGC)<small>Java memory clean-ups drop from tens of ms to under 1 ms. Uses a little more RAM.</small></span></label>
+      </div>
+      <div class="section-label">This PC</div>
+      <div class="pc-card glass">
+        <p class="pc-intro">Windows settings that cost Minecraft frames. Orbit only changes them when you say so, needs no admin rights, and remembers the old values.</p>
+        <div class="pc-list" id="pcList"></div>
+        <div class="row-buttons">
+          <button class="btn primary" id="pcApplyBtn">Optimize this PC</button>
+          <button class="btn" id="pcUndoBtn">Undo Orbit's changes</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sub" id="sub-video">
+      <p class="note">Saved straight into the game's options. Close Minecraft first: it rewrites them when it exits.</p>
+      <div class="video-grid" id="videoGrid"></div>
+    </div>
+
+    <div class="sub" id="sub-launcher">
+      <div class="form">
+        <div class="field upd-row"><span>Updates</span>
+          <div class="upd-line"><button class="btn primary" id="updNow" type="button">Check for update</button><span id="updMsg"></span></div>
+          <div class="upd-line"><input id="updKey" type="password" spellcheck="false" autocomplete="off" placeholder="Update key (github_pat_...) - only if Orbit's owner gave you one"><button class="btn" id="updKeySave" type="button">Save key</button></div>
+          <small id="updKeyHint">Orbit updates itself on start. If the owner made updates private, paste the key they sent you once.</small></div>
+        <div class="field upd-row"><span>Modpack version</span>
+          <div class="upd-line"><select id="mcVersion" aria-label="Minecraft version"></select><select id="loaderVersion" aria-label="Fabric loader version"></select><span id="verMsg"></span></div>
+          <small id="verHint">Same modpack, same mods. Loader on Auto updates itself when you press Play. Changing Minecraft fetches your mods for that version from Modrinth; switching back brings your old set back untouched.</small></div>
+        <div class="field upd-row"><span>Your setup</span>
+          <div class="upd-line"><button class="btn" id="startFresh" type="button">Start fresh…</button><span id="packMsg"></span></div>
+          <small>Keep NTx's mods and settings, keep only his mods, or start clean with Orbit's performance mods. Nothing is deleted: removed files go to .orbit/fresh-backups.</small></div>
+        <label class="field"><span>Cracked name</span><input id="offlineName" maxlength="16" spellcheck="false" placeholder="Player"><small>For Cracked mode: singleplayer and cracked (offline-mode) servers such as your own. Premium servers need the Microsoft login.</small></label>
+        <label class="field"><span>Java</span><input id="javaPath" spellcheck="false"><small id="javaHint">Leave empty to auto-detect Java 21.</small></label>
+        <label class="field"><span>Extra JVM arguments</span><input id="extraJvmArgs" spellcheck="false" placeholder="-Dsome.flag=true"></label>
+        <label class="switch-row"><input type="checkbox" id="stutterMeter"><span class="switch"></span><span>Stutter meter<small>Times every input poll inside the game. Costs nothing measurable.</small></span></label>
+        <label class="switch-row"><input type="checkbox" id="hideWhilePlaying"><span class="switch"></span><span>Close launcher while playing<small>Frees the launcher's RAM for the game; it comes back with your stats when you quit.</small></span></label>
+        <label class="switch-row"><input type="checkbox" id="boostAsk"><span class="switch"></span><span>Close background apps before playing<small>Each time you press Play, Orbit lists apps using RAM, CPU or GPU and closes the ones you tick.</small></span></label>
+        <label class="switch-row"><input type="checkbox" id="menuFont"><span class="switch"></span><span>Smooth menu font<small>Button text in Poppins, tinted to your menu background. Chat and HUD keep Minecraft's font.</small></span></label>
+        <label class="switch-row"><input type="checkbox" id="reduceMotion"><span class="switch"></span><span>Reduce motion<small>Turns off the spinning world, scroll effects and animations in this launcher.</small></span></label>
+        <div class="row-buttons">
+          <button class="btn" data-open="instance">Game folder</button>
+          <button class="btn" data-open="logs">Logs</button>
+          <button class="btn" data-open="crash">Crash reports</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STATS -->
+  <section id="page-history" class="page">
+    <div class="page-head"><h2>Stats</h2></div>
+    <p class="note">Measured the way Lunar's own pause detector does it: one freeze = one mouse/keyboard poll that took 20 ms or longer, counted once you join a world or server.</p>
+    <div class="history" id="historyList"></div>
+  </section>
+
+  <!-- LOG -->
+  <section id="page-console" class="page">
+    <div class="page-head"><h2>Log</h2><button class="btn" id="clearLogBtn">Clear</button></div>
+    <pre class="log" id="log"></pre>
+  </section>
+</main>
+
+<div class="modal hidden" id="modal">
+  <div class="modal-card">
+    <h3 id="modalTitle"></h3>
+    <p id="modalText"></p>
+    <div class="modal-buttons" id="modalButtons"></div>
+  </div>
+</div>
+<div class="modal hidden" id="boostModal">
+  <div class="modal-card boost-modal">
+    <h3>Close background apps before playing?</h3>
+    <p id="boostText">These are using RAM, CPU or GPU that Minecraft could have. Ticked ones are safe to close; unticked ones you probably use. Unsaved work in closed apps is lost.</p>
+    <div class="boost-list" id="boostList"></div>
+    <div class="boost-foot"><span id="boostSum"></span><label class="switch-row compact"><input type="checkbox" id="boostAskAgain"><span class="switch"></span><span>Ask before every launch</span></label></div>
+    <div class="modal-buttons"><button class="btn" id="boostCancel">Cancel</button><button class="btn" id="boostSkip">Just play</button><button class="btn primary" id="boostGo">Close &amp; play</button></div>
+  </div>
+</div>
+<div class="modal hidden" id="pcModal">
+  <div class="modal-card pc-modal">
+    <h3>Make this PC faster for Minecraft?</h3>
+    <p id="pcModalText"></p>
+    <div class="pc-choices" id="pcChoices"></div>
+    <div class="modal-buttons"><button class="btn" id="pcLater">Not now</button><button class="btn primary" id="pcOk">Optimize</button></div>
+  </div>
+</div>
+<div class="modal hidden" id="wizard">
+  <div class="modal-card wizard">
+    <div class="wiz-progress" id="wizBar"></div>
+    <div class="wiz-step" id="wizStep"></div>
+    <h3 id="wizTitle"></h3>
+    <p id="wizText"></p>
+    <div class="wiz-body" id="wizBody"></div>
+    <div class="modal-buttons"><button class="btn" id="wizBack">Back</button><button class="btn primary" id="wizNext">Next</button></div>
+  </div>
+</div>
+<div class="sk-drop" id="skDrop" aria-hidden="true"><div><svg viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg><b>Drop to add to your wardrobe</b><span>Minecraft skins: 64 × 64 PNG</span></div></div>
+<div id="toasts"></div>
+<script src="scene.js"></script>
+<script src="dev-mock.js"></script>
+<script src="mod-warnings.js"></script>
+<script src="app.js"></script>
+<script src="home.js"></script>
+<script src="party.js"></script>
+<script src="hud-editor.js"></script>
+<script src="skins.js"></script>
+<script src="ai-page.js"></script>
+<script src="ranked.js"></script>
+<script src="support.js"></script>
+<script src="admin.js"></script>
+<script src="update.js"></script>
+<script src="nitro.js"></script>
+<script src="rebounce.js"></script>
+<script src="games.js"></script>
+<script src="scroll-fx.js"></script>
+<script src="rail.js"></script>
+<script src="page-fx.js"></script>
+<script src="tab-rail.js"></script>
+<script src="pc-report.js"></script>
+</body>
+</html>

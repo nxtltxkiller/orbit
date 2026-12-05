@@ -1,0 +1,10 @@
+﻿{
+  "name": "orbit",
+  "productName": "Orbit",
+  "version": "1.3.5",
+  "description": "Lunar-style Minecraft launcher without Overwolf: your Lunar mods on clean Fabric, an OpenGL/Vulkan switch, Auto-Optimize and a built-in stutter meter.",
+  "main": "src/main.js",
+  "private": true,
+  "author": "Orbit",
+  "license": "UNLICENSED"
+}
