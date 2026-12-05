@@ -34,7 +34,7 @@ public final class Join {
     /** Every HUD frame: once the card has gone and the world is drawing, a short bright fade-in. */
     static void reveal(Object ctx, int W, int H) {
         long now = System.currentTimeMillis();
-        if (lastFrame > 0 && revealAt < lastFrame && now - lastFrame < 600) revealAt = now;
+        if (lastFrame > 0 && revealAt < lastFrame && now - lastFrame < 600) { revealAt = now; TitleMenu.landed(); }
         if (revealAt == 0) return;
         float t = (now - revealAt) / 260f;   // near-cut into the world, as OneClient does: a short dark fade
         if (t >= 1) return;

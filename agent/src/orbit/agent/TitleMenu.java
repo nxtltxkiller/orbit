@@ -54,7 +54,7 @@ public final class TitleMenu {
             if (!(Hud.ready() ? Hud.b("menu", "orbit", true) : Perf.boot("menu", "orbit", true))) return screen;
             if (!ready) init(c.getClassLoader());
             opened = System.currentTimeMillis();
-            leaving = 0; pending = null;
+            leaving = 0; pending = null; fly = 0;
             bx = Float.NaN; dragging = false;
             social = false;
             loadLists();
@@ -224,6 +224,7 @@ public final class TitleMenu {
             // and the join card comes up out of the white (Join)
             float lt = leaving > 0 ? Math.min(1f, (now - leaving) / 760f) : 0;
             float uiFade = Math.min(1f, lt / 0.36f), wash = Math.max(0f, (lt - 0.22f) / 0.78f);
+            fly = lt * lt;   // the camera is thrown up and in (panoPitch/panoYaw/panoFov, via the CubeMapRenderer hook)
             if (wash > 0.05f) try { Refl.method(ctx, "method_71278").invoke(ctx); } catch (Throwable ignored) {}
             Ui.alpha = fade * (1 - uiFade);
             Ui.push(W / 2f, H / 2f, 1 - 0.03f * uiFade);
@@ -254,6 +255,12 @@ public final class TitleMenu {
             try { classicOnce = true; setScreen.invoke(mc(), titleClass.getConstructor().newInstance()); } catch (Throwable ignored) {}
         } finally { Cost.end("title menu", c0); }
     }
+    // ---- join fly-in: while Play's transition runs, the panorama camera tilts up toward the sky, swings and dollies in
+    private static volatile float fly;
+    static void landed() { fly = 0; }
+    public static float panoPitch(float p) { return fly <= 0 ? p : p - 38f * fly; }
+    public static float panoYaw(float y) { return fly <= 0 ? y : y + 24f * fly; }
+    public static float panoFov(float f) { return fly <= 0 ? f : f - 52f * fly; }
     private static float ease(float t) { return 1 - (float) Math.pow(1 - t, 3); }
     private static int hitAt(double x, double y) {
         int found = -1;
@@ -461,7 +468,8 @@ public final class TitleMenu {
             if (!still) { yaw *= 0.3f; pitch *= 0.3f; }
             turn += ((walkDir == 0 ? 0f : -walkDir * 90f) - turn) * (1 - (float) Math.exp(-dt / 0.12f));   // face the way it walks
             try {
-                drawModel(ctx, cx, cy, size, yaw * 20f + turn, yaw * 20f, pitch * 20f, now, ROLL_SIGN * theta, limbPhase, limbAmp);
+                float fs = 1 - 0.5f * fly;   // the camera rising away from you
+                drawModel(ctx, cx, cy + fly * size * 0.7f, size * fs, yaw * 20f + turn, yaw * 20f, pitch * 20f, now, ROLL_SIGN * theta, limbPhase, limbAmp);
             } catch (Throwable t) { modelOff = true; System.out.println("[Orbit] title menu: player model off: " + t); }
         }
         if (dragging || !still) hit(cx - size * 0.6f, cy - size * 0.9f, cx + size * 0.6f, cy + size * 0.9f, H_MODEL);

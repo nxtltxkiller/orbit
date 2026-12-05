@@ -97,6 +97,7 @@ public final class StutterAgent {
                 final boolean connectS = splashLook && "net/minecraft/class_412".equals(name);     // ConnectScreen
                 final boolean messageS = splashLook && "net/minecraft/class_424".equals(name);     // MessageScreen
                 final boolean hitboxR = "net/minecraft/class_12155".equals(name);   // the F3+B hitbox debug renderer
+                final boolean cubeMap = splashLook && "net/minecraft/class_751".equals(name);   // CubeMapRenderer: the menu panorama (join fly-in)
                 final boolean saves = LEVEL_STORAGE.equals(name);
                 final boolean widget = CLICKABLE_WIDGET.equals(name);
                 final boolean hud = IN_GAME_HUD.equals(name), mouse = MOUSE.equals(name), keyboard = KEYBOARD.equals(name);
@@ -107,7 +108,7 @@ public final class StutterAgent {
                 final boolean screen = SCREEN.equals(name);
                 final boolean overlay = OVERLAY.equals(name), ctxBar = CONTEXT_BAR.equals(name);
                 final boolean worldR = "net/minecraft/class_761".equals(name), stack = "net/minecraft/class_1799".equals(name), boss = "net/minecraft/class_337".equals(name), chatScreen = "net/minecraft/class_408".equals(name), itemR = "net/minecraft/class_916".equals(name), drawCtx = "net/minecraft/class_332".equals(name), label = "net/minecraft/class_11689$class_12050".equals(name);
-                if (!label && !drawCtx && !itemR && !worldR && !stack && !boss && !chatScreen && !overlay && !ctxBar && !splash && !levelLoad && !connectS && !messageS && !hitboxR && !limiter && !screen && !glfw && !render && !saves && !widget && !hud && !mouse && !keyboard && !skins && !tab && !ticks && !attacks && !net && !conn && !shoulder && !living && !capeFeature && !playerModel && !held && !nametag && !elytra && !tabHud && !chatHud) return null;
+                if (!label && !drawCtx && !itemR && !worldR && !stack && !boss && !chatScreen && !overlay && !ctxBar && !splash && !levelLoad && !connectS && !messageS && !hitboxR && !cubeMap && !limiter && !screen && !glfw && !render && !saves && !widget && !hud && !mouse && !keyboard && !skins && !tab && !ticks && !attacks && !net && !conn && !shoulder && !living && !capeFeature && !playerModel && !held && !nametag && !elytra && !tabHud && !chatHud) return null;
                 try {
                     ClassReader reader = new ClassReader(bytes);
                     ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
@@ -174,6 +175,26 @@ public final class StutterAgent {
                                             super.visitVarInsn(Opcodes.ASTORE, 1);
                                         }
                                         super.visitFieldInsn(op, owner, name, fdesc);
+                                    }
+                                };
+                            }
+                            if (cubeMap && "method_3156".equals(method) && "(Lnet/minecraft/class_310;FF)V".equals(desc)) {
+                                return new MethodVisitor(Opcodes.ASM9, mv) {
+                                    @Override
+                                    public void visitCode() {   // the camera's pitch and yaw go through TitleMenu (Play flies the camera up into the sky)
+                                        super.visitCode();
+                                        super.visitVarInsn(Opcodes.FLOAD, 2);
+                                        super.visitMethodInsn(Opcodes.INVOKESTATIC, "orbit/agent/TitleMenu", "panoPitch", "(F)F", false);
+                                        super.visitVarInsn(Opcodes.FSTORE, 2);
+                                        super.visitVarInsn(Opcodes.FLOAD, 3);
+                                        super.visitMethodInsn(Opcodes.INVOKESTATIC, "orbit/agent/TitleMenu", "panoYaw", "(F)F", false);
+                                        super.visitVarInsn(Opcodes.FSTORE, 3);
+                                    }
+                                    @Override
+                                    public void visitMethodInsn(int op, String owner, String m, String d, boolean itf) {
+                                        if ("net/minecraft/class_11279".equals(owner) && "method_71095".equals(m) && "(IIF)Lcom/mojang/blaze3d/buffers/GpuBufferSlice;".equals(d))
+                                            super.visitMethodInsn(Opcodes.INVOKESTATIC, "orbit/agent/TitleMenu", "panoFov", "(F)F", false);   // and its field of view narrows: a dolly in
+                                        super.visitMethodInsn(op, owner, m, d, itf);
                                     }
                                 };
                             }
@@ -743,7 +764,7 @@ public final class StutterAgent {
                             return mv;
                         }
                     }, ClassReader.EXPAND_FRAMES);   // AdviceAdapter needs expanded frames (Ixeris adds branches to GLFW)
-                    System.out.println(label ? "[Orbit] nametag style hooked into labels" : drawCtx ? "[Orbit] scrollable tooltips hooked into DrawContext" : itemR ? "[Orbit] item physics hooked into ItemEntityRenderer" : worldR ? "[Orbit] block outline hooked into WorldRenderer" : stack ? "[Orbit] shiny pots hooked into ItemStack" : boss ? "[Orbit] boss bar editor hooked" : chatScreen ? "[Orbit] .orbit commands hooked into ChatScreen" : hitboxR ? "[Orbit] hitbox filter hooked" : levelLoad || connectS || messageS ? "[Orbit] join card hooked into " + name : splash ? "[Orbit] loading screen hooked into SplashOverlay" + (splashLook ? "" : " (Minecraft's look)")
+                    System.out.println(label ? "[Orbit] nametag style hooked into labels" : drawCtx ? "[Orbit] scrollable tooltips hooked into DrawContext" : itemR ? "[Orbit] item physics hooked into ItemEntityRenderer" : worldR ? "[Orbit] block outline hooked into WorldRenderer" : stack ? "[Orbit] shiny pots hooked into ItemStack" : boss ? "[Orbit] boss bar editor hooked" : chatScreen ? "[Orbit] .orbit commands hooked into ChatScreen" : hitboxR ? "[Orbit] hitbox filter hooked" : cubeMap ? "[Orbit] panorama fly-in hooked" : levelLoad || connectS || messageS ? "[Orbit] join card hooked into " + name : splash ? "[Orbit] loading screen hooked into SplashOverlay" + (splashLook ? "" : " (Minecraft's look)")
                             : limiter ? "[Orbit] FPS caps hooked into InactivityFpsLimiter"
                             : render ? "[Orbit] frame meter / precise limiter hooked into RenderSystem"
                             : saves ? "[Orbit] world folders: junction-safe paths enabled"
