@@ -22,11 +22,14 @@ pub(crate) struct Pre {
     started: bool,
 }
 
-fn set_state(app: &App, s: State) { app.shared.lock().unwrap().state = s; }
+fn set_state(app: &App, s: State) {
+    let mut sh = app.shared.lock().unwrap();
+    sh.state = if s == State::Idle && sh.games.count() > 0 { State::Running } else { s }; // other games still run
+}
 
 /// The Play button (and Enter, the explore Join buttons, following the party leader).
 pub(crate) fn press(app: &mut App, ctx: &egui::Context) {
-    if app.busy() || app.state::<Pre>().step != Step::Idle { return; }
+    if !app.can_play() || app.state::<Pre>().step != Step::Idle { return; }
     super::super::party::on_play(app);
     if !pack::owner_pc() && !app.settings["packChoice"].is_object() { app.state::<Pre>().step = Step::Pack; return; }
     boost(app, ctx);
@@ -77,7 +80,7 @@ fn modal(app: &mut App, ctx: &egui::Context) {
         ui.add(egui::Label::new(RichText::new("These are using RAM, CPU or GPU that Minecraft could have. Ticked ones are safe to close; unticked ones you probably use. Unsaved work in closed apps is lost.").color(MUTED)).wrap());
         ui.add_space(10.0);
         egui::ScrollArea::vertical().max_height(h).auto_shrink([false, true]).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.spacing_mut().item_spacing.y = 6.0;
             for (i, x) in st.list.iter().enumerate() {
                 // measure first: the row grows with its text (Segoe UI's line height made fixed 46 px rows overlap)
                 let w = ui.available_width() - 6.0;
@@ -87,13 +90,14 @@ fn modal(app: &mut App, ctx: &egui::Context) {
                 let name = if x.title.is_empty() { x.name.clone() } else { x.title.clone() };
                 let ng = ui.painter().layout(name, FontId::proportional(13.0), TEXT, maxw);
                 let wg = ui.painter().layout(x.why.clone(), FontId::proportional(11.5), DIM, maxw);
-                let rh = (10.0 + ng.size().y + 2.0 + wg.size().y + 10.0).max(48.0);
+                let rh = (12.0 + ng.size().y + 2.0 + wg.size().y + 12.0).max(54.0); // 12 px padding top and bottom
                 let (r, resp) = ui.allocate_exact_size(vec2(w, rh), Sense::click());
                 let p = ui.painter().clone();
                 p.rect_filled(r, CornerRadius::same(10), Color32::from_white_alpha(if resp.hovered() { 20 } else { 10 }));
                 if x.recommended { p.rect_filled(Rect::from_min_size(r.min + vec2(0.0, 6.0), vec2(2.0, r.height() - 12.0)), CornerRadius::same(1), ACCENT); }
                 let mut on = st.ticks[i];
-                let b = ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(r.left() + 10.0, r.center().y - 9.0), vec2(18.0, 18.0))), |ui| tools_check(ui, &mut on, true)).inner;
+                // a child ui that doesn't move the list's cursor (scope_builder did: rows overlapped)
+                let b = tools_check(&mut ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(r.left() + 10.0, r.center().y - 9.0), vec2(18.0, 18.0)))), &mut on, true);
                 if resp.clicked() && !b { on = !on; }
                 st.ticks[i] = on;
                 let tx = r.left() + 40.0;

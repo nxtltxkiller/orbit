@@ -1431,3 +1431,6 @@ fn owner_panel(app: &mut App, ui: &mut egui::Ui, w: f32) {
         if let Some(c) = copy { ctx.copy_text(c); app.toast("Code copied."); }
     });
 }
+
+/// Another account became active: start over next time this page shows.
+pub(crate) fn forget(app: &mut App) { app.states.remove(&std::any::TypeId::of::<St>()); }

@@ -1,11 +1,13 @@
 // Orbit, native: one Rust exe, GPU-drawn UI (egui), no browser. Reads and writes the same ~/.orbit
 // data as the node/Edge Orbit (settings.json, account.bin, instance\), so either can launch the game.
 #![windows_subsystem = "windows"]
+mod accounts;
 mod auth;
 mod kit;
 mod install;
 mod launch;
 mod media;
+mod multi;
 mod modcheck;
 mod mods;
 mod net;
@@ -44,6 +46,8 @@ struct Shared {
     skin: Option<(image::RgbaImage, bool)>, // decoded skin waiting for upload, slim?
     panos: Vec<egui::ColorImage>,
     pings: HashMap<String, Option<i64>>,
+    games: multi::Games,      // the games this process runs (several at once: multi.rs)
+    finished: Vec<(Value, i32, String, i64)>, // ended games for settings: report, exit code, day, start ms
 }
 
 
@@ -58,6 +62,7 @@ struct App {
     search: String,
     icons: HashMap<String, Option<Arc<[u8]>>>,
     panos: Vec<egui::TextureHandle>,
+    pano_px: Vec<egui::ColorImage>, // small CPU copies of the panorama faces (what is under a thrown player)
     skin_tex: Option<(egui::TextureHandle, egui::TextureHandle, bool, bool)>, // skin, face, slim, legacy
     servers: Vec<servers::Server>,
     ranked: Value,
@@ -72,6 +77,7 @@ struct App {
     more_anchor: f32,
     states: HashMap<std::any::TypeId, Box<dyn std::any::Any>>, // per-page state, see App::state
     owner_pc: bool,
+    acct_seen: Option<String>, // the account id the UI last set up for (skin, pages); None = not yet
 }
 
 const PANOS: [&[u8]; 4] = [
@@ -116,6 +122,8 @@ fn tasklist_has(args: &[&str], needle: &str) -> bool {
         .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains(&needle.to_lowercase())).unwrap_or(false)
 }
 
+fn pid_alive(pid: u32) -> bool { tasklist_has(&["/FI", &format!("PID eq {pid}")], &format!("\"{pid}\"")) }
+
 fn push_log(sh: &Mutex<Shared>, line: String) {
     let mut s = sh.lock().unwrap();
     if s.log.len() >= 4000 { s.log.pop_front(); }
@@ -131,6 +139,20 @@ fn refresh_mods(paths: Arc<launch::Paths>, sh: Arc<Mutex<Shared>>, renderer: Str
         s.mods = Some(list);
         s.mods_busy = false;
         ctx.request_repaint();
+    });
+}
+
+/// The account's skin (or Steve) into Shared.skin, off the UI thread. Runs at start and whenever the account changes.
+fn load_skin(sh: Arc<Mutex<Shared>>, data: PathBuf, account: Option<Value>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        let slim = account.as_ref().is_some_and(|a| a["profile"]["slim"] == true);
+        let cache = data.join("native-skin.png"); // ponytail: one cache file; offline, a switched account shows the last fetched skin
+        let url = account.as_ref().and_then(|a| a["profile"]["skinUrl"].as_str().map(str::to_string));
+        let fetched = url.and_then(|u| ureq::AgentBuilder::new().tls_connector(Arc::new(native_tls::TlsConnector::new().ok()?)).timeout(Duration::from_secs(8)).build()
+            .get(&u).call().ok().and_then(|r| { let mut b = Vec::new(); std::io::Read::read_to_end(&mut r.into_reader(), &mut b).ok()?; Some(b) }));
+        if let Some(b) = &fetched { let _ = std::fs::write(&cache, b); }
+        let bytes = fetched.or_else(|| std::fs::read(&cache).ok().filter(|_| account.is_some())).unwrap_or_else(|| STEVE.to_vec());
+        if let Some(img) = decode_skin(&bytes).or_else(|| decode_skin(STEVE)) { sh.lock().unwrap().skin = Some((img, slim)); ctx.request_repaint(); }
     });
 }
 
@@ -208,7 +230,19 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
             return Err("Lunar Client is open. Its Overwolf overlay injects into every Minecraft on this PC, Orbit's too (that caused your freezes). Close Lunar, then press Play.".into());
         }
         if let Some(prep) = alt.as_mut().and_then(|a| a.1.take()) { prep(&|t: &str| set(State::Busy(t.to_string())))?; }
-        let (renderer, expected) = match alt { None => prepare_main(&paths, &settings, &sh, &ctx)?, Some(_) => (settings["renderer"].as_str().unwrap_or("opengl").to_string(), vec![]) };
+        // Another game already plays Orbit's instance (this Orbit or one opened after the window closed): it shares
+        // the mods and packs as they are, nothing in the instance is rewritten under it.
+        let shared_inst = alt.is_none() && (sh.lock().unwrap().games.main_running() || !multi::marked_alive(&paths.data, pid_alive).is_empty());
+        let (renderer, expected) = match alt {
+            None if shared_inst => {
+                if settings["allowMulti"] == false { return Err("Minecraft is already running. Turn on Tune > Launcher > Allow more than one game to start another.".into()); }
+                push_log(&sh, "[Orbit] another game is using Orbit's instance: starting with its mods as they are".into());
+                let list = mods::apply_renderer(&paths.mods(), &paths.instance, settings["renderer"].as_str().unwrap_or("opengl"), settings["overrides"].as_object().unwrap_or(&Default::default()), false);
+                (settings["renderer"].as_str().unwrap_or("opengl").to_string(), list.iter().filter(|m| m.enabled).map(|m| m.info.id.to_lowercase()).collect())
+            }
+            None => prepare_main(&paths, &settings, &sh, &ctx)?,
+            Some(_) => (settings["renderer"].as_str().unwrap_or("opengl").to_string(), vec![]),
+        };
 
         let account = if offline {
             let mut name: String = settings["offlineName"].as_str().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(16).collect();
@@ -228,7 +262,7 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
             sh.lock().unwrap().settings_patch.push(("clientId".into(), settings["clientId"].clone()));
         }
         // The Wardrobe's Capes tab in game reads which rare capes this account unlocked.
-        if alt.is_none() {
+        if alt.is_none() && !shared_inst {
         let cfg = paths.instance.join("config\\orbit");
         let _ = std::fs::create_dir_all(&cfg);
         let codes: String = settings["capeCodes"].as_object().map(|m| m.iter().map(|(k, v)| format!("{k}={}\n", v.as_str().unwrap_or(""))).collect()).unwrap_or_default();
@@ -236,7 +270,7 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
         }
 
         // menu background pack + effects pack for this launch (pages/play/panoramas.rs), main game only
-        if alt.is_none() {
+        if alt.is_none() && !shared_inst {
             if let Some(bg) = pages::prepare_menu_background(&settings, &paths) {
                 settings["bgCurrent"] = bg.clone().into();
                 sh.lock().unwrap().settings_patch.push(("bgCurrent".into(), bg.into()));
@@ -255,11 +289,16 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .spawn().map_err(|e| format!("Failed to start Java: {e}"))?;
         if settings["highPriority"] != false { sys::high_priority(&child); }
-        media::start(&paths.data); // Now Playing / music keys in game
+        let game = sh.lock().unwrap().games.begin(&account.name, alt.is_none());
+        let pid = child.id();
+        if game.main { multi::mark(&paths.data, pid); }
+        // Now Playing / music keys in game: one loop for all games (another Orbit process with a game keeps its own)
+        let first = sh.lock().unwrap().games.count() == 1 && !multi::marked_alive(&paths.data, pid_alive).iter().any(|p| *p != pid);
+        if first { media::start(&paths.data); }
         let logs = paths.data.join("logs");
         let _ = std::fs::create_dir_all(&logs);
-        let cur = logs.join("game-latest.log");
-        let _ = std::fs::rename(&cur, logs.join("game-previous.log"));
+        let cur = logs.join(multi::log_name(game.slot));
+        if game.slot == 0 { let _ = std::fs::rename(&cur, logs.join("game-previous.log")); }
         let file = Arc::new(Mutex::new(std::fs::File::create(&cur).ok()));
         let errors = Arc::new(Mutex::new(VecDeque::<String>::new()));
         let sess = Arc::new(Mutex::new(session::Session::new(auth::now_ms(), renderer.clone(), expected)));
@@ -287,12 +326,25 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
                 sh.lock().unwrap().toast = Some(("Overwolf got injected into the game. Close Lunar Client completely and relaunch.".into(), Instant::now()));
             }
           }); }
-        if settings["hideWhilePlaying"] != false {
+        // Close Orbit (default) or minimise it once the game window is up (at least 4 s in, at most ~90 s of waiting).
+        // Closed, this thread keeps running in a windowless process until the game exits (main joins it).
+        let close = settings["closeOnLaunch"] != false;
+        if close || settings["hideWhilePlaying"] != false {
             std::thread::sleep(Duration::from_secs(4));
-            if sh.lock().unwrap().state == State::Running { ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)); }
+            let pid = child.id();
+            for _ in 0..172 {
+                if sys::has_window(pid) || !matches!(child.try_wait(), Ok(None)) { break; }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            if sh.lock().unwrap().state == State::Running && matches!(child.try_wait(), Ok(None)) {
+                if close { push_log(&sh, "[Orbit] game is up: closing the window, still tracking the session".into()); }
+                ctx.send_viewport_cmd(if close { egui::ViewportCommand::Close } else { egui::ViewportCommand::Minimized(true) });
+            }
         }
         let code = child.wait().map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
-        media::stop();
+        let left = { let mut s = sh.lock().unwrap(); s.games.end(game.id); s.games.count() };
+        if game.main { multi::unmark(&paths.data, pid); }
+        if left == 0 { media::stop(); }
         for r in readers { let _ = r.join(); }
         // history (last 20) + playtime, same shapes main.js keeps
         {
@@ -302,39 +354,34 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
             s.exit_code = Some(code);
             let errs: Vec<String> = errors.lock().unwrap().iter().cloned().collect();
             let report = s.summary(&errs);
-            let min = report["playMin"].as_f64().unwrap_or(0.0);
-            let mut patches = Vec::new();
-            if min > 0.0 || code != 0 {
-                let mut h = vec![report.clone()];
-                h.extend(settings["history"].as_array().cloned().unwrap_or_default().into_iter().take(19));
-                patches.push(("history".to_string(), Value::Array(h)));
-            }
-            if min > 0.0 {
-                let mut p = settings["playtime"].clone();
-                if !p.is_object() { p = json!({ "totalMin": 0, "sessions": 0, "longestMin": 0, "firstAt": 0, "days": {} }); }
-                let (y, m, d) = sys::today();
-                let key = format!("{y}-{m:02}-{d:02}");
-                p["totalMin"] = json!(((p["totalMin"].as_f64().unwrap_or(0.0) + min) * 10.0).round() / 10.0);
-                p["sessions"] = json!(p["sessions"].as_i64().unwrap_or(0) + 1);
-                p["longestMin"] = json!(p["longestMin"].as_f64().unwrap_or(0.0).max(min));
-                if p["firstAt"].as_i64().unwrap_or(0) == 0 { p["firstAt"] = json!(s.started_ms); }
-                p["days"][&key] = json!(((p["days"][&key].as_f64().unwrap_or(0.0) + min) * 10.0).round() / 10.0);
-                patches.push(("playtime".to_string(), p));
-            }
-            sh.lock().unwrap().settings_patch.extend(patches);
+            let (y, m, d) = sys::today();
+            // merged into the latest settings by the UI (or main, window closed): two games never overwrite each other
+            sh.lock().unwrap().finished.push((report, code, format!("{y}-{m:02}-{d:02}"), s.started_ms));
+            ctx.request_repaint();
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        if left == 0 { // back when the last game closes
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         if code != 0 {
             let tail: Vec<String> = errors.lock().unwrap().iter().cloned().collect();
             return Err(format!("Minecraft closed with code {code}.{}", tail.last().map(|t| format!("\n{t}")).unwrap_or_default()));
         }
         Ok(())
     })();
+    // other games still running: the state stays Running (a launch in progress keeps its own Busy text)
+    let mut s = sh.lock().unwrap();
+    let others = s.games.count() > 0;
     match result {
-        Ok(()) => set(State::Idle),
-        Err(e) => { push_log(&sh, format!("[Orbit] {e}")); set(State::Failed(e)); }
+        Ok(()) => if !others { s.state = State::Idle; },
+        Err(e) => {
+            if s.log.len() >= 4000 { s.log.pop_front(); }
+            s.log.push_back(format!("[Orbit] {e}"));
+            if others { s.toast = Some((e, Instant::now())); if !matches!(s.state, State::Busy(_)) { s.state = State::Running; } } else { s.state = State::Failed(e); }
+        }
     }
+    drop(s);
+    ctx.request_repaint();
 }
 
 impl App {
@@ -360,7 +407,7 @@ impl App {
         let settings = load_settings(&paths);
         let account = auth::load(&paths.data.join("account.bin"));
         let shared = Arc::new(Mutex::new(Shared { state: State::Idle, log: VecDeque::new(), account: account.clone(), signing_in: false, toast: None, mods: None, mods_busy: false,
-            settings_patch: vec![], skin: None, panos: vec![], pings: HashMap::new() }));
+            settings_patch: vec![], skin: None, panos: vec![], pings: HashMap::new(), games: Default::default(), finished: vec![] }));
         if paths.agent.is_none() { push_log(&shared, "[Orbit] stutter-agent.jar not found: the in-game HUD and menu theme are off".into()); }
         // background work: panoramas, skin, server pings, mod list (read-only)
         let ctx = cc.egui_ctx.clone();
@@ -370,17 +417,7 @@ impl App {
             sh.lock().unwrap().panos = imgs;
             ctx.request_repaint();
         }); }
-        { let (sh, ctx, data) = (shared.clone(), ctx.clone(), paths.data.clone());
-          std::thread::spawn(move || {
-            let slim = account.as_ref().is_some_and(|a| a["profile"]["slim"] == true);
-            let cache = data.join("native-skin.png");
-            let url = account.as_ref().and_then(|a| a["profile"]["skinUrl"].as_str().map(str::to_string));
-            let fetched = url.and_then(|u| ureq::AgentBuilder::new().tls_connector(Arc::new(native_tls::TlsConnector::new().ok()?)).timeout(Duration::from_secs(8)).build()
-                .get(&u).call().ok().and_then(|r| { let mut b = Vec::new(); std::io::Read::read_to_end(&mut r.into_reader(), &mut b).ok()?; Some(b) }));
-            if let Some(b) = &fetched { let _ = std::fs::write(&cache, b); }
-            let bytes = fetched.or_else(|| std::fs::read(&cache).ok().filter(|_| account.is_some())).unwrap_or_else(|| STEVE.to_vec());
-            if let Some(img) = decode_skin(&bytes).or_else(|| decode_skin(STEVE)) { sh.lock().unwrap().skin = Some((img, slim)); ctx.request_repaint(); }
-        }); }
+        // the skin loads on the first frame (App::ui sees the account for the first time: see load_skin)
         let servers = servers::list(&paths.instance.join("servers.dat"));
         for s in servers.iter().take(8) {
             let (sh, ctx, ip) = (shared.clone(), ctx.clone(), s.ip.clone());
@@ -399,7 +436,9 @@ impl App {
         App {
             page: std::env::var("ORBIT_PAGE").ok().and_then(|p| Page::from_id(&p)).unwrap_or(Page::Games),
             paths, settings, shared, server: String::new(), offline: false, bot: true, search: String::new(),
-            icons: HashMap::new(), panos: vec![], skin_tex: None, servers, ranked, ranked_at: Instant::now(), mem: sys::mem_mb(), mem_at: Instant::now(), winter, account_menu: false, more_menu: false, page_at: Instant::now(), wheel_pending: egui::Vec2::ZERO, more_anchor: 0.0, states: HashMap::new(),
+            icons: HashMap::new(), panos: vec![], pano_px: vec![], skin_tex: None, servers, ranked, ranked_at: Instant::now(), mem: sys::mem_mb(), mem_at: Instant::now(), winter, account_menu: std::env::var("ORBIT_ACCOUNT_MENU").is_ok(), // test hook: open the avatar popup
+            more_menu: false, page_at: Instant::now(), wheel_pending: egui::Vec2::ZERO, more_anchor: 0.0, states: HashMap::new(),
+            acct_seen: None,
             owner_pc: std::env::var("USERPROFILE").map(|h| std::path::Path::new(&h).join(".orbit-owner\\cape-signing-key.pem").exists()).unwrap_or(false),
         }
     }
@@ -433,6 +472,12 @@ impl App {
     }
     fn renderer(&self) -> String { self.settings["renderer"].as_str().unwrap_or("opengl").to_string() }
     fn busy(&self) -> bool { matches!(self.shared.lock().unwrap().state, State::Running | State::Busy(_)) }
+    /// Play may start a game: nothing is launching, and no game runs unless "Allow more than one game" is on.
+    fn can_play(&self) -> bool {
+        let s = self.shared.lock().unwrap();
+        !matches!(s.state, State::Busy(_)) && (s.games.count() == 0 || self.settings["allowMulti"] != false)
+    }
+    fn games_running(&self) -> usize { self.shared.lock().unwrap().games.count() }
     fn motion(&self) -> bool { self.settings["reduceMotion"] != true }
 
     fn reload_mods(&self, ctx: &egui::Context) {
@@ -441,34 +486,38 @@ impl App {
 
     /// Plays another instance (Modpacks/Speedrun): `prepare` installs its Minecraft + Fabric if missing.
     fn start_instance(&mut self, ctx: &egui::Context, alt: launch::Alt, prepare: Prepare) {
-        if self.busy() { return; }
+        if !self.can_play() { return; }
         let (p, s, sh, c, off) = (self.paths.clone(), self.settings.clone(), self.shared.clone(), ctx.clone(), self.offline);
         self.shared.lock().unwrap().state = State::Busy("Preparing".into());
-        std::thread::spawn(move || play(p, s, sh, c, off, String::new(), false, Some((alt, Some(prepare)))));
+        keep_game(std::thread::spawn(move || play(p, s, sh, c, off, String::new(), false, Some((alt, Some(prepare))))), self);
     }
 
     fn start_game(&mut self, ctx: &egui::Context) {
-        if self.busy() { return; }
+        if !self.can_play() { return; }
         let (p, s, sh, c, off, srv, bot) = (self.paths.clone(), self.settings.clone(), self.shared.clone(), ctx.clone(), self.offline, self.server.trim().to_string(), self.bot);
         self.shared.lock().unwrap().state = State::Busy("Preparing".into());
-        std::thread::spawn(move || play(p, s, sh, c, off, srv, bot, None));
+        keep_game(std::thread::spawn(move || play(p, s, sh, c, off, srv, bot, None)), self);
     }
 
     fn sign_in(&self, ctx: &egui::Context) {
         { let mut s = self.shared.lock().unwrap(); if s.signing_in { return; } s.signing_in = true; }
-        let (sh, file, ctx) = (self.shared.clone(), self.paths.data.join("account.bin"), ctx.clone());
+        let (sh, dir, ctx) = (self.shared.clone(), self.paths.data.clone(), ctx.clone());
         std::thread::spawn(move || {
             let r = auth::login();
             let mut s = sh.lock().unwrap();
             s.signing_in = false;
             match r {
-                Ok(a) => { auth::save(&file, Some(&a)); s.toast = Some((format!("Signed in as {}", a["profile"]["name"].as_str().unwrap_or("?")), Instant::now())); s.account = Some(a); }
+                Ok(a) => { accounts::add(&dir, &a); /* kept beside the other accounts, and made active */ s.toast = Some((format!("Signed in as {}", a["profile"]["name"].as_str().unwrap_or("?")), Instant::now())); s.account = Some(a); }
                 Err(e) => s.toast = Some((e, Instant::now())),
             }
             ctx.request_repaint();
         });
     }
 }
+
+/// The avatar popup's account list (cached while it is open) and the Remove confirm.
+#[derive(Default)]
+struct AcctUi { list: Option<Vec<Value>>, for_id: String, arm: Option<(String, f64)> }
 
 fn read_ranked(p: &launch::Paths) -> Value {
     std::fs::read_to_string(p.data.join("ranked.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(|j| j["season"] == 2).unwrap_or(Value::Null)
@@ -542,9 +591,14 @@ impl eframe::App for App {
         {
             let mut sh = self.shared.lock().unwrap();
             let patches: Vec<_> = sh.settings_patch.drain(..).collect();
-            if !patches.is_empty() { for (k, v) in patches { self.settings[k] = v; } save_settings(&self.paths, &self.settings); }
+            let done: Vec<_> = sh.finished.drain(..).collect();
+            for (report, code, day, at) in &done { multi::record(&mut self.settings, report, *code, day, *at); }
+            if !patches.is_empty() || !done.is_empty() { for (k, v) in patches { self.settings[k] = v; } save_settings(&self.paths, &self.settings); }
             if self.panos.is_empty() && !sh.panos.is_empty() {
-                self.panos = sh.panos.drain(..).enumerate().map(|(i, img)| ctx.load_texture(format!("pano{i}"), img, egui::TextureOptions::LINEAR)).collect();
+                let imgs: Vec<_> = sh.panos.drain(..).collect();
+                drop(sh);
+                self.set_panos(&ctx, imgs, "pano");
+                sh = self.shared.lock().unwrap();
             }
             if let Some((img, slim)) = sh.skin.take() {
                 let face = skin::face(&img);
@@ -552,6 +606,13 @@ impl eframe::App for App {
                 let legacy = false;
                 self.skin_tex = Some((ctx.load_texture("skin", to(&img), egui::TextureOptions::NEAREST), ctx.load_texture("face", to(&face), egui::TextureOptions::NEAREST), slim, legacy));
             }
+        }
+        // a different account (start, sign-in, switch, removal): its skin, and pages that cached the old one start over
+        let id = self.account().map(|a| a["profile"]["id"].as_str().unwrap_or("").to_string()).unwrap_or_default();
+        if self.acct_seen.as_ref() != Some(&id) {
+            if self.acct_seen.is_some() { pages::account_changed(self); }
+            self.acct_seen = Some(id);
+            load_skin(self.shared.clone(), self.paths.data.clone(), self.account(), ctx.clone());
         }
         if self.mem_at.elapsed() > Duration::from_secs(2) { self.mem = sys::mem_mb(); self.mem_at = Instant::now(); }
         if self.ranked_at.elapsed() > Duration::from_secs(10) { self.ranked = read_ranked(&self.paths); self.ranked_at = Instant::now(); }
@@ -615,7 +676,7 @@ impl eframe::App for App {
         if e < 1.0 { ctx.request_repaint(); }
 
         if self.more_menu { self.more_popup(&ctx, full); }
-        if self.account_menu { self.account_popup(&ctx, full); }
+        if self.account_menu { self.account_popup(&ctx, full); } else { self.state::<AcctUi>().list = None; }
         pages::party_tick(self, &ctx);
         pages::party_popup(self, &ctx);
         // test hook: ORBIT_AUTOPLAY=1 presses Play once, 2 s after start (ORBIT_AUTOPLAY_OFFLINE=1 forces Offline).
@@ -653,6 +714,39 @@ impl eframe::App for App {
 
 
 impl App {
+    /// The backdrop's panorama faces: textures, plus 96 px copies for pano_at.
+    fn set_panos(&mut self, ctx: &egui::Context, imgs: Vec<egui::ColorImage>, name: &str) {
+        self.pano_px = imgs.iter().map(|im| {
+            let n = 96usize;
+            let [w, h] = im.resolution();
+            egui::ColorImage::new([n, n], (0..n * n).map(|k| im.pixels()[(k / n * h / n) * w + (k % n) * w / n]).collect())
+        }).collect();
+        self.panos = imgs.into_iter().enumerate().map(|(i, im)| ctx.load_texture(format!("{name}{i}"), im, egui::TextureOptions::LINEAR)).collect();
+    }
+    /// The panorama colour painted at screen point `at` right now (same layout and pan as paint_background).
+    fn pano_at(&self, ctx: &egui::Context, at: Pos2) -> Option<Color32> {
+        if self.pano_px.is_empty() { return None; }
+        let full = ctx.content_rect();
+        let t = ctx.input(|i| i.time) as f32;
+        let side = full.height().max(full.width() / 2.0);
+        let speed = if self.motion() && matches!(self.page, Page::Play | Page::Games) { 6.0 } else { 0.0 };
+        let span = side * self.pano_px.len() as f32;
+        let u = at.x - (full.left() - (t * speed) % span);
+        let face = &self.pano_px[(u / side).floor().max(0.0) as usize % self.pano_px.len()];
+        let [fw, fh] = face.resolution();
+        let fx = (u.rem_euclid(side) / side * fw as f32) as i32;
+        let fy = ((at.y - (full.center().y - side / 2.0)) / side * fh as f32) as i32;
+        // a 3x3 average, so one odd pixel doesn't decide
+        let (mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32);
+        for dy in -1..=1 { for dx in -1..=1 {
+            let (x, y) = (fx + dx, fy + dy);
+            if x < 0 || y < 0 || x >= fw as i32 || y >= fh as i32 { continue; }
+            let c = face.pixels()[y as usize * fw + x as usize];
+            r += c.r() as u32; g += c.g() as u32; b += c.b() as u32; n += 1;
+        } }
+        (n > 0).then(|| Color32::from_rgb((r / n) as u8, (g / n) as u8, (b / n) as u8))
+    }
+
     fn paint_background(&self, ui: &egui::Ui, full: Rect, t: f32) {
         let p = ui.painter();
         p.rect_filled(full, CornerRadius::ZERO, Color32::from_rgb(6, 7, 10));
@@ -711,29 +805,119 @@ impl App {
     }
 
     fn account_popup(&mut self, ctx: &egui::Context, full: Rect) {
-        let (acc, signing) = { let s = self.shared.lock().unwrap(); (s.account.as_ref().map(|a| a["profile"]["name"].as_str().unwrap_or("?").to_string()), s.signing_in) };
-        egui::Area::new(egui::Id::unique("acct")).fixed_pos(pos2(full.right() - 300.0, full.top() + 62.0)).show(ctx, |ui| {
-            egui::Frame::new().fill(GLASS_HI).stroke(Stroke::new(1.0, Color32::from_white_alpha(22))).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(16)).show(ui, |ui| {
-                ui.set_width(250.0);
-                match acc {
-                    Some(name) => {
-                        ui.label(RichText::new(name).font(display(17.0)));
-                        ui.label(RichText::new("● Microsoft account").small().color(GOOD));
-                        ui.add_space(6.0);
-                        if ui.button("Sign out").clicked() {
-                            auth::save(&self.paths.data.join("account.bin"), None);
-                            self.shared.lock().unwrap().account = None;
-                            self.account_menu = false;
-                        }
-                    }
-                    None => {
-                        ui.label(RichText::new("Not signed in").color(MUTED));
-                        let label = if signing { "Waiting for Microsoft…" } else { "Sign in with Microsoft" };
-                        if ui.add_enabled(!signing, egui::Button::new(RichText::new(label).color(Color32::from_rgb(10, 11, 14))).fill(ACCENT).min_size(vec2(250.0, 34.0))).clicked() { self.sign_in(ctx); }
-                    }
+        let signing = self.shared.lock().unwrap().signing_in;
+        let now = ctx.input(|i| i.time);
+        // the list (DPAPI-opened once per popup open, not every frame); ORBIT_ACCOUNTS_DEMO=1 shows fake extra accounts
+        // and never touches the store
+        let demo = std::env::var("ORBIT_ACCOUNTS_DEMO").as_deref() == Ok("1");
+        let cur = self.account();
+        let cur_id = cur.as_ref().map(|a| a["profile"]["id"].as_str().unwrap_or("").to_string()).unwrap_or_default();
+        let data = self.paths.data.clone();
+        let st = self.state::<AcctUi>();
+        if st.list.is_none() || st.for_id != cur_id {
+            st.for_id = cur_id.clone();
+            st.list = Some(if demo {
+                let me = cur.clone().unwrap_or(json!({ "profile": { "id": "", "name": "Player" } }));
+                vec![me, json!({ "profile": { "id": "069a79f4-44e9-4726-a5be-fca90e38aaf5", "name": "Notch" } }), json!({ "profile": { "id": "853c80ef-3c37-49fd-aa49-938b674adae6", "name": "jeb_" } })]
+            } else { accounts::list(&data) });
+        }
+        let list = st.list.clone().unwrap_or_default();
+        let armed = st.arm.clone().filter(|(_, at)| now - at < 3.0).map(|(id, _)| id);
+        enum Act { Switch(String), Remove(String), Arm(String), Add }
+        let mut act = None;
+        let mut faces = Vec::new();
+        for a in &list {
+            let id = a["profile"]["id"].as_str().unwrap_or("").to_string();
+            let tex = if id == cur_id && !demo || demo && std::ptr::eq(a, &list[0]) { self.skin_tex.as_ref().map(|t| t.1.id()) }
+                else { pages::head(self, ctx, if id.is_empty() { a["profile"]["name"].as_str().unwrap_or("") } else { &id }) };
+            faces.push(tex);
+        }
+        let shown_cur = if demo { list.first().map(|a| a["profile"]["id"].as_str().unwrap_or("").to_string()).unwrap_or_default() } else { cur_id.clone() };
+        egui::Area::new(egui::Id::unique("acct")).fixed_pos(pos2(full.right() - 318.0, full.top() + 62.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+            egui::Frame::new().fill(Color32::from_rgba_unmultiplied(17, 19, 24, 250)).shadow(egui::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(110) }).stroke(Stroke::new(1.0, Color32::from_white_alpha(22))).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(8)).show(ui, |ui| {
+                ui.set_width(270.0);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add_space(4.0);
+                ui.horizontal(|ui| { ui.add_space(8.0); ui.label(RichText::new("ACCOUNTS").size(11.0).color(MUTED).strong()); });
+                ui.add_space(4.0);
+                if list.is_empty() {
+                    ui.horizontal(|ui| { ui.add_space(8.0); ui.label(RichText::new("Not signed in. Cracked mode still works.").size(12.5).color(DIM)); });
+                    ui.add_space(6.0);
                 }
+                for (a, face) in list.iter().zip(&faces) {
+                    let id = a["profile"]["id"].as_str().unwrap_or("").to_string();
+                    let name = a["profile"]["name"].as_str().unwrap_or("?");
+                    let on = id == shown_cur;
+                    let (r, resp) = ui.allocate_exact_size(vec2(270.0, 50.0), Sense::click());
+                    let p = ui.painter();
+                    let hov = resp.hovered();
+                    if on || hov { p.rect_filled(r, CornerRadius::same(10), Color32::from_white_alpha(if on { 16 } else { 9 })); }
+                    if on { p.rect_filled(Rect::from_min_size(r.min + vec2(0.0, 13.0), vec2(2.5, 24.0)), CornerRadius::same(1), ACCENT); }
+                    let fr = Rect::from_min_size(pos2(r.left() + 12.0, r.center().y - 15.0), vec2(30.0, 30.0));
+                    p.rect_filled(fr.expand(1.0), CornerRadius::same(7), Color32::from_white_alpha(18));
+                    match face {
+                        Some(t) => { p.image(*t, fr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
+                        None => { p.text(fr.center(), Align2::CENTER_CENTER, name.chars().next().unwrap_or('?').to_uppercase().to_string(), FontId::proportional(14.0), MUTED); }
+                    }
+                    p.text(pos2(fr.right() + 12.0, r.center().y - 8.0), Align2::LEFT_CENTER, name, FontId::proportional(14.0), if on { TEXT } else { Color32::from_gray(210) });
+                    p.text(pos2(fr.right() + 12.0, r.center().y + 9.0), Align2::LEFT_CENTER, if on { "Active · Microsoft" } else { "Microsoft" }, FontId::proportional(11.5), if on { GOOD } else { DIM });
+                    // right side: a check on the active one; Remove (click twice) on hover
+                    let rm = Rect::from_center_size(pos2(r.right() - 34.0, r.center().y), vec2(58.0, 24.0));
+                    let rm_resp = ui.interact(rm, ui.scope_id().with(("rm", &id)), Sense::click());
+                    let is_armed = armed.as_deref() == Some(id.as_str());
+                    if hov || rm_resp.hovered() || is_armed {
+                        let p = ui.painter();
+                        let txt = if is_armed { "Sure?" } else { "Remove" };
+                        p.rect_filled(rm, CornerRadius::same(7), Color32::from_white_alpha(if rm_resp.hovered() || is_armed { 22 } else { 10 }));
+                        p.text(rm.center(), Align2::CENTER_CENTER, txt, FontId::proportional(11.5), if rm_resp.hovered() || is_armed { TEXT } else { MUTED });
+                    } else if on {
+                        let c = pos2(r.right() - 20.0, r.center().y);
+                        ui.painter().add(egui::Shape::line(vec![c + vec2(-5.0, 0.0), c + vec2(-1.5, 3.5), c + vec2(5.0, -4.0)], Stroke::new(1.6, ACCENT)));
+                    }
+                    if rm_resp.clicked() { act = Some(if is_armed { Act::Remove(id.clone()) } else { Act::Arm(id.clone()) }); }
+                    else if resp.clicked() && !on { act = Some(Act::Switch(id.clone())); }
+                }
+                ui.add_space(4.0);
+                let (sep, _) = ui.allocate_exact_size(vec2(270.0, 1.0), Sense::hover());
+                ui.painter().rect_filled(sep.shrink2(vec2(8.0, 0.0)), CornerRadius::ZERO, Color32::from_white_alpha(16));
+                ui.add_space(4.0);
+                let (r, resp) = ui.allocate_exact_size(vec2(270.0, 42.0), Sense::click());
+                let p = ui.painter();
+                if resp.hovered() && !signing { p.rect_filled(r, CornerRadius::same(10), Color32::from_white_alpha(9)); }
+                let c = pos2(r.left() + 27.0, r.center().y);
+                p.circle_stroke(c, 11.0, Stroke::new(1.0, Color32::from_white_alpha(60)));
+                let col = if signing { DIM } else { TEXT };
+                p.line_segment([c + vec2(-4.5, 0.0), c + vec2(4.5, 0.0)], Stroke::new(1.4, col));
+                p.line_segment([c + vec2(0.0, -4.5), c + vec2(0.0, 4.5)], Stroke::new(1.4, col));
+                let label = if signing { "Waiting for Microsoft…" } else if list.is_empty() { "Sign in with Microsoft" } else { "Add account" };
+                p.text(pos2(r.left() + 54.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(14.0), col);
+                if resp.clicked() && !signing { act = Some(Act::Add); }
             });
         });
+        if armed.is_some() { ctx.request_repaint_after(Duration::from_millis(500)); }
+        let Some(act) = act else { return };
+        let busy = matches!(self.shared.lock().unwrap().state, State::Busy(_)); // running games keep their own account
+        let st = self.state::<AcctUi>();
+        match act {
+            Act::Arm(id) => st.arm = Some((id, now)),
+            Act::Add => if demo { self.toast("Demo: sign-in is off in ORBIT_ACCOUNTS_DEMO.") } else { self.sign_in(ctx) },
+            _ if busy => self.toast("Wait for the game to finish starting."),
+            Act::Switch(id) if demo => { let l = st.list.as_mut().unwrap(); if let Some(i) = l.iter().position(|a| a["profile"]["id"] == id.as_str()) { let a = l.remove(i); l.insert(0, a); } }
+            Act::Remove(id) if demo => { st.arm = None; st.list.as_mut().unwrap().retain(|a| a["profile"]["id"] != id.as_str()); }
+            Act::Switch(id) => {
+                st.list = None;
+                if let Some(a) = accounts::switch(&data, &id) {
+                    self.toast(format!("Playing as {}", a["profile"]["name"].as_str().unwrap_or("?")));
+                    self.shared.lock().unwrap().account = Some(a);
+                }
+            }
+            Act::Remove(id) => {
+                st.list = None; st.arm = None;
+                let next = accounts::remove(&data, &id);
+                self.toast(match &next { Some(a) => format!("Removed. Playing as {}", a["profile"]["name"].as_str().unwrap_or("?")), None => "Signed out.".into() });
+                self.shared.lock().unwrap().account = next;
+            }
+        }
     }
 
 }
@@ -760,8 +944,31 @@ fn main() -> eframe::Result {
     if let Some(i) = icon { vp = vp.with_icon(Arc::new(i)); }
     if std::env::var("ORBIT_NO_FOCUS").is_ok() { vp = vp.with_active(false).with_position([-4000.0, -4000.0]).with_taskbar(false); } // test runs: off-screen, no focus, no taskbar (he may be gaming)
     let r = eframe::run_native("Orbit", eframe::NativeOptions { viewport: vp, centered: true, ..Default::default() }, Box::new(|cc| Ok(Box::new(App::new(cc)))));
+    // The window is closed. A game still running keeps this process alive, windowless, until it exits, so its
+    // playtime, history and media loop are still recorded; settings the closed UI could not apply are saved here.
+    let games: Vec<_> = GAME.lock().unwrap().drain(..).collect();
+    if games.iter().any(|g| !g.0.is_finished()) { sys::release_instance(); }
+    let mut keep = None;
+    for (h, sh, paths) in games { let _ = h.join(); keep = Some((sh, paths)); }
+    if let Some((sh, paths)) = keep {
+        let (patches, done): (Vec<_>, Vec<_>) = { let mut s = sh.lock().unwrap(); (s.settings_patch.drain(..).collect(), s.finished.drain(..).collect()) };
+        if !patches.is_empty() || !done.is_empty() {
+            let mut s = load_settings(&paths);
+            for (k, v) in patches { s[k] = v; }
+            for (report, code, day, at) in &done { multi::record(&mut s, report, *code, day, *at); }
+            save_settings(&paths, &s);
+        }
+    }
     update::apply();
     r
+}
+
+/// Every game thread this process started, for main to wait on after the window closes.
+static GAME: Mutex<Vec<(std::thread::JoinHandle<()>, Arc<Mutex<Shared>>, Arc<launch::Paths>)>> = Mutex::new(Vec::new());
+fn keep_game(h: std::thread::JoinHandle<()>, app: &App) {
+    let mut g = GAME.lock().unwrap();
+    g.retain(|x| !x.0.is_finished());
+    g.push((h, app.shared.clone(), app.paths.clone()));
 }
 
 #[cfg(test)]

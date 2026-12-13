@@ -638,7 +638,9 @@ fn launcher(app: &mut App, st: &mut Tune, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 14.0;
         for (key, title, hint, default) in [
             ("stutterMeter", "Stutter meter", "Times every input poll inside the game. Costs nothing measurable.", true),
-            ("hideWhilePlaying", "Close launcher while playing", "Frees the launcher's RAM for the game; it comes back with your stats when you quit.", true),
+            ("closeOnLaunch", "Close Orbit when the game starts", "Closes the window once Minecraft is up; playtime and history are still recorded. Open Orbit again any time.", true),
+            ("hideWhilePlaying", "Minimise launcher while playing", "When Orbit stays open: tucks it away while you play; it comes back with your stats when you quit.", true),
+            ("allowMulti", "Allow more than one game", "Play stays open while Minecraft runs, so you can start a second game, for example on another account.", true),
             ("boostAsk", "Close background apps before playing", "Each time you press Play, Orbit lists apps using RAM, CPU or GPU and closes the ones you tick.", true),
             ("fixedHeap", "Fixed heap", "Claims all its memory at start, so the heap never resizes mid-game (needs about 3 GB spare).", false),
             ("menuFont", "Smooth menu font", "Button text in Poppins, tinted to your menu background. Chat and HUD keep Minecraft's font.", false),

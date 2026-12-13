@@ -14,6 +14,7 @@ pub(crate) mod prelaunch;
 pub(crate) mod modrinth;
 pub(crate) mod panoramas;
 pub(crate) mod players;
+mod fling;
 
 /// main's launch calls this before starting Minecraft (see PATCHES.md).
 pub(crate) use panoramas::prepare_menu_background;
@@ -54,7 +55,7 @@ pub(crate) fn apply_world(app: &mut App, ctx: &egui::Context) {
     let paths = app.paths.clone();
     let got = app.state::<PlayState>().world_rx.lock().unwrap().take();
     if let Some((id, imgs)) = got {
-        if id == cur && imgs.len() == 4 { app.panos = imgs.into_iter().enumerate().map(|(i, im)| ctx.load_texture(format!("world{i}"), im, egui::TextureOptions::LINEAR)).collect(); }
+        if id == cur && imgs.len() == 4 { app.set_panos(ctx, imgs, "world"); }
         return;
     }
     let st = app.state::<PlayState>();
@@ -298,18 +299,18 @@ fn hero(app: &mut App, ui: &mut egui::Ui, content: Rect, t: f32, active: bool) {
     // ---- middle: the player, turned toward the mouse, with the worn shoulder pet (web home.js dressModel)
     let pet = worn_pet(app, &ctx);
     let cape = worn_cape(app, &ctx);
-    if let Some((tex, _, slim, legacy)) = &app.skin_tex {
+    if let Some((skin_id, slim, legacy)) = app.skin_tex.as_ref().map(|t| (t.0.id(), t.2, t.3)) {
         let ptr = ctx.input(|i| i.pointer.hover_pos()).unwrap_or(model.center());
         let dx = ((ptr.x - model.center().x) / 420.0).clamp(-1.0, 1.0);
         let dy = ((ptr.y - (model.top() + model.height() * 0.2)) / 420.0).clamp(-1.0, 1.0);
         let a = if app.motion() { t } else { 0.0 };
         let test_yaw = std::env::var("ORBIT_PLAY_YAW").ok().and_then(|v| v.parse::<f32>().ok()).map_or(0.0, f32::to_radians); // test hook: turn the model (see the cape)
-        let pose = skin::Pose { yaw: -0.55 + test_yaw + dx * 0.35 + (a * 0.5).sin() * 0.04, pitch: 0.1, head_yaw: dx * 0.45, head_pitch: dy * 0.35, swing: (a * 1.3).sin() * 0.07, breathe: (a * 1.8).sin() * 0.12 };
-        ui.painter().add(egui::Shape::ellipse_filled(pos2(model.center().x, model.bottom() - 2.0), vec2(model.height() * 0.17, model.height() * 0.025), Color32::from_black_alpha(110)));
+        let fl = fling::update(app, ui, model); // grab and throw (fling.rs)
+        let pose = skin::Pose { yaw: -0.55 + test_yaw + fl.yaw + dx * 0.35 + (a * 0.5).sin() * 0.04, pitch: 0.1, head_yaw: dx * 0.45, head_pitch: dy * 0.35, swing: (a * 1.3).sin() * 0.07, breathe: (a * 1.8).sin() * 0.12 };
         let s = pose.swing;
-        let mut rig = skin::Rig::still(*slim);
-        (rig.legacy, rig.yaw, rig.pitch, rig.head_yaw, rig.head_pitch, rig.breathe) = (*legacy, pose.yaw, pose.pitch, pose.head_yaw, pose.head_pitch, pose.breathe);
-        rig.limbs = [(-s * 0.8, 0.0), (s * 0.8, 0.0), (s, 0.0), (-s, 0.0)];
+        let mut rig = skin::Rig::still(slim);
+        (rig.legacy, rig.yaw, rig.pitch, rig.head_yaw, rig.head_pitch, rig.breathe) = (legacy, pose.yaw, pose.pitch, pose.head_yaw, pose.head_pitch, pose.breathe);
+        rig.limbs = fl.limbs.unwrap_or([(-s * 0.8, 0.0), (s * 0.8, 0.0), (s, 0.0), (-s, 0.0)]);
         if let Some((tex, duck, head)) = pet {
             rig.pet = Some(skin::PetDraw { tex, duck, head, lift: 0.3 + 0.3 * (a * std::f32::consts::TAU / 2.6).sin(), rot: [0.0; 3], paw: 0.0 });
         }
@@ -325,12 +326,13 @@ fn hero(app: &mut App, ui: &mut egui::Ui, content: Rect, t: f32, active: bool) {
             rig.cape = Some(skin::CapeDraw { tex: frames[f], glow: (!glow.is_empty()).then(|| (glow[f % glow.len()], 0.75 + 0.25 * (a * tau / 3.0).sin().abs())), angle: 6f32.to_radians(), wave: w });
             if app.motion() && frames.len() > 1 { ctx.request_repaint_after(std::time::Duration::from_millis(85)); }
         }
-        ui.painter().extend(skin::draw(tex.id(), model, &rig).into_iter().map(egui::Shape::mesh));
+        let meshes = skin::draw(skin_id, model, &rig);
+        fling::paint(app, ui, model, meshes);
         if winter { xmas_tree(ui.painter(), Rect::from_min_size(pos2(model.center().x + 72.0, model.bottom() + 18.0 - 225.0), vec2(150.0, 225.0)), t, app.motion()); }
         let name = app.shared.lock().unwrap().account.as_ref().and_then(|a| a["profile"]["name"].as_str().map(str::to_string))
             .unwrap_or_else(|| if app.settings["offlineName"].as_str().unwrap_or("").is_empty() { "Player".into() } else { app.settings["offlineName"].as_str().unwrap().into() });
         let g = ui.painter().layout_no_wrap(name, FontId::proportional(14.0), TEXT);
-        let tag = Rect::from_center_size(pos2(model.center().x, model.top() - 14.0), g.size() + vec2(16.0, 8.0));
+        let tag = Rect::from_center_size(pos2(model.center().x, model.top() - 14.0 * fl.tag_scale) + fl.tag, g.size() + vec2(16.0, 8.0));
         ui.painter().rect_filled(tag, CornerRadius::same(4), Color32::from_black_alpha(120));
         ui.painter().galley(tag.center() - g.size() / 2.0, g, TEXT);
     }
@@ -374,7 +376,9 @@ fn hero(app: &mut App, ui: &mut egui::Ui, content: Rect, t: f32, active: bool) {
 fn play_button(app: &mut App, ui: &mut egui::Ui, t: f32) {
     let ctx = ui.ctx().clone();
     let state = app.shared.lock().unwrap().state.clone();
-    let busy = matches!(state, State::Busy(_) | State::Running);
+    let n = app.games_running();
+    let another = state == State::Running && app.can_play(); // more than one game allowed: Play starts the next one
+    let busy = matches!(state, State::Busy(_) | State::Running) && !another;
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), if busy { Sense::hover() } else { Sense::click() });
     let h = ctx.animate_bool_with_time(resp.id, resp.hovered() && !busy, 0.12);
     let p = ui.painter();
@@ -391,7 +395,8 @@ fn play_button(app: &mut App, ui: &mut egui::Ui, t: f32) {
     let fg = if busy { TEXT } else { dark };
     let (title, sub) = match &state {
         State::Busy(s) => (s.clone(), "Please wait".to_string()),
-        State::Running => ("PLAYING".into(), "Minecraft is open".into()),
+        State::Running if another => ("PLAY ANOTHER".into(), format!("{n} game{} running · {}", if n == 1 { "" } else { "s" }, if app.offline { "Offline".to_string() } else { app.account().and_then(|a| a["profile"]["name"].as_str().map(str::to_string)).unwrap_or("Microsoft".into()) })),
+        State::Running => ("PLAYING".into(), if n > 1 { format!("{n} games running") } else { "Minecraft is open".into() }),
         _ => ("PLAY".into(), format!("{} · {}{}", if app.offline { "Offline" } else { "Microsoft" }, if app.renderer() == "vulkan" { "Vulkan" } else { "OpenGL" },
             if app.server.is_empty() { String::new() } else { format!(" · {}", app.server) })),
     };

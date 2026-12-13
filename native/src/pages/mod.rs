@@ -26,6 +26,15 @@ pub(crate) use play::prepare_menu_background;
 pub(crate) use party::{dock as party_dock, popup as party_popup, tick as party_tick};
 pub(crate) use tune::pack::install_starter;
 
+/// Another account is active now: pages that loaded the old one's data start over.
+pub(crate) fn account_changed(app: &mut App) { skins::forget(app); ranked::forget(app); }
+/// A player's face (mc-heads.net, cached on disk like the Play page's player list).
+pub(crate) fn head(app: &mut App, ctx: &egui::Context, who: &str) -> Option<egui::TextureId> {
+    if who.is_empty() { return None; }
+    let data = app.paths.data.clone();
+    app.state::<games::img::Images>().get(ctx, &data, &format!("https://mc-heads.net/avatar/{who}/32"), 64).map(|t| t.id())
+}
+
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum Page { Games, Play, Mods, Packs, Speedrun, Hud, Skins, Winter, Ranked, Ai, Stats, Tune, Rebounce, Support, Log, Admin }
 

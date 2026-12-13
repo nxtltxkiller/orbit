@@ -15,6 +15,9 @@ import java.lang.reflect.Method;
  *   items      300 dropped items that can't be picked up or despawn
  *   cosmetics  third-person view of yourself wearing what -Dorbit.pets.force / -Dorbit.capes.force give
  *   combat     camera snapping +-40 degrees every 3 ticks next to 6 armor stands (PvP-like aim churn)
+ *   fight      a real fight: you sprint-strafe (W + A/D, jumps for crits) around an armoured husk that fights back,
+ *              aim tracks it with jitter, and you hit on ~90% cooldown through attackEntity (Orbit's combat hooks fire,
+ *              knockback, sweep/crit/damage particles, hurt tilt); a totem burst every 5 s. Survival with Resistance.
  */
 final class Bench {
     private Bench() {}
@@ -53,6 +56,7 @@ final class Bench {
                 }
                 case "items" -> { if (t > 100 && t <= 160) for (int k = 0; k < 5; k++) run(mc, "summon item ~" + ((t + k) % 11 - 5) + " ~1 ~" + (5 + k) + " {Item:{id:\"minecraft:diamond_sword\",count:1},PickupDelay:32767,Age:-32768,NoGravity:1b}"); }
                 case "cosmetics" -> { if (t == 100) perspective(mc, 1); }
+                case "fight" -> fight(mc, me, t);
                 case "combat" -> {
                     if (t == 100) for (int k = 0; k < 6; k++) run(mc, "summon armor_stand ~" + (k - 3) + " ~ ~3 {NoGravity:1b}");
                     if (t % 3 == 0) setYaw.invoke(me, (Float) getYaw.invoke(me) + ((t / 3) % 2 == 0 ? 40f : -40f));
@@ -61,6 +65,73 @@ final class Bench {
             }
         } catch (Throwable e) { failed = true; System.out.println("[Orbit] bench scenario off: " + e); }
     }
+    // ------------------------------------------------------------------ fight
+    private static Method attack, swing, cooldown, setPressed, setPitch, entities, sqDist, getX, getY, getZ, eyeY, alive;
+    private static Field fIm, fWorld; private static Object[] keys; private static Object mainHand;
+    private static Class<?> living, player;
+    private static Object foe;
+    private static void fight(Object mc, Object me, int t) throws Exception {
+        if (attack == null) {
+            Class<?> c = mc.getClass(); ClassLoader cl = c.getClassLoader();
+            Class<?> ent = cl(cl, "class_1297"); living = cl(cl, "class_1309"); player = cl(cl, "class_1657");
+            fIm = c.getField("field_1761"); fWorld = c.getField("field_1687");
+            attack = cl(cl, "class_636").getMethod("method_2918", player, ent);
+            Class<?> hand = cl(cl, "class_1268"); mainHand = hand.getEnumConstants()[0];
+            swing = living.getMethod("method_6104", hand); cooldown = player.getMethod("method_7261", float.class);
+            setPitch = ent.getMethod("method_36457", float.class); sqDist = ent.getMethod("method_5858", ent);
+            getX = ent.getMethod("method_23317"); getY = ent.getMethod("method_23318"); getZ = ent.getMethod("method_23321"); eyeY = ent.getMethod("method_23320"); alive = ent.getMethod("method_5805");
+            entities = cl(cl, "class_638").getMethod("method_18112");
+            setPressed = cl(cl, "class_304").getMethod("method_23481", boolean.class);
+            Object opts = c.getField("field_1690").get(mc);
+            String[] f = { "field_1894", "field_1913", "field_1849", "field_1903", "field_1867" };   // W A D jump sprint
+            keys = new Object[f.length];
+            for (int i = 0; i < f.length; i++) keys[i] = opts.getClass().getField(f[i]).get(opts);
+        }
+        if (t == 100) {
+            for (String s : new String[] { "difficulty normal", "gamerule doDaylightCycle false", "time set noon", "gamemode survival",
+                    "effect give @s resistance infinite 4 true", "effect give @s saturation infinite 0 true", "effect give @s regeneration infinite 3 true",
+                    "item replace entity @s weapon.mainhand with diamond_sword", "item replace entity @s armor.chest with diamond_chestplate" }) run(mc, s);
+        }
+        if (t < 105) return;
+        if (foe == null || !(Boolean) alive.invoke(foe) || (Double) sqDist.invoke(foe, me) > 400) {
+            // another player (a HeroBot like the Theobald world's) is the best opponent; else an armoured husk
+            foe = null;
+            Object w = fWorld.get(mc);
+            double best = 1e9; boolean bot = false;
+            if (w != null) for (Object e : (Iterable<?>) entities.invoke(w)) {
+                if (e == me || !living.isInstance(e) || !(Boolean) alive.invoke(e)) continue;
+                boolean p = player.isInstance(e);
+                double d = (Double) sqDist.invoke(e, me);
+                if (p && !bot || p == bot && d < best) { best = d; foe = e; bot = p; }
+            }
+            if (foe != null && best > 64) { run(mc, "tp @s " + (Double) getX.invoke(foe) + " " + (Double) getY.invoke(foe) + " " + ((Double) getZ.invoke(foe) + 3)); }
+            if (foe == null && t % 20 == 0) {   // (re)summon 3 blocks ahead
+                run(mc, "kill @e[type=husk]");
+                run(mc, "summon husk ^ ^ ^3 {PersistenceRequired:1b,CanPickUpLoot:0b,Health:2048f,attributes:[{id:\"minecraft:max_health\",base:2048}],"
+                        + "equipment:{head:{id:\"minecraft:diamond_helmet\",count:1},chest:{id:\"minecraft:diamond_chestplate\",count:1},mainhand:{id:\"minecraft:iron_sword\",count:1}}}");
+            }
+            if (foe != null) System.out.println("[Orbit] bench fight vs " + foe.getClass().getSimpleName() + (bot ? " (player)" : ""));
+            for (Object k : keys) setPressed.invoke(k, false);
+            return;
+        }
+        // aim at the chest with a little jitter (PvP aim churn), sprint-strafe around it, jump now and then for crits
+        double dx = (Double) getX.invoke(foe) - (Double) getX.invoke(me), dz = (Double) getZ.invoke(foe) - (Double) getZ.invoke(me);
+        double dy = (Double) getY.invoke(foe) + 1.2 - (Double) eyeY.invoke(me), h = Math.sqrt(dx * dx + dz * dz);
+        float jit = (float) Math.sin(t * 1.7) * 3f;
+        setYaw.invoke(me, (float) Math.toDegrees(Math.atan2(dz, dx)) - 90f + jit);
+        setPitch.invoke(me, (float) -Math.toDegrees(Math.atan2(dy, h)) + jit * 0.4f);
+        boolean left = (t / 30) % 2 == 0;
+        setPressed.invoke(keys[0], h > 1.6);
+        setPressed.invoke(keys[1], left); setPressed.invoke(keys[2], !left);
+        setPressed.invoke(keys[3], t % 25 < 2);
+        setPressed.invoke(keys[4], true);
+        if (h < 3.2 && (Float) cooldown.invoke(me, 0f) >= 0.9f) {
+            attack.invoke(fIm.get(mc), me, foe);
+            swing.invoke(me, mainHand);
+        }
+        if (t % 100 == 0) run(mc, "particle minecraft:totem_of_undying ~ ~1 ~ 0.6 1 0.6 0.5 120 force");
+    }
+    private static Class<?> cl(ClassLoader cl, String n) throws ClassNotFoundException { return Class.forName("net.minecraft." + n, false, cl); }
     private static void perspective(Object mc, int ordinal) throws Exception {
         Object opts = mc.getClass().getField("field_1690").get(mc);
         java.lang.reflect.Method set = null;

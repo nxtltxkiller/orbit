@@ -468,3 +468,6 @@ fn matches(st: &mut RankedState, ui: &mut egui::Ui, d: &Ranked, w: f32) {
     }
 }
 
+
+/// Another account became active: start over next time this page shows.
+pub(crate) fn forget(app: &mut App) { app.states.remove(&std::any::TypeId::of::<RankedState>()); }

@@ -91,7 +91,36 @@ pub fn high_priority(child: &std::process::Child) {
 /// false if another native Orbit already runs (the handle is kept for the process lifetime).
 pub fn single_instance() -> bool {
     let name: Vec<u16> = "Local\\OrbitNativeLauncher\0".encode_utf16().collect();
-    unsafe { !CreateMutexW(std::ptr::null(), 0, name.as_ptr()).is_null() && GetLastError() != 183 } // ERROR_ALREADY_EXISTS
+    let h = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    let ok = !h.is_null() && unsafe { GetLastError() } != 183; // ERROR_ALREADY_EXISTS
+    if ok { INSTANCE.store(h, std::sync::atomic::Ordering::SeqCst); }
+    ok
+}
+static INSTANCE: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+/// The window is gone but the process stays to track a game: let a new Orbit open meanwhile.
+pub fn release_instance() {
+    let h = INSTANCE.swap(std::ptr::null_mut(), std::sync::atomic::Ordering::SeqCst);
+    if !h.is_null() { unsafe { CloseHandle(h) }; }
+}
+
+#[link(name = "user32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn EnumWindows(cb: unsafe extern "system" fn(*mut c_void, isize) -> i32, l: isize) -> i32;
+    fn GetWindowThreadProcessId(h: *mut c_void, pid: *mut u32) -> u32;
+    fn IsWindowVisible(h: *mut c_void) -> i32;
+}
+/// True once process `pid` has a visible top-level window (Minecraft's game window is up).
+pub fn has_window(pid: u32) -> bool {
+    unsafe extern "system" fn each(h: *mut c_void, l: isize) -> i32 {
+        let st = unsafe { &mut *(l as *mut (u32, bool)) };
+        let mut p = 0u32;
+        unsafe { GetWindowThreadProcessId(h, &mut p) };
+        if p == st.0 && unsafe { IsWindowVisible(h) } != 0 { st.1 = true; return 0; }
+        1
+    }
+    let mut st = (pid, false);
+    unsafe { EnumWindows(each, &mut st as *mut _ as isize) };
+    st.1
 }
 
 /// Local (year, month, day).

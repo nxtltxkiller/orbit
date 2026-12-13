@@ -98,7 +98,7 @@ function run(side, scenario) {
   if (mcRunning()) { console.error('Minecraft is running; close it first'); process.exit(2); }
   freshCopy();
   const env = { ...process.env, ORBIT_AGENT_JAR: jars[side], ORBIT_TEST_UNCAPPED: '1', ORBIT_TEST_HOLD: String(secs),   // secs IN the world (test-launch counts from 'joined the game')
-    ORBIT_TEST_JVM: `-Dorbit.bench=true -Dorbit.bench.window=15 -Dorbit.bench.scenario=${scenario}` + (scenario === 'cosmetics' ? ' -Dorbit.pets.force=wolf_pvp -Dorbit.capes.force=lightning' : '') };
+    ORBIT_TEST_JVM: `-Dorbit.bench=true -Dorbit.bench.window=15 -Dorbit.bench.scenario=${scenario} ${process.env.ORBIT_BENCH_JVM || ""}` + (scenario === 'cosmetics' ? ' -Dorbit.pets.force=wolf_pvp -Dorbit.capes.force=lightning' : '') };
   const r = spawnSync(process.execPath, [path.join(__dirname, 'test-launch.js'), 'opengl', String(secs + 120), BENCH_WORLD],   // + time to start and load
     { env, encoding: 'utf8', timeout: (secs + 200) * 1000, maxBuffer: 64 << 20 });
   // timeout: test-launch is dead but its javaw may live on. Kill only a javaw playing the bench copy (never his own game).

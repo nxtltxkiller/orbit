@@ -116,7 +116,7 @@ pub(crate) fn act(app: &mut App, ctx: &egui::Context, inst: Option<&Inst>, a: Ac
 
 /// Plays another instance: installs its Minecraft + Fabric if missing, then launches it from its own folder.
 pub(crate) fn play(app: &mut App, ctx: &egui::Context, i: &Inst) {
-    if app.busy() { app.toast("Minecraft is already running."); return; }
+    if !app.can_play() { app.toast("Minecraft is already running (Tune > Launcher > Allow more than one game)."); return; }
     app.toast(format!("Starting {} (Minecraft {})", i.name, i.mc));
     let alt = launch::Alt { mc: i.mc.clone(), loader: i.loader_version.clone(), game_dir: i.dir.clone() };
     let (paths, id, name, mc, loader) = (app.paths.clone(), i.id.clone(), i.name.clone(), i.mc.clone(), i.loader_version.clone());
