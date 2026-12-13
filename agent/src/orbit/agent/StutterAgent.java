@@ -94,6 +94,7 @@ public final class StutterAgent {
             public byte[] transform(ClassLoader loader, String name, Class<?> redefined,
                                     ProtectionDomain domain, byte[] bytes) {
                 final boolean glfw = meter && "org/lwjgl/glfw/GLFW".equals(name);
+                final boolean gl = meter && "org/lwjgl/opengl/GL32C".equals(name);   // fence waits (Exp present split)
                 final boolean render = "com/mojang/blaze3d/systems/RenderSystem".equals(name);
                 final boolean splash = SPLASH.equals(name), limiter = FPS_LIMITER.equals(name);
                 final boolean levelLoad = splashLook && "net/minecraft/class_3928".equals(name);   // LevelLoadingScreen
@@ -112,7 +113,7 @@ public final class StutterAgent {
                 final boolean entityRm = "net/minecraft/class_898".equals(name);   // EntityRenderManager.shouldRender: lobby player hiding (Director)
                 final boolean overlay = OVERLAY.equals(name), ctxBar = CONTEXT_BAR.equals(name);
                 final boolean worldR = "net/minecraft/class_761".equals(name), stack = "net/minecraft/class_1799".equals(name), boss = "net/minecraft/class_337".equals(name), chatScreen = "net/minecraft/class_408".equals(name), itemR = "net/minecraft/class_916".equals(name), drawCtx = "net/minecraft/class_332".equals(name), label = "net/minecraft/class_11689$class_12050".equals(name);
-                if (!entityRm && !label && !drawCtx && !itemR && !worldR && !stack && !boss && !chatScreen && !overlay && !ctxBar && !splash && !levelLoad && !connectS && !messageS && !hitboxR && !cubeMap && !limiter && !screen && !glfw && !render && !saves && !widget && !hud && !mouse && !keyboard && !skins && !tab && !ticks && !attacks && !net && !conn && !shoulder && !living && !capeFeature && !playerModel && !held && !nametag && !elytra && !tabHud && !chatHud && !msgHandler) return null;
+                if (!entityRm && !label && !drawCtx && !itemR && !worldR && !stack && !boss && !chatScreen && !overlay && !ctxBar && !splash && !levelLoad && !connectS && !messageS && !hitboxR && !cubeMap && !limiter && !screen && !glfw && !gl && !render && !saves && !widget && !hud && !mouse && !keyboard && !skins && !tab && !ticks && !attacks && !net && !conn && !shoulder && !living && !capeFeature && !playerModel && !held && !nametag && !elytra && !tabHud && !chatHud && !msgHandler) return null;
                 try {
                     ClassReader reader = new ClassReader(bytes);
                     ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
@@ -121,6 +122,27 @@ public final class StutterAgent {
                         public MethodVisitor visitMethod(int access, String method, String desc,
                                                          String signature, String[] exceptions) {
                             MethodVisitor mv = super.visitMethod(access, method, desc, signature, exceptions);
+                            // Exp: present split (swap, fence waits) and borderless fullscreen
+                            if (glfw && "glfwSwapBuffers".equals(method) && "(J)V".equals(desc) || gl && ("glClientWaitSync".equals(method) && "(JIJ)I".equals(desc) || "glWaitSync".equals(method) && "(JIJ)V".equals(desc))) {
+                                final String in = glfw ? "swapIn" : "fenceIn", out = glfw ? "swapOut" : "fenceOut";
+                                return new AdviceAdapter(Opcodes.ASM9, mv, access, method, desc) {
+                                    @Override protected void onMethodEnter() { mv.visitMethodInsn(INVOKESTATIC, "orbit/agent/Exp", in, "()V", false); }
+                                    @Override protected void onMethodExit(int opcode) { if (opcode != ATHROW) mv.visitMethodInsn(INVOKESTATIC, "orbit/agent/Exp", out, "()V", false); }
+                                };
+                            }
+                            if (glfw && "glfwSetWindowMonitor".equals(method) && "(JJIIIII)V".equals(desc)) {
+                                return new AdviceAdapter(Opcodes.ASM9, mv, access, method, desc) {
+                                    @Override
+                                    protected void onMethodEnter() {
+                                        mv.visitVarInsn(LLOAD, 0); mv.visitVarInsn(LLOAD, 2);
+                                        for (int s = 4; s <= 8; s++) mv.visitVarInsn(ILOAD, s);
+                                        mv.visitMethodInsn(INVOKESTATIC, "orbit/agent/Exp", "setMonitor", "(JJIIIII)Z", false);
+                                        Label go = new Label();
+                                        mv.visitJumpInsn(IFEQ, go); mv.visitInsn(RETURN); mv.visitLabel(go);
+                                        mv.visitFrame(Opcodes.F_NEW, 7, new Object[] { Opcodes.LONG, Opcodes.LONG, Opcodes.INTEGER, Opcodes.INTEGER, Opcodes.INTEGER, Opcodes.INTEGER, Opcodes.INTEGER }, 0, new Object[0]);
+                                    }
+                                };
+                            }
                             if (glfw && "glfwPollEvents".equals(method) && "()V".equals(desc)) {
                                 return new AdviceAdapter(Opcodes.ASM9, mv, access, method, desc) {
                                     @Override
@@ -828,6 +850,7 @@ public final class StutterAgent {
                             : chatHud ? "[Orbit] troll week hooked into chat"
                             : msgHandler ? "[Orbit] troll week hooked into signed chat"
                             : screen ? "[Orbit] party lineup hooked into Screen.render"
+                            : gl ? "[Orbit] fence timer hooked into GL32C"
                             : "[Orbit] stutter meter attached to " + (glfw ? "glfwPollEvents" : "RenderSystem.flipFrame"));
                     return writer.toByteArray();
                 } catch (Throwable t) {

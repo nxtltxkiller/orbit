@@ -89,7 +89,7 @@ public final class Perf {
     /** Waits until the frame due at `due` (0 = now), handling input while more than 1.5 ms are left, spinning the rest.
      *  Returns when the next frame is due. Also used by Director's caps. */
     static long pace(int fps, long due) throws Throwable {
-        if (waitEvents == null) waitEvents = MethodHandles.lookup().findStatic(Class.forName("org.lwjgl.glfw.GLFW"), "glfwWaitEventsTimeout", MethodType.methodType(void.class, double.class));
+        if (waitEvents == null) waitEvents = MethodHandles.lookup().findStatic(Exp.lw("org.lwjgl.glfw.GLFW"), "glfwWaitEventsTimeout", MethodType.methodType(void.class, double.class));
         long period = 1_000_000_000L / fps, now = System.nanoTime(), target = due;
         if (target == 0 || now - target > period) target = now;   // more than a frame late (loading, a hitch): start over
         long rem;
@@ -138,12 +138,20 @@ public final class Perf {
         return null;
     }
     static int refreshHz() { return refreshRate(); }
+    /** A short note at the top of the screen for 4 s (drawn with the HUD). */
+    static void toast(String s) { toast = s; toastAt = System.currentTimeMillis(); }
     private static int refreshRate() {
         try {
-            Class<?> g = Class.forName("org.lwjgl.glfw.GLFW");
-            long mon = (Long) g.getMethod("glfwGetPrimaryMonitor").invoke(null);
-            Object mode = g.getMethod("glfwGetVideoMode", long.class).invoke(null, mon);
-            int r = (Integer) mode.getClass().getMethod("refreshRate").invoke(mode);
+            // the fastest connected monitor (the game may not be on the primary one): a cap or guard must never sit
+            // under the refresh of the screen it's on (320/360 Hz included)
+            Class<?> g = Exp.lw("org.lwjgl.glfw.GLFW");
+            Object mons = g.getMethod("glfwGetMonitors").invoke(null);
+            int n = mons == null ? 0 : (Integer) mons.getClass().getMethod("remaining").invoke(mons), r = 0;
+            java.lang.reflect.Method get = mons == null ? null : mons.getClass().getMethod("get", int.class), vm = g.getMethod("glfwGetVideoMode", long.class);
+            for (int i = 0; i < n; i++) {
+                Object mode = vm.invoke(null, (Long) get.invoke(mons, i));
+                if (mode != null) r = Math.max(r, (Integer) mode.getClass().getMethod("refreshRate").invoke(mode));
+            }
             return r > 0 ? r : 60;
         } catch (Throwable t) { return 60; }
     }
@@ -223,7 +231,8 @@ public final class Perf {
     static final ModOpt SODIUM_CULL = new ModOpt("sodiumCull", "sodium-options.json", Pattern.compile("(\"use_entity_culling\"\\s*:\\s*)(true|false)()"), "true", "false");
     static final ModOpt SODIUM_FOG = new ModOpt("sodiumFog", "sodium-options.json", Pattern.compile("(\"use_fog_occlusion\"\\s*:\\s*)(true|false)()"), "true", "false");
     static final ModOpt SODIUM_ANIM = new ModOpt("sodiumAnim", "sodium-options.json", Pattern.compile("(\"animate_only_visible_textures\"\\s*:\\s*)(true|false)()"), "true", "false");
-    static final ModOpt[] MODS = { GNETUM, GNETUM_HUD, GNETUM_FPS, CULL, CULL_BE, PARTICLE_DIST, SODIUM_CULL, SODIUM_FOG, SODIUM_ANIM };
+    static final ModOpt SODIUM_AHEAD = new ModOpt("sodiumAhead", "sodium-options.json", Pattern.compile("(\"cpu_render_ahead_limit\"\\s*:\\s*)(\\d+)()"), null, null);
+    static final ModOpt[] MODS = { GNETUM, GNETUM_HUD, GNETUM_FPS, CULL, CULL_BE, PARTICLE_DIST, SODIUM_CULL, SODIUM_FOG, SODIUM_ANIM, SODIUM_AHEAD };
     static final int[] GNETUM_FPS_STEPS = { 20, 30, 45, 60, 90, 120, 144 };
     static final String[] PARTICLE_STEPS = { "0.25", "0.5", "0.75", "1.0" };
 

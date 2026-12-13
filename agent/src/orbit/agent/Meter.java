@@ -50,6 +50,7 @@ public final class Meter {
         endFrame(System.nanoTime());
         Director.pace();   // after the frame is measured: the wait counts toward the next frame, as Minecraft's own limiter does
         AiFrames.frame();   // the AI's frame recorder shoots finished frames only
+        Exp.tick();   // FPS experiments: settings changes, A/B flips (render thread: GLFW + the core hint need it)
         Pets.testShot();
         Party.testShot();
         TitleMenu.testShot();
@@ -58,7 +59,8 @@ public final class Meter {
 
     private static long flipStart;
     /** End of RenderSystem.flipFrame: how long presenting the frame (swap + poll) took. */
-    public static void flipped() { if (flipStart != 0) Stats.present(System.nanoTime() - flipStart); }
+    public static void flipped() { if (flipStart != 0) { long ns = System.nanoTime() - flipStart; Stats.present(ns); Exp.present(ns); } }
+    static Thread renderThread() { return render; }
 
     public static void enter() {
         long now = System.nanoTime();
@@ -73,7 +75,8 @@ public final class Meter {
 
     public static void exit() {
         inPoll = false;
-        long ms = (System.nanoTime() - pollStartNs) / 1_000_000L;
+        long ns = System.nanoTime() - pollStartNs, ms = ns / 1_000_000L;
+        if (Thread.currentThread() == render) Exp.poll(ns);
         if (ms < 20) return;
         if (Thread.currentThread() == render) System.out.println("Pause - pollEvents - " + ms + "ms" + where(pollSamples));
         else System.out.println("[Orbit] Poll-thread pause - " + ms + "ms" + where(pollSamples));
@@ -94,7 +97,7 @@ public final class Meter {
             double frameMs = (now - frameStartNs) / 1e6;
             String at = where(frameSamples);
             boolean limiter = at.contains("glfwWaitEventsTimeout") || at.contains("limitDisplayFPS");
-            if (!limiter) minuteFrame(now, frameMs);   // tabbed-out / menu-capped frames would fake a bad 1% low
+            if (!limiter) minuteFrame(now, frameMs); else Exp.drop();   // tabbed-out / menu-capped frames would fake a bad 1% low
             if (frameMs >= 50 && avgFrameMs > 0 && avgFrameMs < 20 && !limiter) {
                 System.out.println("[Orbit] Hitch - " + Math.round(frameMs) + "ms" + at);
             } else if (!limiter && avgFrameMs > 0 && avgFrameMs < 8 && frameMs >= Math.max(8, avgFrameMs * 5)) {

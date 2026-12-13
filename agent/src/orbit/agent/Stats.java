@@ -50,6 +50,7 @@ final class Stats {
     private static double lastPres, slowMs, slowPres; private static long slowN, slowTick;
     static void frame(long now, double ms) {
         Director.frame(now, ms);
+        Exp.frame(now, ms);
         boolean tk = ticked;
         if (tk) { ticked = false; tickN++; tickMs += ms; if (ms > tickMax) tickMax = ms; }
         if (p99Ms > 0 && ms > p99Ms) { slowN++; slowMs += ms; slowPres += lastPres; if (tk) slowTick++; }
@@ -88,6 +89,7 @@ final class Stats {
         sb.append(" (frames ").append(frames).append(')');
         if (tickN > 0) sb.append(" | tickframes ").append(tickN).append(" avg ").append(f2(tickMs / tickN)).append(" max ").append(f2(tickMax)).append(" rest ").append(f2((sumMs - tickMs) / Math.max(1, frames - tickN)));
         if (slowN > 0) sb.append(" | slow ").append(slowN).append(" avg ").append(f2(slowMs / slowN)).append(" pres ").append(f2(slowPres / slowN)).append(" tick ").append(slowTick * 100 / slowN).append('%');
+        sb.append(Exp.split());
         sb.append(Bench.toggleWindow());
         System.out.println(sb);
         if (PROFILE && !orbitHot.isEmpty()) {   // -Dorbit.profile: where the "orbit" share goes

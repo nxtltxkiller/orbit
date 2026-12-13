@@ -44,6 +44,8 @@ public final class HudEditor {
             if (key == 67 && (currentScreen.get(Hud.client()) == null || action == 0)) Hud.zoomKey(action != 0);   // C: hold to zoom (Zoom module)
             if (currentScreen.get(Hud.client()) == null && Music.key(key)) return;   // Now Playing: numpad play/pause/next/prev
             if (currentScreen.get(Hud.client()) == null && key == (int) Hud.f("profile", "key", 334)) { Hud.cycleProfile(); return; }   // Numpad +: next HUD profile
+            int abKey = (int) Hud.f("fpsab", "key", 0);   // FPS A/B test (Exp): unbound until set on its card
+            if (abKey > 0 && key == abKey && currentScreen.get(Hud.client()) == null) { Exp.abToggle(); return; }
             if (key == Ai.KEY) { if (currentScreen.get(Hud.client()) == null) Ai.toggle(); return; }
             if (key == Grinder.KEY) { Grinder.toggle(); return; }
             if (currentScreen.get(Hud.client()) == null && Waypoints.hotkey(player.get(Hud.client()), key, (Integer) keyMods.invoke(keyInput))) return;   // N menu, J add, M mark, hide/delete/sneak/sign keys
@@ -218,7 +220,7 @@ public final class HudEditor {
         if (k >= 48 && k <= 57) return String.valueOf((char) k);
         if (k >= 290 && k <= 314) return "F" + (k - 289);
         return switch (k) {
-            case 261 -> "Del"; case 260 -> "Ins";
+            case 0 -> "None"; case 261 -> "Del"; case 260 -> "Ins";
             case 32 -> "Space"; case 340 -> "LShift"; case 344 -> "RShift"; case 341 -> "LCtrl"; case 345 -> "RCtrl";
             case 342 -> "LAlt"; case 346 -> "RAlt"; case 258 -> "Tab"; case 280 -> "Caps"; case 96 -> "`";
             case 320, 321, 322, 323, 324, 325, 326, 327, 328, 329 -> "Num" + (k - 320);

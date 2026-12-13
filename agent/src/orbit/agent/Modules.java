@@ -125,6 +125,22 @@ final class Modules {
         c.value = () -> (int) Hud.f("perf", "lobbyRadius", 10) + " blocks"; c.step = steps("perf", "lobbyRadius", new int[] { 4, 6, 10, 16, 32, 64 }, 10); l.add(c);
         l.add(flag("p:warm", "Warm start", "Preloads game classes in menus so first hits and explosions don't hitch", C_PERF, "perf", "warm", true));
         l.add(flag("p:monitor", "Performance monitor", "Logs 1%/0.1% lows and what limits your FPS each minute", C_PERF, "perf", "monitor", false));
+        // FPS experiments (Exp): compare them with the A/B test in real fights
+        l.add(flag("p:borderless", "Borderless fullscreen", "Monitor-sized window instead of exclusive fullscreen  ·  live", C_PERF, "perf", "borderless", false));
+        if (Perf.mod(Perf.SODIUM_AHEAD) != null) {
+            c = new Card("p:ahead", "Sodium render-ahead", "CPU frames queued ahead of the GPU: fewer = less input lag  ·  live", C_PERF);
+            c.value = () -> { int a = Exp.ahead(); return (a < 0 ? Perf.mod(Perf.SODIUM_AHEAD) : String.valueOf(a)) + " frames"; };
+            c.step = d -> { int a = Exp.ahead(); if (a < 0) a = Integer.parseInt(Perf.mod(Perf.SODIUM_AHEAD)); Exp.setAhead(Math.max(1, Math.min(3, a + d)), true); }; l.add(c);
+        }
+        c = new Card("p:core", "Render thread core hint", "Asks Windows to prefer one core for rendering (a hint, never pinned)", C_PERF);
+        c.value = () -> { int v = (int) Hud.f("perf", "idealCore", -1); return v < 0 ? "Off" : "CPU " + v; };
+        c.step = d -> { int v = (int) Hud.f("perf", "idealCore", -1), i = 0; for (int k = 0; k < Exp.CORES.length; k++) if (Exp.CORES[k] == v) i = k;
+            int n = Exp.CORES[Math.floorMod(i + d, Exp.CORES.length)]; Hud.put("perf", "idealCore", n < Runtime.getRuntime().availableProcessors() ? n : -1); Hud.save(); }; l.add(c);
+        l.add(flag("p:memwatch", "Memory watch", "RAM + heap in the perf log, warns when memory runs low", C_PERF, "perf", "memWatch", false));
+        c = new Card("p:ab", "FPS A/B test", "Flips the experiment every 15 s  ·  results: config/orbit/fps-experiments.txt", C_PERF);
+        c.on = Exp::abRunning; c.toggle = Exp::abToggle;
+        c.value = Exp::abLabel; c.step = d -> { if (!Exp.abRunning()) { Hud.put("perf", "abExp", Math.floorMod(Exp.abExp() + d, Exp.AB_NAMES.length)); Hud.save(); } };
+        c.key = keyOf("fpsab", 0); c.bindTo = "fpsab"; l.add(c);
         c = new Card("p:entitydist", "Entity distance", "How far mobs and players render", C_PERF);
         c.value = () -> Perf.entityDistance() + "%"; c.step = Perf::stepEntityDistance; l.add(c);
         c = new Card("p:particles", "Particles", "How many particles Minecraft spawns", C_PERF);
