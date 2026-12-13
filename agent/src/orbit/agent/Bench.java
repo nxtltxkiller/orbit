@@ -27,6 +27,22 @@ final class Bench {
     private static Field fPlayer;
     private static Method single, net, cmd, getYaw, setYaw;
 
+    // In-run A/B: -Dorbit.bench.toggle=perf.x,perf.y flips these settings (in memory only, never saved)
+    // at every Stats window, and each perf line says which state it measured: no launch-to-launch variance in the delta.
+    private static final String[] TOGGLE = System.getProperty("orbit.bench.toggle", "").isEmpty() ? new String[0] : System.getProperty("orbit.bench.toggle").split(",");
+    private static boolean togOn = true;
+    /** Stats.report, at the end of a window: the state that window measured, then flip for the next. */
+    static String toggleWindow() {
+        if (TOGGLE.length == 0 || !Hud.ready()) return "";
+        String was = togOn ? "on" : "off";
+        togOn = !togOn;
+        for (String k : TOGGLE) {
+            if (k.equals("hitboxes")) { if (Fx.hitboxes() != togOn) Fx.toggleHitboxes(); continue; }   // F3+B (starts as the player left it)
+            int d = k.indexOf('.'); Hud.put(k.substring(0, d), k.substring(d + 1), togOn);
+        }
+        return " | toggle " + was;
+    }
+
     /** Fight.tick, every client tick. */
     static void tick(Object mc) {
         if (SCENARIO.isEmpty() || SCENARIO.equals("static") || failed || mc == null) return;
@@ -69,7 +85,7 @@ final class Bench {
     private static Method attack, swing, cooldown, setPressed, setPitch, entities, sqDist, getX, getY, getZ, eyeY, alive;
     private static Field fIm, fWorld; private static Object[] keys; private static Object mainHand;
     private static Class<?> living, player;
-    private static Object foe;
+    private static Object foe; private static double[] home;
     private static void fight(Object mc, Object me, int t) throws Exception {
         if (attack == null) {
             Class<?> c = mc.getClass(); ClassLoader cl = c.getClassLoader();
@@ -88,11 +104,17 @@ final class Bench {
             for (int i = 0; i < f.length; i++) keys[i] = opts.getClass().getField(f[i]).get(opts);
         }
         if (t == 100) {
-            for (String s : new String[] { "difficulty normal", "gamerule doDaylightCycle false", "time set noon", "gamemode survival",
+            for (String s : new String[] { "difficulty normal", "gamerule doMobSpawning false", "kill @e[type=!player]", "gamerule doDaylightCycle false", "time set noon", "gamemode survival",
                     "effect give @s resistance infinite 4 true", "effect give @s saturation infinite 0 true", "effect give @s regeneration infinite 3 true",
                     "item replace entity @s weapon.mainhand with diamond_sword", "item replace entity @s armor.chest with diamond_chestplate" }) run(mc, s);
         }
         if (t < 105) return;
+        if (t == 105) home = new double[] { (Double) getX.invoke(me), (Double) getY.invoke(me), (Double) getZ.invoke(me) };
+        // same spot and view every run: the fight drifting into other terrain made runs bimodal (~2000 vs ~2350 fps)
+        if (t % 60 == 0 && foe != null && !player.isInstance(foe)) {
+            run(mc, "tp @s " + home[0] + " " + home[1] + " " + home[2] + " 180 0");
+            run(mc, "tp @e[type=husk] " + home[0] + " " + home[1] + " " + (home[2] - 3));
+        }
         if (foe == null || !(Boolean) alive.invoke(foe) || (Double) sqDist.invoke(foe, me) > 400) {
             // another player (a HeroBot like the Theobald world's) is the best opponent; else an armoured husk
             foe = null;
@@ -107,10 +129,10 @@ final class Bench {
             if (foe != null && best > 64) { run(mc, "tp @s " + (Double) getX.invoke(foe) + " " + (Double) getY.invoke(foe) + " " + ((Double) getZ.invoke(foe) + 3)); }
             if (foe == null && t % 20 == 0) {   // (re)summon 3 blocks ahead
                 run(mc, "kill @e[type=husk]");
-                run(mc, "summon husk ^ ^ ^3 {PersistenceRequired:1b,CanPickUpLoot:0b,Health:2048f,attributes:[{id:\"minecraft:max_health\",base:2048}],"
+                run(mc, "summon husk " + home[0] + " " + home[1] + " " + (home[2] - 3) + " {PersistenceRequired:1b,CanPickUpLoot:0b,Health:2048f,attributes:[{id:\"minecraft:max_health\",base:2048}],"
                         + "equipment:{head:{id:\"minecraft:diamond_helmet\",count:1},chest:{id:\"minecraft:diamond_chestplate\",count:1},mainhand:{id:\"minecraft:iron_sword\",count:1}}}");
             }
-            if (foe != null) System.out.println("[Orbit] bench fight vs " + foe.getClass().getSimpleName() + (bot ? " (player)" : ""));
+            if (foe != null && t < 400) System.out.println("[Orbit] bench fight vs " + foe.getClass().getSimpleName() + (bot ? " (player)" : ""));
             for (Object k : keys) setPressed.invoke(k, false);
             return;
         }

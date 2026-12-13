@@ -31,7 +31,7 @@ console.log(`[mods] ${mods.filter(m => m.enabled).length} on, ${mods.filter(m =>
 // Windowed for the test only; the player's own options.txt is restored afterwards.
 const opts = path.join(P.INSTANCE, 'options.txt');
 const original = fs.existsSync(opts) ? fs.readFileSync(opts, 'utf8') : null;
-if (original) fs.writeFileSync(opts, (process.env.ORBIT_TEST_AI ? original.replace(/^soundCategory_master:.*$/m, 'soundCategory_master:0.0') : original).replace(/^fullscreen:true$/m, 'fullscreen:false').replace(/^pauseOnLostFocus:true$/m, 'pauseOnLostFocus:false'));   // a hidden test window never has focus
+if (original) fs.writeFileSync(opts, (!process.env.ORBIT_TEST_SOUND ? original.replace(/^soundCategory_master:.*$/m, 'soundCategory_master:0.0') : original).replace(/^fullscreen:true$/m, 'fullscreen:false').replace(/^pauseOnLostFocus:true$/m, 'pauseOnLostFocus:false'));   // a hidden test window never has focus
 // ORBIT_TEST_UNCAPPED=1: no VSync, no FPS cap and no unfocused-window limit, so a benchmark measures the PC.
 if (process.env.ORBIT_TEST_UNCAPPED === '1') options.write({ enableVsync: false, maxFps: 260, inactivityFpsLimit: 'minimized' });
 let restored = false;
@@ -58,7 +58,7 @@ let verdict = 'timeout';
 const errors = [];
 const onLine = line => {
   if (/Pause - pollEvents|\[Orbit\]|ERROR|FATAL|Exception|Incompatible|requires|Stopping!|Sound engine started|Loading \d+ mods|Backend library|Saving|joined the game|Preparing/.test(line)) {
-    console.log(line.slice(0, 300));
+    console.log(line.slice(0, /\[Orbit\] perf /.test(line) ? 900 : 300));
   }
   if (/ERROR|FATAL|Incompatible mod set/.test(line)) errors.push(line.slice(0, 300));
   if (world && /joined the game/.test(line) && verdict === 'timeout') {

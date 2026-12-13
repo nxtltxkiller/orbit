@@ -173,6 +173,7 @@ public final class Fight {
 
     /** End of MinecraftClient.tick. */
     public static void tick(Object c) {
+        Stats.ticked = true;
         Fx.tick();   // weather, TNT countdown, auto-gg, screenshot copy
         Director.tick(c);
         Bench.tick(c);

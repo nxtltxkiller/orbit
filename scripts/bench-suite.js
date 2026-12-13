@@ -94,16 +94,38 @@ function cleanup() {
 process.on('exit', cleanup);
 process.on('SIGINT', () => process.exit(130));
 
+// Side B as a settings variant of the same jar (both jars may be the same file):
+//   ORBIT_BENCH_B_JVM="-Dx=y"   extra JVM flags for B only
+//   ORBIT_BENCH_B_FILES='[{"file":"config/gnetum.json","path":["numberOfPasses"],"value":6},{"file":"options.txt","re":"^particles:\\d","rep":"particles:1"}]'
+//   (paths under the instance folder; JSON keys by path, text by regex). Restored after every B run, and on exit.
+const B_FILES = JSON.parse(process.env.ORBIT_BENCH_B_FILES || '[]');
+const restoreB = [];
+function applyB() {
+  for (const f of B_FILES) {
+    const p = path.join(P.INSTANCE, f.file), old = fs.readFileSync(p, 'utf8');
+    restoreB.push([p, old]);
+    if (f.re) fs.writeFileSync(p, old.replace(new RegExp(f.re, 'm'), f.rep));
+    else { const o = JSON.parse(old); let t = o; for (const k of f.path.slice(0, -1)) t = t[k] = t[k] || {}; t[f.path[f.path.length - 1]] = f.value; fs.writeFileSync(p, JSON.stringify(o, null, 2)); }
+  }
+}
+function undoB() { while (restoreB.length) { const [p, old] = restoreB.pop(); try { fs.writeFileSync(p, old); } catch {} } }
+process.on('exit', undoB);
+
 function run(side, scenario) {
   if (mcRunning()) { console.error('Minecraft is running; close it first'); process.exit(2); }
   freshCopy();
+  if (side === 'B') applyB();
+  try { return run0(side, scenario); } finally { undoB(); }
+}
+function run0(side, scenario) {
   const env = { ...process.env, ORBIT_AGENT_JAR: jars[side], ORBIT_TEST_UNCAPPED: '1', ORBIT_TEST_HOLD: String(secs),   // secs IN the world (test-launch counts from 'joined the game')
-    ORBIT_TEST_JVM: `-Dorbit.bench=true -Dorbit.bench.window=15 -Dorbit.bench.scenario=${scenario} ${process.env.ORBIT_BENCH_JVM || ""}` + (scenario === 'cosmetics' ? ' -Dorbit.pets.force=wolf_pvp -Dorbit.capes.force=lightning' : '') };
+    ORBIT_TEST_JVM: `-Dorbit.bench=true -Dorbit.bench.window=15 -Dorbit.bench.scenario=${scenario} ${process.env.ORBIT_BENCH_JVM || ""} ${side === 'B' ? process.env.ORBIT_BENCH_B_JVM || '' : ''}` + (scenario === 'cosmetics' ? ' -Dorbit.pets.force=wolf_pvp -Dorbit.capes.force=lightning' : '') };
   const r = spawnSync(process.execPath, [path.join(__dirname, 'test-launch.js'), 'opengl', String(secs + 120), BENCH_WORLD],   // + time to start and load
     { env, encoding: 'utf8', timeout: (secs + 200) * 1000, maxBuffer: 64 << 20 });
   // timeout: test-launch is dead but its javaw may live on. Kill only a javaw playing the bench copy (never his own game).
   if (r.error && r.error.code === 'ETIMEDOUT') spawnSync('powershell.exe', ['-NoProfile', '-Command',
     `Get-CimInstance Win32_Process -Filter "Name='javaw.exe'" | Where-Object { $_.CommandLine -like '*${BENCH_WORLD}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`]);
+  try { const d = path.join(__dirname, '..', 'bench', 'logs'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, `${scenario}-${side}-${Date.now()}.log`), String(r.stdout)); } catch {}   // raw lines, for the bottleneck split and hot paths
   // "[Orbit] Agent bench fps N" (one per second) is printed by every agent build, old ones too: a common yardstick.
   const sec = [...String(r.stdout).matchAll(/Agent bench fps (\d+)/g)].map(m => +m[1]).slice(15);   // first 15 s settle
   const secAvg = sec.length ? sec.reduce((a, b) => a + b, 0) / sec.length : null;

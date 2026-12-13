@@ -1717,19 +1717,24 @@ public final class Pets {
                 System.out.println("[Orbit] demo emote " + (e >= 0 ? EMOTES[e] : "?"));
             }
             if (!cosSent && self() != null) publishCos();
-            int myAura = Math.min(myCos()[2], AURAS.length - 1);
-            if (Ui.covered()) return;   // a full-screen Orbit menu hides the screen effects: don't draw them under it
-            long e0 = Cost.start();
-            if (myAura > 0 && !Hud.lite() && Hud.b("pets", "emotes", true) && Hud.b("cos", "edges", true)) edges(ctx, w, h, myAura, now);   // Lite / Competitive fight: no screen-edge aura
-            Cost.end("aura screen", e0); e0 = Cost.start();
-            if (myAura > 0 && !Hud.lite() && AURA_RGB[myAura] == -3 && Hud.b("cos", "edges", true)) dragonGlow(ctx, w, h, now);
-            int myHands = Math.min(myCos()[3], HANDS.length - 1);
-            if (myHands > 0 && !Hud.lite() && Hud.b("pets", "emotes", true) && Hud.b("cos", "handsScreen", true)) handEdges(ctx, w, h, myHands, now);
-            Cost.end("hands screen", e0);
+            screenFx(ctx, w, h, now);
             if (WHEEL_TEST && !wheel && now - wheelAt > 4000) { wheel = true; wheelAt = 0; pick = (pick + 1) % 4; }   // test only: open, pick moves
             if (!wheel) return;
             wheelDraw(ctx, w, h, now);
         } catch (Throwable t) { off(t); }
+    }
+
+    /** The screen-edge aura, dragon glow and hand flames (every frame; caching them in Gnetum's layer measured no gain, 2026-12-13). */
+    static void screenFx(Object ctx, int w, int h, long now) throws Exception {
+        if (failed || !ready || ctx == null || Ui.covered()) return;   // a full-screen Orbit menu hides the screen effects: don't draw them under it
+        int myAura = Math.min(myCos()[2], AURAS.length - 1);
+        long e0 = Cost.start();
+        if (myAura > 0 && !Hud.lite() && Hud.b("pets", "emotes", true) && Hud.b("cos", "edges", true)) edges(ctx, w, h, myAura, now);   // Lite / Competitive fight: no screen-edge aura
+        Cost.end("aura screen", e0); e0 = Cost.start();
+        if (myAura > 0 && !Hud.lite() && AURA_RGB[myAura] == -3 && Hud.b("cos", "edges", true)) dragonGlow(ctx, w, h, now);
+        int myHands = Math.min(myCos()[3], HANDS.length - 1);
+        if (myHands > 0 && !Hud.lite() && Hud.b("pets", "emotes", true) && Hud.b("cos", "handsScreen", true)) handEdges(ctx, w, h, myHands, now);
+        Cost.end("hands screen", e0);
     }
 
     // The wheel: dark glass discs on a ring, a soft white highlight that glides to your pick, the name in the middle.

@@ -590,9 +590,12 @@ public final class Fx {
     // care about, and armour stands, item frames and dropped items stop costing frames: ~20% in a busy base).
     static final String[] HB_MODES = { "All", "Living", "Players" };
     private static Class<?> livingC, playerC;
+    private static long hbAt = Long.MIN_VALUE / 2; private static int hbMode = 2;
     public static boolean hitboxFor(Object e) {
         try {
-            int m = (int) Hud.f("hitbox", "mode", 2);
+            long now = System.nanoTime();   // the mode is read 4x a second, not per entity per frame
+            if (now - hbAt > 250_000_000L) { hbAt = now; hbMode = (int) Hud.f("hitbox", "mode", 2); }
+            int m = hbMode;
             if (m <= 0 || e == null) return true;
             if (playerC == null) {
                 ClassLoader l = e.getClass().getClassLoader();

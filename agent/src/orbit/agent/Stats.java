@@ -35,7 +35,7 @@ final class Stats {
     private static final int[] pres = new int[2000];
     private static long presN; private static double presSum;
     static void present(long ns) {
-        double ms = ns / 1e6; presN++; presSum += ms;
+        double ms = ns / 1e6; presN++; presSum += ms; lastPres = ms;
         pres[Math.min(pres.length - 1, (int) (ms * 100))]++;
     }
     private static double presPct(double q) {
@@ -44,8 +44,16 @@ final class Stats {
         return 20;
     }
 
+    // frames that ran a client tick vs the rest (is the 1% low the 20 tick frames a second?)
+    static volatile boolean ticked; private static long tickN; private static double tickMs, tickMax;
+    // frames slower than the last window's p99: how much of them was present, and how many ran a tick
+    private static double lastPres, slowMs, slowPres; private static long slowN, slowTick;
     static void frame(long now, double ms) {
         Director.frame(now, ms);
+        boolean tk = ticked;
+        if (tk) { ticked = false; tickN++; tickMs += ms; if (ms > tickMax) tickMax = ms; }
+        if (p99Ms > 0 && ms > p99Ms) { slowN++; slowMs += ms; slowPres += lastPres; if (tk) slowTick++; }
+        lastPres = 0;
         if (start == 0) { start = now; window(); }
         frames++; sumMs += ms; if (ms > worst) worst = ms;
         int b = (int) (ms * 100);
@@ -78,6 +86,9 @@ final class Stats {
         if (presN > 0) sb.append(" | present avg ").append(f2(presSum / presN)).append(" p50 ").append(f2(presPct(0.5))).append(" p95 ").append(f2(presPct(0.95))).append(" p99 ").append(f2(presPct(0.99))).append(" ms share ").append(Math.round(presSum / sumMs * 100)).append('%');
         sb.append(" p95 ").append(f2(pct(0.95)));
         sb.append(" (frames ").append(frames).append(')');
+        if (tickN > 0) sb.append(" | tickframes ").append(tickN).append(" avg ").append(f2(tickMs / tickN)).append(" max ").append(f2(tickMax)).append(" rest ").append(f2((sumMs - tickMs) / Math.max(1, frames - tickN)));
+        if (slowN > 0) sb.append(" | slow ").append(slowN).append(" avg ").append(f2(slowMs / slowN)).append(" pres ").append(f2(slowPres / slowN)).append(" tick ").append(slowTick * 100 / slowN).append('%');
+        sb.append(Bench.toggleWindow());
         System.out.println(sb);
         if (PROFILE && !orbitHot.isEmpty()) {   // -Dorbit.profile: where the "orbit" share goes
             // one line each: test-launch keeps only the first 300 characters of a line
@@ -88,7 +99,7 @@ final class Stats {
     }
     private static void reset() {
         java.util.Arrays.fill(pres, 0); presN = 0; presSum = 0;
-        java.util.Arrays.fill(hist, 0); over = 0; overMs = 0; frames = 0; sumMs = 0; worst = 0;
+        java.util.Arrays.fill(hist, 0); over = 0; overMs = 0; frames = 0; sumMs = 0; worst = 0; tickN = 0; tickMs = 0; tickMax = 0; slowN = 0; slowMs = 0; slowPres = 0; slowTick = 0;
         window();
     }
     /** Average frame time (ms) of the slowest n frames. */
