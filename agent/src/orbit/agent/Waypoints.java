@@ -1877,6 +1877,25 @@ public final class Waypoints {
         save();
         edOpen = false;
     }
+    /** Moves this place's M-marked blocks into a waypoint (one waypoint for a whole trap); blocks it already has are skipped. */
+    private static void addMarks(Wp w) {
+        String here = place(owner);
+        if (!w.place.equals(here)) { flash("Go to " + placeName(w.place) + " to add blocks to it"); return; }
+        java.util.LinkedHashSet<Long> have = new java.util.LinkedHashSet<>();
+        if (w.isBlock()) for (int i = 0; i + 2 < w.blocks.length; i += 3) have.add(pack(w.blocks[i], w.blocks[i + 1], w.blocks[i + 2]));
+        int before = have.size();
+        for (Mark m : marks) if (m.place.equals(here)) have.add(pack(m.x, m.y, m.z));
+        int[] b = new int[have.size() * 3]; int i = 0;
+        for (long p : have) { b[i++] = (int) (p >> 38); b[i++] = (int) (p << 52 >> 52); b[i++] = (int) (p << 26 >> 38); }
+        w.blocks = b;
+        marks.removeIf(m -> m.place.equals(here));
+        occl.remove(w);
+        save();
+        int added = have.size() - before;
+        flash("Added " + added + " block" + (added == 1 ? "" : "s") + " to " + w.name + "  ·  " + have.size() + " in all");
+    }
+    /** x (26 bits) | z (26 bits) | y (12 bits), the same packing as BlockPos.asLong. */
+    private static long pack(int x, int y, int z) { return ((long) x & 0x3FFFFFF) << 38 | ((long) z & 0x3FFFFFF) << 12 | (y & 0xFFF); }
     private static void copy(Wp w) throws Exception {
         String txt = w.name + ": " + (int) Math.floor(w.x) + " " + (int) Math.floor(w.y) + " " + (int) Math.floor(w.z);
         Object kb = Refl.field(Hud.client(), "field_1774").get(Hud.client());
@@ -1919,6 +1938,13 @@ public final class Waypoints {
             String[] ax = { "X", "Y", "Z" };
             for (int i = 0; i < 3; i++) field(x + i * (fw + 4), y, fw, ed[i + 1].toString(), ax[i], edFocus == i + 1, "ed:field", i + 1);
             y += 21;
+            if (edWp != null) {   // traps: add blocks marked with M to this waypoint
+                int nm = marksHere(here), nb = edWp.isBlock() ? edWp.blocks.length / 3 : 0;
+                Ui.text(nb > 0 ? nb + " block" + (nb == 1 ? "" : "s") : "No blocks", x, y + 1, 0x80FFFFFF, 0.56f);
+                if (nm > 0) btn(x + w - Ui.width("Add " + nm + " marked", 0.62f) - 14, y - 2, "Add " + nm + " marked", "ed:addmarks", null, true);
+                else { String tip = keyLabel(markKey()) + " on blocks to add more"; Ui.text(tip, x + w - Ui.width(tip, 0.5f), y + 1.5f, 0x59FFFFFF, 0.5f); }
+                y += 18;
+            }
             label("COLOUR", x, y); y += 8;
             float s = Math.min(13, (w - (COLORS.length - 1) * 4) / COLORS.length);
             for (int i = 0; i < COLORS.length; i++) {
@@ -2210,6 +2236,7 @@ public final class Waypoints {
                 case "ed:here" -> { for (int i = 1; i < 4; i++) ed[i].setLength(0); ed[1].append((long) Math.floor(px(owner))); ed[2].append((long) Math.floor(py(owner))); ed[3].append((long) Math.floor(pz(owner))); }
                 case "ed:save" -> saveEditor();
                 case "ed:copy" -> { if (edWp != null) copy(edWp); }
+                case "ed:addmarks" -> { if (edWp != null) addMarks(edWp); }
                 case "ed:delete" -> {
                     if (edWp != null && now - edDelArmed < 3000) {
                         Wp w = edWp;
