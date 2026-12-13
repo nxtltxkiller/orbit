@@ -79,7 +79,16 @@ fn modal(app: &mut App, ctx: &egui::Context) {
         egui::ScrollArea::vertical().max_height(h).auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             for (i, x) in st.list.iter().enumerate() {
-                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 46.0), Sense::click());
+                // measure first: the row grows with its text (Segoe UI's line height made fixed 46 px rows overlap)
+                let w = ui.available_width() - 6.0;
+                let use_ = format!("{} MB{}{}", x.ram_mb.round(), if x.cpu >= 0.5 { format!(" · {:.1}% CPU", x.cpu) } else { String::new() }, if x.gpu >= 0.5 { format!(" · {:.1}% GPU", x.gpu) } else { String::new() });
+                let ug = ui.painter().layout_no_wrap(use_, FontId::proportional(12.0), MUTED);
+                let maxw = (w - 40.0 - 14.0 - ug.size().x - 12.0).max(80.0);
+                let name = if x.title.is_empty() { x.name.clone() } else { x.title.clone() };
+                let ng = ui.painter().layout(name, FontId::proportional(13.0), TEXT, maxw);
+                let wg = ui.painter().layout(x.why.clone(), FontId::proportional(11.5), DIM, maxw);
+                let rh = (10.0 + ng.size().y + 2.0 + wg.size().y + 10.0).max(48.0);
+                let (r, resp) = ui.allocate_exact_size(vec2(w, rh), Sense::click());
                 let p = ui.painter().clone();
                 p.rect_filled(r, CornerRadius::same(10), Color32::from_white_alpha(if resp.hovered() { 20 } else { 10 }));
                 if x.recommended { p.rect_filled(Rect::from_min_size(r.min + vec2(0.0, 6.0), vec2(2.0, r.height() - 12.0)), CornerRadius::same(1), ACCENT); }
@@ -87,15 +96,11 @@ fn modal(app: &mut App, ctx: &egui::Context) {
                 let b = ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(r.left() + 10.0, r.center().y - 9.0), vec2(18.0, 18.0))), |ui| tools_check(ui, &mut on, true)).inner;
                 if resp.clicked() && !b { on = !on; }
                 st.ticks[i] = on;
-                let use_ = format!("{} MB{}{}", x.ram_mb.round(), if x.cpu >= 0.5 { format!(" · {:.1}% CPU", x.cpu) } else { String::new() }, if x.gpu >= 0.5 { format!(" · {:.1}% GPU", x.gpu) } else { String::new() });
-                let ug = p.layout_no_wrap(use_, FontId::proportional(12.0), MUTED);
                 let tx = r.left() + 40.0;
-                let maxw = r.right() - 14.0 - ug.size().x - 12.0 - tx;
-                let name = if x.title.is_empty() { x.name.clone() } else { x.title.clone() };
-                let ng = p.layout(name, FontId::proportional(13.0), TEXT, maxw);
-                let wg = p.layout(x.why.clone(), FontId::proportional(11.5), DIM, maxw);
-                p.galley(pos2(tx, r.top() + 7.0), ng, TEXT);
-                p.galley(pos2(tx, r.top() + 25.0), wg, DIM);
+                let top = r.center().y - (ng.size().y + 2.0 + wg.size().y) / 2.0;
+                let nh = ng.size().y;
+                p.galley(pos2(tx, top), ng, TEXT);
+                p.galley(pos2(tx, top + nh + 2.0), wg, DIM);
                 p.galley(pos2(r.right() - 14.0 - ug.size().x, r.center().y - ug.size().y / 2.0), ug, MUTED);
             }
         });

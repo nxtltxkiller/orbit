@@ -77,6 +77,19 @@ public final class PauseMenu {
         System.out.println("[Orbit] pause menu ready");
     }
 
+    private static java.lang.reflect.Method bgM;
+    /** The blurred world behind the menu. Minecraft allows one blur per frame and throws on a second; another mod (or a
+     *  screen drawn under this one) may already have blurred this frame, so that case just skips the blur instead of
+     *  crashing the game ("Can only blur once per frame"). */
+    public static void background(Object screen, Object ctx, int mx, int my, float delta) {
+        try {
+            if (bgM == null) { ClassLoader l = screen.getClass().getClassLoader(); bgM = Class.forName("net.minecraft.class_437", false, l).getMethod("method_25420", Class.forName("net.minecraft.class_332", false, l), int.class, int.class, float.class); }
+            bgM.invoke(screen, ctx, mx, my, delta);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (!(e.getCause() instanceof IllegalStateException)) throw new RuntimeException(e.getCause());
+        } catch (Throwable t) { /* no background this frame */ }
+    }
+
     /** net/minecraft/OrbitPauseScreen extends GameMenuScreen: blurred world, then Orbit draws; clicks go to Orbit. */
     private static byte[] screenBytes() {
         String self = "net/minecraft/OrbitPauseScreen", base = "net/minecraft/class_433", me = "orbit/agent/PauseMenu", ctx = "Lnet/minecraft/class_332;";
@@ -90,7 +103,7 @@ public final class PauseMenu {
         m = cw.visitMethod(Opcodes.ACC_PUBLIC, "method_25394", "(" + ctx + "IIF)V", null, null);
         m.visitCode();
         m.visitVarInsn(Opcodes.ALOAD, 0); m.visitVarInsn(Opcodes.ALOAD, 1); m.visitVarInsn(Opcodes.ILOAD, 2); m.visitVarInsn(Opcodes.ILOAD, 3); m.visitVarInsn(Opcodes.FLOAD, 4);
-        m.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "net/minecraft/class_437", "method_25420", "(" + ctx + "IIF)V", false);
+        m.visitMethodInsn(Opcodes.INVOKESTATIC, me, "background", "(Ljava/lang/Object;Ljava/lang/Object;IIF)V", false);
         m.visitVarInsn(Opcodes.ALOAD, 0); m.visitVarInsn(Opcodes.ALOAD, 1); m.visitVarInsn(Opcodes.ILOAD, 2); m.visitVarInsn(Opcodes.ILOAD, 3);
         m.visitMethodInsn(Opcodes.INVOKESTATIC, me, "render", "(Ljava/lang/Object;Ljava/lang/Object;II)V", false);
         m.visitInsn(Opcodes.RETURN); m.visitMaxs(0, 0); m.visitEnd();

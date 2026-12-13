@@ -3,7 +3,7 @@
 use super::sh;
 use serde_json::Value;
 
-const PROTECTED: &[&str] = &["system", "idle", "registry", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso", "svchost", "dwm", "explorer",
+const PROTECTED: &[&str] = &["system", "idle", "registry", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso", "svchost", "dwm", "explorer", "orbit", "orbitnative", "orbit native", "claude",
     "fontdrvhost", "sihost", "ctfmon", "runtimebroker", "searchhost", "searchindexer", "startmenuexperiencehost", "shellexperiencehost",
     "textinputhost", "conhost", "dllhost", "audiodg", "spoolsv", "taskhostw", "taskmgr", "wmiprvse", "sgrmbroker", "wudfhost",
     "memcompression", "secure system", "securityhealthservice", "securityhealthsystray", "msmpeng", "nissrv", "mpdefendercoreservice",
