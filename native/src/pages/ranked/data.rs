@@ -21,7 +21,25 @@ pub struct Player { pub uuid: String, pub name: String, pub sr: i64, pub tier: &
 #[derive(Clone, Debug)]
 pub struct Kit { pub kit: String, pub sr: i64, pub w: i64, pub l: i64 }
 #[derive(Clone, Debug)]
-pub struct Match { pub t: i64, pub opp: String, pub win: bool, pub delta: i64, pub opp_sr: i64, pub src: String, pub counted: bool, pub why: String, pub server: String }
+pub struct Match { pub t: i64, pub opp: String, pub win: bool, pub delta: i64, pub opp_sr: i64, pub src: String, pub counted: bool, pub why: String, pub server: String, pub perf: RoundPerf }
+/// Connection and frame data the agent saved with the round (-1 = not recorded: older rounds, singleplayer ping).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoundPerf { pub ping: i64, pub jitter: i64, pub ping_max: i64, pub fps: i64, pub low1: i64, pub hitches: i64 }
+impl RoundPerf {
+    pub fn of(m: &Value) -> Self {
+        let g = |k: &str| m[k].as_i64().unwrap_or(-1);
+        RoundPerf { ping: g("ping"), jitter: g("jit"), ping_max: g("pingMax"), fps: g("fps"), low1: g("low1"), hitches: g("hitch") }
+    }
+    /// "42 ms ±3 · 1480 fps · 1% 410 · 2 hitches", only the parts that were recorded ("" for none).
+    pub fn label(&self) -> String {
+        let mut v = vec![];
+        if self.ping >= 0 { v.push(if self.jitter >= 0 { format!("{} ms ±{}", self.ping, self.jitter) } else { format!("{} ms", self.ping) }); }
+        if self.fps >= 0 { v.push(format!("{} fps", self.fps)); }
+        if self.low1 >= 0 { v.push(format!("1% {}", self.low1)); }
+        if self.hitches > 0 { v.push(format!("{} hitch{}", self.hitches, if self.hitches == 1 { "" } else { "es" })); }
+        v.join(" · ")
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Ranked { pub sr: i64, pub wins: i64, pub losses: i64, pub play_min: f64, pub kits: Vec<Kit>, pub matches: Vec<Match>, pub board: Vec<Player>, pub offline: bool }
@@ -39,6 +57,7 @@ pub fn mine(file: &Path) -> Ranked {
     let matches = all.iter().rev().take(60).map(|m| Match {
         t: n(&m["t"]), opp: m["opp"].as_str().unwrap_or("?").into(), win: m["res"] == "W", delta: n(&m["delta"]), opp_sr: n(&m["oppSr"]),
         src: m["src"].as_str().unwrap_or("").into(), counted: m["counted"] == true, why: m["why"].as_str().unwrap_or("").into(), server: m["server"].as_str().unwrap_or("").into(),
+        perf: RoundPerf::of(m),
     }).collect();
     let play_min = std::fs::read_to_string(file.with_file_name("playtime.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["minutes"].as_f64()).unwrap_or(0.0);
     Ranked { sr: if j.is_null() { 800 } else { n(&j["sr"]) }, wins: n(&j["wins"]), losses: n(&j["losses"]), play_min, kits, matches, board: vec![], offline: false }
@@ -329,6 +348,15 @@ mod tests {
         assert_eq!(open(&signed(&format!("{u} dab")).replace(" dab", " slap"), &mut pins), None); // tampered
         assert_eq!(open(&format!("{u} dab"), &mut pins), None); // unsigned for a pinned player
         assert_eq!(open(&format!("{} dab", "b".repeat(32)), &mut pins), Some(format!("{} dab", "b".repeat(32))));
+    }
+    #[test]
+    fn round_perf() {
+        let m: Value = serde_json::from_str(r#"{"t":1,"opp":"a","res":"W","ping":42,"jit":3,"pingMax":60,"fps":1480,"low1":410,"hitch":2}"#).unwrap();
+        let p = RoundPerf::of(&m);
+        assert_eq!(p, RoundPerf { ping: 42, jitter: 3, ping_max: 60, fps: 1480, low1: 410, hitches: 2 });
+        assert_eq!(p.label(), "42 ms ±3 · 1480 fps · 1% 410 · 2 hitches");
+        assert_eq!(RoundPerf::of(&serde_json::json!({"t":1})).label(), "");
+        assert_eq!(RoundPerf::of(&serde_json::json!({"fps":900,"low1":300,"hitch":0})).label(), "900 fps · 1% 300");
     }
     #[test]
     fn demo_is_stable() { let d = demo_users(50); assert_eq!(d.len(), 50); assert_eq!(d.iter().map(|p| &p.name).collect::<Vec<_>>(), demo_users(50).iter().map(|p| &p.name).collect::<Vec<_>>()); assert!(d.iter().all(|p| (900..=2100).contains(&p.sr))); }

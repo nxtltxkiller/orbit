@@ -221,6 +221,7 @@ public final class Fight {
                 if (hp < oppBefore) dealt += oppBefore - hp;
                 oppHpBefore = hp;
                 if (buf != null) line(me, hitThisTick == opponent ? cdAtHit : -1, gotHit);
+                if ((tick - startTick) % 20 == 0) samplePing();
                 // Servers end rounds in different ways. A death or spectator mode is clear. Others heal you both to full in one
                 // tick, or teleport the loser away: then whoever had less health just before it lost the round (if the gap is clear).
                 double mx = num(getX, me), mz = num(getZ, me);
@@ -256,6 +257,8 @@ public final class Fight {
         startTick = tick;
         hitsLanded = 0; hitsTaken = 0; dealt = 0; taken = 0; lastX = Double.NaN; bestCombo = combo; shieldBreaks = System.currentTimeMillis() - shieldBrokeAt < 200 ? 1 : 0;   // the opening hit came before start()
         kit = Kits.detect(me);   // which kit this fight is (Ranked keeps a tier per kit)
+        pingN = 0; pingSum = 0; jitSum = 0; pingLast = -1; pingMax = 0; myId = (java.util.UUID) uuidOf.invoke(me);
+        Exp.fightStart();   // frame times for this fight
         oppHpBefore = Float.MAX_VALUE; myHpBefore = Float.MAX_VALUE;
         if (!recording()) return;   // still tracked for Ranked and the armour HUD, just not written to fights/
         String where = (Boolean) singleplayer.invoke(client) ? "singleplayer" : server();
@@ -264,8 +267,24 @@ public final class Fight {
            .append(",\"where\":").append(q(where)).append(",\"start\":").append(startedAt).append("}\n");
     }
 
+    // ping during the fight: the server's own latency figure for you, once a second (it refreshes every few seconds)
+    private static int pingN, pingLast, pingMax; private static long pingSum, jitSum; private static java.util.UUID myId;
+    private static void samplePing() {
+        int p = myId == null ? -1 : Hud.pingOf(myId);
+        if (p <= 0) return;   // singleplayer / not in the tab list
+        if (pingLast > 0) jitSum += Math.abs(p - pingLast);
+        pingN++; pingSum += p; pingLast = p; pingMax = Math.max(pingMax, p);
+    }
+    /** {ping avg, jitter, ping max, fps avg, 1% low, hitches}; -1 = not known. */
+    private static int[] roundPerf() {
+        int[] f = Exp.fightEnd();
+        return new int[] { pingN > 0 ? (int) (pingSum / pingN) : -1, pingN > 1 ? (int) Math.round(jitSum / (double) (pingN - 1)) : -1, pingN > 0 ? pingMax : -1,
+                f == null ? -1 : f[0], f == null ? -1 : f[1], f == null ? -1 : f[2] };
+    }
+
     private static void finish(String result, Object me) {
         int oppPops = pops(opponent), srBefore = Ranked.sr();
+        int[] perf = roundPerf();
         pops.clear();   // a new round starts with full totems
         StringBuilder out = buf;
         Object opp = opponent;
@@ -281,7 +300,7 @@ public final class Fight {
                 float hpLeft = (Float) health.invoke(winner) / Math.max(1f, (Float) maxHealth.invoke(winner));
                 java.util.UUID oppId = playerClass.isInstance(opp) ? (java.util.UUID) uuidOf.invoke(opp) : null;
                 Ranked.result("won".equals(result), playerClass.isInstance(opp) ? oppName : null, oppId, hpLeft,
-                        (System.currentTimeMillis() - startedAt) / 1000.0, hitsLanded, hitsTaken, dealt, taken, server(), (Boolean) singleplayer.invoke(client), kit);
+                        (System.currentTimeMillis() - startedAt) / 1000.0, hitsLanded, hitsTaken, dealt, taken, server(), (Boolean) singleplayer.invoke(client), kit, perf);
             } catch (Throwable t) { System.out.println("[Orbit] ranked result skipped: " + t); }
             int secs = (int) ((System.currentTimeMillis() - startedAt) / 1000), dsr = Ranked.sr() - srBefore;
             card = new String[] {
@@ -292,7 +311,9 @@ public final class Fight {
             combo = 0;   // the next round counts from zero
         }
         if (out == null) return;
-        out.append("{\"end\":").append(System.currentTimeMillis()).append(",\"result\":").append(q(result)).append("}\n");
+        out.append("{\"end\":").append(System.currentTimeMillis()).append(",\"result\":").append(q(result))
+           .append(",\"ping\":").append(perf[0]).append(",\"jitter\":").append(perf[1]).append(",\"pingMax\":").append(perf[2])
+           .append(",\"fps\":").append(perf[3]).append(",\"low1\":").append(perf[4]).append(",\"hitches\":").append(perf[5]).append("}\n");
         String file = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + "-" + oppName.replaceAll("[^A-Za-z0-9_]", "") + ".jsonl";
         Thread w = new Thread(() -> {
             try {

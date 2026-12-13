@@ -463,8 +463,15 @@ fn matches(st: &mut RankedState, ui: &mut egui::Ui, d: &Ranked, w: f32) {
         if a < 1.0 { p.rect_filled(hr, CornerRadius::same(8), Color32::from_black_alpha(90)); }
         p.text(pos2(hr.right() + 12.0, r.center().y - 9.0), Align2::LEFT_CENTER, &m.opp, display(14.0), TEXT.gamma_multiply(a));
         p.text(pos2(hr.right() + 12.0, r.center().y + 10.0), Align2::LEFT_CENTER, format!("{} SR ({}) · {} · {}", m.opp_sr, m.src, if m.server.is_empty() { "server" } else { &m.server }, ago(m.t)), FontId::proportional(12.0), Color32::from_rgb(138, 144, 160).gamma_multiply(a));
+        let perf = m.perf.label();   // ping, jitter and frame times during the round, beside the result
+        if !perf.is_empty() {
+            let x = r.right() - if m.counted { 70.0 } else { 16.0 };
+            let y = if m.counted { r.center().y } else { r.center().y + 11.0 };
+            p.text(pos2(x, y), Align2::RIGHT_CENTER, &perf, FontId::proportional(11.5), Color32::from_rgb(138, 144, 160).gamma_multiply(a));
+        }
+        let wy = if m.counted || perf.is_empty() { r.center().y } else { r.center().y - 9.0 };
         if m.counted { p.text(pos2(r.right() - 16.0, r.center().y), Align2::RIGHT_CENTER, format!("{}{}", if m.delta >= 0 { "+" } else { "" }, m.delta), display(16.0), fg); }
-        else { p.text(pos2(r.right() - 16.0, r.center().y), Align2::RIGHT_CENTER, format!("Not counted · {}", m.why), FontId::proportional(12.0), WARN.gamma_multiply(a)); }
+        else { p.text(pos2(r.right() - 16.0, wy), Align2::RIGHT_CENTER, format!("Not counted · {}", m.why), FontId::proportional(12.0), WARN.gamma_multiply(a)); }
     }
 }
 

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default, PartialEq, Clone, Copy)]
-enum Step { #[default] Idle, Pack, Scan, Boost }
+enum Step { #[default] Idle, Setup, Pack, Scan, Boost }
 
 #[derive(Default)]
 pub(crate) struct Pre {
@@ -20,6 +20,9 @@ pub(crate) struct Pre {
     ask_again: bool,
     go: Arc<AtomicBool>, // the close thread is done: launch
     started: bool,
+    setups: Vec<String>,
+    pick: String,
+    ask_setup: bool,
 }
 
 fn set_state(app: &App, s: State) {
@@ -31,6 +34,18 @@ fn set_state(app: &App, s: State) {
 pub(crate) fn press(app: &mut App, ctx: &egui::Context) {
     if !app.can_play() || app.state::<Pre>().step != Step::Idle { return; }
     super::super::party::on_play(app);
+    // Setups: with two or more, ask which one (unless turned off); applied here, before anything launches
+    let list = app.setups();
+    if list.len() >= 2 && app.settings["setupAsk"] != false {
+        let cur = app.settings["setup"].as_str().unwrap_or("").to_string();
+        let st = app.state::<Pre>();
+        st.pick = cur; st.setups = list; st.ask_setup = true; st.step = Step::Setup;
+        return;
+    }
+    after_setup(app, ctx);
+}
+
+fn after_setup(app: &mut App, ctx: &egui::Context) {
     if !pack::owner_pc() && !app.settings["packChoice"].is_object() { app.state::<Pre>().step = Step::Pack; return; }
     boost(app, ctx);
 }
@@ -54,6 +69,7 @@ pub(crate) fn frame(app: &mut App, ctx: &egui::Context) {
     if app.state::<Pre>().go.swap(false, Ordering::SeqCst) { set_state(app, State::Idle); app.start_game(ctx); }
     match app.state::<Pre>().step {
         Step::Idle => {}
+        Step::Setup => setup_modal(app, ctx),
         Step::Pack => if let Some(Some((clean, keep))) = super::super::tune::pack_modal(ctx, "firstpack", false) {
             if super::super::tune::apply_pack(app, ctx, clean, keep) { boost(app, ctx); } else { app.state::<Pre>().step = Step::Idle; }
         },
@@ -66,6 +82,45 @@ pub(crate) fn frame(app: &mut App, ctx: &egui::Context) {
         }
         Step::Boost => modal(app, ctx),
     }
+}
+
+fn setup_modal(app: &mut App, ctx: &egui::Context) {
+    let mut st = std::mem::take(app.state::<Pre>());
+    let active = app.settings["setup"].as_str().unwrap_or("").to_string();
+    let mut choice = None;
+    let (_, backdrop) = tools_modal(ctx, "setup", 460.0, |ui| {
+        ui.label(RichText::new("Which setup?").font(display(22.0)).color(TEXT));
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new("HUD, keybinds, video, packs and mods for this launch. Changes you make in game stay in the setup you play.").color(MUTED)).wrap());
+        ui.add_space(10.0);
+        ui.spacing_mut().item_spacing.y = 6.0;
+        for n in &st.setups {
+            let on = *n == st.pick;
+            let r = egui::Frame::new().fill(Color32::from_white_alpha(if on { 22 } else { 6 })).stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(if on { 120 } else { 20 }))).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(16, 10))
+                .show(ui, |ui| { ui.set_width(ui.available_width()); ui.horizontal(|ui| {
+                    ui.label(RichText::new(n).color(TEXT).strong());
+                    if *n == active { ui.label(RichText::new("last used").size(11.5).color(DIM)); }
+                }); }).response.rect;
+            if ui.interact(r, ui.scope_id().with(("setup", n)), Sense::click()).clicked() { st.pick = n.clone(); }
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Ask before every launch").size(12.5).color(MUTED));
+            switch(ui, &mut st.ask_setup);
+        });
+        ui.add_space(12.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if candy_button(ui, "Play", vec2(110.0, 36.0)).clicked() { choice = Some(true); }
+            if ghost_button(ui, "Cancel").clicked() { choice = Some(false); }
+        });
+    });
+    if backdrop && choice.is_none() { choice = Some(false); }
+    let Some(play) = choice else { *app.state::<Pre>() = st; return };
+    st.step = Step::Idle;
+    let (pick, ask) = (st.pick.clone(), st.ask_setup);
+    *app.state::<Pre>() = st;
+    if !ask { app.settings["setupAsk"] = false.into(); app.persist(); app.toast("Orbit will use the last setup. Pick another in Tune > Launcher > Setups."); }
+    if play && app.use_setup(&pick, ctx) { after_setup(app, ctx); }
 }
 
 fn gb(mb: f64) -> String { format!("{:.1}", mb / 1024.0) }

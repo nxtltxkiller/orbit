@@ -48,6 +48,7 @@ public final class Exp {   // public: GLFW/GL32C (Knot's loader) call into it
     static void frame(long now, double ms) {
         wSwap += swapAcc; wPoll += pollAcc; wFence += fenceAcc; wFrames++;
         if (abOn != null) abFrame(now, ms, presAcc / 1e6, fenceAcc / 1e6);
+        if (fOn) { fN++; fMs += ms; fHist[Math.min(B - 1, (int) (ms * 100))]++; if (ms >= 50) fHitch++; }
         drop();
     }
     /** A frame that isn't counted (Minecraft's own limiter). */
@@ -109,23 +110,33 @@ public final class Exp {   // public: GLFW/GL32C (Knot's loader) call into it
     private static final int DECORATED = 0x00020005;
     private static volatile boolean reent, active, blOff, blWant;
     private static long blMon;
+    private static int reqW, reqH, reqRate;   // the exclusive mode Minecraft asked for: put back when borderless is turned off
     /** First thing in GLFW.glfwSetWindowMonitor: true = Orbit made the window borderless instead (skip the original). */
     public static boolean setMonitor(long win, long mon, int x, int y, int w, int h, int rate) {
         if (reent || blOff) return false;
         try {
-            if (mon != 0 && blWant) { toBorderless(win, mon); return true; }
+            if (mon != 0 && blWant) { reqW = w; reqH = h; reqRate = rate; toBorderless(win, mon, false); return true; }
             if (mon == 0 && active) { active = false; hAttrib.invoke(win, DECORATED, 1); }   // leaving fullscreen (F11): frame back, then Minecraft's call
         } catch (Throwable t) { blFail(t); }
         return false;
     }
-    private static void toBorderless(long win, long mon) throws Throwable {
+    /** wasExclusive: the window is in exclusive fullscreen now (live switch), so a failure puts that back; from the
+     *  hook it isn't yet, and Minecraft's own call runs after a failure. */
+    private static void toBorderless(long win, long mon, boolean wasExclusive) throws Throwable {
         glfw();
         int[] m = mode(mon), px = new int[1], py = new int[1];
         hPos.invoke(mon, px, py);
         reent = true;
+        boolean undecorated = false;
         try {
-            hAttrib.invoke(win, DECORATED, 0);
+            hAttrib.invoke(win, DECORATED, 0); undecorated = true;
             hSetMon.invoke(win, 0L, px[0], py[0], m[0], m[1], -1);
+        } catch (Throwable t) {
+            try {   // roll back: frame on, and the exclusive mode it had
+                if (undecorated) hAttrib.invoke(win, DECORATED, 1);
+                if (wasExclusive) hSetMon.invoke(win, mon, 0, 0, reqW, reqH, reqRate);
+            } catch (Throwable ignored) {}
+            throw t;
         } finally { reent = false; }
         active = true; blMon = mon;
         System.out.println("[Orbit] borderless fullscreen " + m[0] + "x" + m[1] + " @" + m[2] + " Hz");
@@ -139,14 +150,15 @@ public final class Exp {   // public: GLFW/GL32C (Knot's loader) call into it
             if (win == 0) return;
             if (want) {
                 long mon = (long) hGetMon.invoke(win);
-                if (mon != 0) toBorderless(win, mon);
+                if (mon != 0) { int[] m = mode(mon); reqW = m[0]; reqH = m[1]; reqRate = m[2]; toBorderless(win, mon, true); }   // already exclusive: its current mode is what Minecraft set
                 else System.out.println("[Orbit] borderless fullscreen: applies when the game is fullscreen (F11)");
             } else if (active) {
-                int[] m = mode(blMon);
-                active = false;
                 reent = true;
-                try { hAttrib.invoke(win, DECORATED, 1); hSetMon.invoke(win, blMon, 0, 0, m[0], m[1], m[2]); } finally { reent = false; }
-                System.out.println("[Orbit] exclusive fullscreen " + m[0] + "x" + m[1] + " @" + m[2] + " Hz");
+                boolean framed = false;
+                try { hAttrib.invoke(win, DECORATED, 1); framed = true; hSetMon.invoke(win, blMon, 0, 0, reqW, reqH, reqRate); active = false; }
+                catch (Throwable t) { try { if (framed) hAttrib.invoke(win, DECORATED, 0); } catch (Throwable ignored) {} throw t; }   // stays borderless, as it was
+                finally { reent = false; }
+                System.out.println("[Orbit] exclusive fullscreen " + reqW + "x" + reqH + " @" + reqRate + " Hz");
             }
         } catch (Throwable t) { blFail(t); }
     }
@@ -235,6 +247,7 @@ public final class Exp {   // public: GLFW/GL32C (Knot's loader) call into it
             kernel32();
             if (pmcAt == 0) pmcAt = (long) MethodHandles.publicLookup().findStatic(lw("org.lwjgl.system.MemoryUtil"), "memAddress", MethodType.methodType(long.class, ByteBuffer.class)).invoke(pmc);
             long at = pmcAt;
+            pmc.putInt(0, 80);   // cb: PROCESS_MEMORY_COUNTERS_EX size
             if (fnMem != 0 && (int) hInvokePPI.invoke(-1L, at, 80, fnMem) != 0) { wsMb = pmc.getLong(16) >> 20; privMb = pmc.getLong(72) >> 20; }   // -1 = GetCurrentProcess()
         }
         availMb = ((com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean()).getFreeMemorySize() >> 20;
@@ -258,11 +271,24 @@ public final class Exp {   // public: GLFW/GL32C (Knot's loader) call into it
         return " | mem ws " + wsMb + " priv " + privMb + " free " + availMb + " heap-after-gc " + liveMb + "/" + (Runtime.getRuntime().maxMemory() >> 20) + " MB";
     }
 
+    // ------------------------------------------------------------------ per fight (Fight.start/finish; same thread as frames)
+    private static boolean fOn;
+    private static long fN, fHitch; private static double fMs;
+    private static final int[] fHist = new int[5000];
+    static void fightStart() { fOn = true; fN = 0; fHitch = 0; fMs = 0; java.util.Arrays.fill(fHist, 0); }
+    /** {avg fps, 1% low, hitches (frames of 50 ms or more)}, or null when too few frames were seen. */
+    static int[] fightEnd() {
+        fOn = false;
+        if (fN < 20 || fMs <= 0) return null;
+        return new int[] { (int) Math.round(fN * 1000 / fMs), (int) Math.round(1000 / slowest(fHist, fN / 100)), (int) fHitch };
+    }
+
     // ------------------------------------------------------------------ A/B test
     static final String[] AB_NAMES = { "Borderless", "Render-ahead", "Core hint" };
     private static final long AB_WINDOW = 15_000_000_000L, AB_WARM = 1_000_000_000L;
     private static volatile Boolean abOn;   // null = not running; else the state being measured
-    private static int abExp, abAheadOn, abCore, abPairs;
+    private static int abExp, abAheadOn, abCore, abPairs, abAheadLive;
+    private static String abAheadFile;   // sodium-options.json's value at the start: the user's saved preference
     private static long abStart;
     private static final int B = 5000;   // 10 us buckets up to 50 ms
     private static final int[] wHist = new int[B];
@@ -286,7 +312,8 @@ public final class Exp {   // public: GLFW/GL32C (Knot's loader) call into it
     /** Key / Modules card: start or stop (done on the render thread at the next frame). */
     static void abToggle() { abReq = true; }
     private static void abBegin() {
-        abExp = abExp(); abAheadOn = aheadOn(); abCore = coreOn(); abPairs = 0;
+        Perf.refresh();
+        abExp = abExp(); abAheadOn = aheadOn(); abAheadLive = ahead(); abAheadFile = Perf.mod(Perf.SODIUM_AHEAD); abCore = coreOn(); abPairs = 0;
         java.util.Arrays.fill(sN, 0); java.util.Arrays.fill(sWin, 0); java.util.Arrays.fill(sMs, 0); java.util.Arrays.fill(sPres, 0); java.util.Arrays.fill(sFen, 0);
         for (int[] h : sHist) java.util.Arrays.fill(h, 0);
         abHeader = "== " + java.time.LocalDateTime.now().withNano(0).toString().replace('T', ' ') + "  " + abLabel() + "  (on vs off, 15 s windows) ==";
@@ -297,7 +324,11 @@ public final class Exp {   // public: GLFW/GL32C (Knot's loader) call into it
     }
     private static void abStop() {
         abOn = null; abDirty = true;
-        if (abExp == 1) { String f = Perf.mod(Perf.SODIUM_AHEAD); setAhead(f == null ? 3 : Integer.parseInt(f), false); }
+        if (abExp == 1) {   // both back as they were: the live value and the saved file (never the user's preference changed)
+            setAhead(abAheadLive >= 0 ? abAheadLive : abAheadFile == null ? 3 : Integer.parseInt(abAheadFile), false);
+            Perf.refresh();
+            if (abAheadFile != null && !abAheadFile.equals(Perf.mod(Perf.SODIUM_AHEAD))) Perf.restoreMod(Perf.SODIUM_AHEAD, abAheadFile);
+        }
         abWrite();
         Perf.toast("FPS A/B stopped: " + abPairs + " pairs in fps-experiments.txt");
         System.out.println("[Orbit] fps A/B stopped after " + abPairs + " pairs");

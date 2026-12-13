@@ -14,6 +14,7 @@ mod net;
 mod pages;
 mod servers;
 mod session;
+mod setups;
 mod skin;
 mod sys;
 mod update;
@@ -493,6 +494,26 @@ impl App {
     }
     fn games_running(&self) -> usize { self.shared.lock().unwrap().games.count() }
     fn motion(&self) -> bool { self.settings["reduceMotion"] != true }
+
+    /// Setups: the saved setups, creating "Default" from today's state the first time.
+    fn setups(&mut self) -> Vec<String> {
+        match setups::ensure_default(&self.paths.data, &self.paths.instance, &mut self.settings) {
+            Ok(true) => self.persist(),
+            Ok(false) => {}
+            Err(e) => eprintln!("[Orbit] setups: {e}"),
+        }
+        setups::list(&self.paths.data)
+    }
+    /// Makes `name` the live setup. Only when no game runs (Orbit's or any other javaw): its files would be rewritten
+    /// under it. true = switched or already active.
+    fn use_setup(&mut self, name: &str, ctx: &egui::Context) -> bool {
+        if self.settings["setup"].as_str() == Some(name) { return true; }
+        if self.games_running() > 0 || tasklist_has(&["/FI", "IMAGENAME eq javaw.exe"], "javaw.exe") { self.toast("Close Minecraft first: setups switch only while no game runs."); return false; }
+        match setups::switch(&self.paths.data, &self.paths.instance, &mut self.settings, name) {
+            Ok(_) => { self.persist(); self.reload_mods(ctx); self.toast(format!("Setup: {name}")); true }
+            Err(e) => { self.toast(format!("Setup not switched: {e}")); false }
+        }
+    }
 
     fn reload_mods(&self, ctx: &egui::Context) {
         refresh_mods(self.paths.clone(), self.shared.clone(), self.renderer(), self.settings["overrides"].as_object().cloned().unwrap_or_default(), ctx.clone(), !self.busy());

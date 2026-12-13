@@ -62,7 +62,9 @@ public final class Ranked {
     }
 
     // ------------------------------------------------------------------ state
-    record Match(long t, String opp, boolean won, int delta, int oppSr, String src, boolean counted, String why, String server, String kit) {}
+    /** perf: {ping avg, jitter, ping max, fps avg, 1% low, hitches} during the round, -1 = not known (older rounds). */
+    record Match(long t, String opp, boolean won, int delta, int oppSr, String src, boolean counted, String why, String server, String kit, int[] perf) {}
+    private static final String[] PERF_KEYS = { "ping", "jit", "pingMax", "fps", "low1", "hitch" };
     // Per kit (Kits.ALL): { sr, wins, losses }. A kit starts from your overall SR the first time you play it.
     private static final Map<String, int[]> kits = new java.util.LinkedHashMap<>();
     static synchronized Map<String, int[]> kits() { load(); Map<String, int[]> c = new java.util.LinkedHashMap<>(); kits.forEach((k, v) -> c.put(k, v.clone())); return c; }
@@ -95,7 +97,7 @@ public final class Ranked {
             while (m.find()) {
                 String o = m.group();
                 matches.add(new Match(Long.parseLong(str(o, "t", "0")), str(o, "opp", ""), "W".equals(str(o, "res", "")), num(o, "delta", 0), num(o, "oppSr", 0),
-                        str(o, "src", ""), !"false".equals(str(o, "counted", "true")), str(o, "why", ""), str(o, "server", ""), str(o, "kit", "")));
+                        str(o, "src", ""), !"false".equals(str(o, "counted", "true")), str(o, "why", ""), str(o, "server", ""), str(o, "kit", ""), perfOf(o)));
             }
             Matcher kk = Pattern.compile("\\{\"k\":\"([a-z]+)\",\"sr\":(\\d+),\"w\":(\\d+),\"l\":(\\d+)\\}").matcher(s);
             while (kk.find()) kits.put(kk.group(1), new int[] { Integer.parseInt(kk.group(2)), Integer.parseInt(kk.group(3)), Integer.parseInt(kk.group(4)) });
@@ -109,7 +111,9 @@ public final class Ranked {
             Match x = matches.get(i);
             b.append("{\"t\":").append(x.t).append(",\"opp\":").append(q(x.opp)).append(",\"res\":\"").append(x.won ? "W" : "L").append("\",\"delta\":").append(x.delta)
              .append(",\"oppSr\":").append(x.oppSr).append(",\"src\":").append(q(x.src)).append(",\"counted\":").append(x.counted).append(",\"why\":").append(q(x.why))
-             .append(",\"server\":").append(q(x.server)).append(",\"kit\":").append(q(x.kit == null ? "" : x.kit)).append('}').append(i < matches.size() - 1 ? ",\n" : "\n");
+             .append(",\"server\":").append(q(x.server)).append(",\"kit\":").append(q(x.kit == null ? "" : x.kit));
+            if (x.perf != null) for (int k = 0; k < PERF_KEYS.length; k++) if (x.perf[k] >= 0) b.append(",\"").append(PERF_KEYS[k]).append("\":").append(x.perf[k]);
+            b.append('}').append(i < matches.size() - 1 ? ",\n" : "\n");
         }
         b.append("],\"kits\":[\n");
         int j = 0;
@@ -141,7 +145,8 @@ public final class Ranked {
      * A finished round, from Fight: won or lost against oppName. hpLeft = the winner's health share, seconds = how long
      * it lasted, hits = hits you landed. Runs the tier-list lookup off the game thread.
      */
-    static void result(boolean won, String oppName, UUID oppId, float hpLeft, double seconds, int hits, int hitsTaken, float dealt, float taken, String server, boolean singleplayer, String kit) {
+    private static int[] perfOf(String o) { int[] p = new int[PERF_KEYS.length]; for (int k = 0; k < p.length; k++) p[k] = num(o, PERF_KEYS[k], -1); return p; }
+    static void result(boolean won, String oppName, UUID oppId, float hpLeft, double seconds, int hits, int hitsTaken, float dealt, float taken, String server, boolean singleplayer, String kit, int[] perf) {
         final String kitNow = kit == null || "other".equals(kit) ? "" : kit;
         if (singleplayer || oppName == null || oppName.isEmpty()) return;
         Thread t = new Thread(() -> {
@@ -164,7 +169,7 @@ public final class Ranked {
                         k[0] = Math.max(0, clampUnverified(k[0], k[0] + kd, verified));
                         if (won) k[1]++; else k[2]++;
                     }
-                    m = new Match(now, oppName, won, d, opp[0], SOURCE_NAMES[opp[1]], counted, why, server, kitNow);
+                    m = new Match(now, oppName, won, d, opp[0], SOURCE_NAMES[opp[1]], counted, why, server, kitNow, perf);
                     matches.add(m);
                     while (matches.size() > 300) matches.remove(0);
                     save();

@@ -174,7 +174,7 @@ public final class Director {
             long want = Math.max(1, histN / 20), got = 0; double s = 0;   // the slowest 5% of frames' work, averaged
             for (int i = hist.length - 1; i >= 0 && got < want; i--) { long take = Math.min(hist[i], want - got); s += take * (i + 0.5) / 10.0; got += take; }
             double low5 = 1000 / (s / got);
-            if (refresh < 0) refresh = Perf.refreshHz();
+            refresh = Perf.refreshHz();   // cached 2 s: follows the window to another monitor or a mode change
             int floor = Math.max(30, refresh);
             if (prof == 2) {
                 // Stable: a cap 95% of frames can always meet, so almost every frame takes the same time.

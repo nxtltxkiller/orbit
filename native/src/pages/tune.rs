@@ -39,6 +39,8 @@ struct Tune {
     upd_key: String,
     has_key: Option<bool>,
     fresh: Option<Option<(bool, bool)>>, // Start fresh: Some(None) = choosing, Some(Some((clean, keep settings))) = confirming
+    setup_name: String,
+    setup_list: Option<Vec<String>>,
 }
 
 const STEPS: usize = 5;
@@ -575,6 +577,8 @@ fn launcher(app: &mut App, st: &mut Tune, ui: &mut egui::Ui) {
         std::thread::spawn(move || { let g = versions::game_versions(); let l = versions::loaders(&mc); let mut v = vv.lock().unwrap(); v.games = g; v.loaders = l; c.request_repaint(); }); } }
     updates_and_setup(app, st, ui, w);
     ui.add_space(10.0);
+    setups_card(app, st, ui, w);
+    ui.add_space(10.0);
     card(ui, false, w, 20, |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
         let game = app.settings["gameVersion"].as_str().unwrap_or("1.21.11").to_string();
@@ -703,6 +707,58 @@ fn updates_and_setup(app: &mut App, st: &mut Tune, ui: &mut egui::Ui, w: f32) {
             });
         });
     });
+}
+
+/// Setups: named bundles of HUD layout, keybinds/video, packs, perf profile + experiments and mods (crate::setups).
+fn setups_card(app: &mut App, st: &mut Tune, ui: &mut egui::Ui, w: f32) {
+    if st.setup_list.is_none() { st.setup_list = Some(app.setups()); }
+    let list = st.setup_list.clone().unwrap_or_default();
+    let active = app.settings["setup"].as_str().unwrap_or("").to_string();
+    let data = app.paths.data.clone();
+    let mut act: Option<(&str, String)> = None;
+    card(ui, false, w, 20, |ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        field_block(ui, "Setups", "Like Lunar profiles: HUD layout, keybinds and video, resource packs, performance profile and experiments, and which mods are on. Switching saves the current one first and backs everything up (.orbit/setups/.backups). Only while no game runs.", |ui| {
+            for n in &list {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(n).color(TEXT).strong());
+                    if *n == active { ui.label(RichText::new("active").size(11.5).color(GOOD)); }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if *n != active && ghost_button(ui, "Delete").clicked() { act = Some(("delete", n.clone())); }
+                        if ghost_button(ui, "Duplicate").clicked() { act = Some(("dup", n.clone())); }
+                        if *n != active && ghost_button(ui, "Use").clicked() { act = Some(("use", n.clone())); }
+                    });
+                });
+            }
+            ui.horizontal(|ui| {
+                let r = egui::Frame::new().fill(Color32::from_rgba_premultiplied(4, 5, 7, 200)).stroke(Stroke::new(1.0, Color32::from_white_alpha(22))).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(12, 8))
+                    .show(ui, |ui| ui.add(egui::TextEdit::singleline(&mut st.setup_name).hint_text(RichText::new("New setup name (e.g. Bedwars)").color(DIM)).frame(egui::Frame::NONE).desired_width(w - 260.0))).inner;
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ghost_button(ui, "Save current as new").clicked() || enter { act = Some(("new", st.setup_name.clone())); }
+            });
+            ui.horizontal(|ui| {
+                let mut ask = app.settings["setupAsk"] != false;
+                if switch(ui, &mut ask) { app.settings["setupAsk"] = ask.into(); app.persist(); }
+                ui.label(RichText::new("Ask which setup when you press Play").size(12.5).color(MUTED));
+            });
+        });
+    });
+    let Some((what, name)) = act else { return };
+    let r = match what {
+        "use" => { app.use_setup(&name, ui.ctx()); Ok(()) }
+        "delete" => crate::setups::delete(&data, &app.settings, &name).map(|_| app.toast(format!("{name} moved to .orbit/setups/.trash"))),
+        "dup" => {
+            let mut k = 2;
+            while list.contains(&format!("{name} {k}")) { k += 1; }
+            crate::setups::duplicate(&data, &name, &format!("{name} {k}"))
+        }
+        _ => {
+            let inst = app.paths.instance.clone();
+            crate::setups::save_new(&data, &inst, &mut app.settings, &name).map(|n| { app.persist(); app.toast(format!("Saved your current setup as {n} (now active)")); st.setup_name.clear(); })
+        }
+    };
+    if let Err(e) = r { app.toast(e); }
+    st.setup_list = None;   // re-read
 }
 
 /// The pack question (app.js askPack): Some(None) = cancelled, Some(Some((clean, keep settings))) = picked.

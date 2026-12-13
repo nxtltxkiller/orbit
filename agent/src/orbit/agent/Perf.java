@@ -112,7 +112,7 @@ public final class Perf {
             if (toast != null && now - toastAt < 4000) drawToast(ctx, w, now);
             if (!Hud.b("perf", "guard", false) || now - guardSec < 1000) return;
             guardSec = now;
-            if (refresh < 0) refresh = refreshRate();
+            refresh = refreshHz();
             last5[n5++ % 5] = Meter.secFps;
             if (n5 < 5 || now < quietUntil) return;
             int avg = 0; for (int v : last5) avg += v; avg /= 5;
@@ -137,21 +137,44 @@ public final class Perf {
         if (vd > 5) { set(vo, vd - 1); return "render distance " + vd + " -> " + (vd - 1); }
         return null;
     }
-    static int refreshHz() { return refreshRate(); }
+    private static volatile int refreshNow; private static volatile long refreshAt;
+    /** The refresh rate of the monitor the game window is on, re-read every 2 s (window moved, mode changed). */
+    static int refreshHz() {
+        long now = System.currentTimeMillis();
+        if (refreshNow <= 0 || now - refreshAt > 2000) { refreshNow = refreshRate(); refreshAt = now; }
+        return refreshNow;
+    }
     /** A short note at the top of the screen for 4 s (drawn with the HUD). */
     static void toast(String s) { toast = s; toastAt = System.currentTimeMillis(); }
     private static int refreshRate() {
         try {
-            // the fastest connected monitor (the game may not be on the primary one): a cap or guard must never sit
-            // under the refresh of the screen it's on (320/360 Hz included)
+            // the monitor the game window is on: its fullscreen monitor, else the one holding the window's centre
+            // (borderless and windowed), else the primary. Caps and the guard never sit under that screen's refresh.
             Class<?> g = Exp.lw("org.lwjgl.glfw.GLFW");
-            Object mons = g.getMethod("glfwGetMonitors").invoke(null);
-            int n = mons == null ? 0 : (Integer) mons.getClass().getMethod("remaining").invoke(mons), r = 0;
-            java.lang.reflect.Method get = mons == null ? null : mons.getClass().getMethod("get", int.class), vm = g.getMethod("glfwGetVideoMode", long.class);
-            for (int i = 0; i < n; i++) {
-                Object mode = vm.invoke(null, (Long) get.invoke(mons, i));
-                if (mode != null) r = Math.max(r, (Integer) mode.getClass().getMethod("refreshRate").invoke(mode));
+            Object mc = Hud.client(), w = mc == null ? null : Refl.method(mc, "method_22683").invoke(mc);
+            long win = w == null ? 0 : (Long) Refl.method(w, "method_4490").invoke(w);
+            java.lang.reflect.Method vm = g.getMethod("glfwGetVideoMode", long.class);
+            long mon = win == 0 ? 0 : (Long) g.getMethod("glfwGetWindowMonitor", long.class).invoke(null, win);
+            if (mon == 0 && win != 0) {
+                int[] wx = new int[1], wy = new int[1], ww = new int[1], wh = new int[1], mx = new int[1], my = new int[1];
+                g.getMethod("glfwGetWindowPos", long.class, int[].class, int[].class).invoke(null, win, wx, wy);
+                g.getMethod("glfwGetWindowSize", long.class, int[].class, int[].class).invoke(null, win, ww, wh);
+                int cx = wx[0] + ww[0] / 2, cy = wy[0] + wh[0] / 2;
+                Object mons = g.getMethod("glfwGetMonitors").invoke(null);
+                int n = mons == null ? 0 : (Integer) mons.getClass().getMethod("remaining").invoke(mons);
+                java.lang.reflect.Method get = mons == null ? null : mons.getClass().getMethod("get", int.class), pos = g.getMethod("glfwGetMonitorPos", long.class, int[].class, int[].class);
+                for (int i = 0; i < n && mon == 0; i++) {
+                    long m = (Long) get.invoke(mons, i);
+                    Object mode = vm.invoke(null, m);
+                    if (mode == null) continue;
+                    pos.invoke(null, m, mx, my);
+                    int mw = (Integer) mode.getClass().getMethod("width").invoke(mode), mh = (Integer) mode.getClass().getMethod("height").invoke(mode);
+                    if (cx >= mx[0] && cx < mx[0] + mw && cy >= my[0] && cy < my[0] + mh) mon = m;
+                }
             }
+            if (mon == 0) mon = (Long) g.getMethod("glfwGetPrimaryMonitor").invoke(null);
+            Object mode = vm.invoke(null, mon);
+            int r = mode == null ? 0 : (Integer) mode.getClass().getMethod("refreshRate").invoke(mode);
             return r > 0 ? r : 60;
         } catch (Throwable t) { return 60; }
     }
@@ -247,6 +270,8 @@ public final class Perf {
     }
     static boolean modOn(ModOpt o) { return o.on.equals(mod(o)); }
     static void refresh() { modCache.clear(); }
+    /** Puts a file value back exactly (no hud.properties change): an experiment's undo. */
+    static void restoreMod(ModOpt o, String value) { if (write(o, value)) modCache.put(o.key, value); }
     /** Writes the value into the mod's file and remembers it (perf.mod.<key>) so the next start re-applies it. */
     static void setMod(ModOpt o, String value) {
         if (write(o, value)) { modCache.put(o.key, value); Hud.put("perf", "mod." + o.key, value); Hud.save(); }
