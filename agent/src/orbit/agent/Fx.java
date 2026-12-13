@@ -175,7 +175,6 @@ public final class Fx {
     private static Field messages; private static Method refresh;
     private static long ggAt;
     public static Object chat(Object hud, Object text) {
-        Troll.onChat(text);
         if (text == null || !(chatTime || chatStack || chatCopy || nick || autoGg) || !init()) return text;
         try {
             String raw = str(text);
@@ -371,11 +370,13 @@ public final class Fx {
         if (fs != null) for (java.io.File f : fs) if (f.lastModified() >= shotAt - 1500 && (best == null || f.lastModified() > best.lastModified())) best = f;
         if (best == null) { if (now - shotAt > 4000) shotAt = 0; return; }
         shotAt = 0;
-        String path = best.getAbsolutePath().replace("'", "''");
+        String path = best.getAbsolutePath();   // passed as an env var: no quoting of the path into the script
         Thread th = new Thread(() -> {
             try {
-                Process p = new ProcessBuilder("powershell", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command",
-                        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $i=[Drawing.Image]::FromFile('" + path + "'); [Windows.Forms.Clipboard]::SetImage($i); $i.Dispose()").redirectErrorStream(true).start();
+                ProcessBuilder pb = new ProcessBuilder("powershell", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command",
+                        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $i=[Drawing.Image]::FromFile($env:ORBIT_SHOT); [Windows.Forms.Clipboard]::SetImage($i); $i.Dispose()").redirectErrorStream(true);
+                pb.environment().put("ORBIT_SHOT", path);
+                Process p = pb.start();
                 p.getInputStream().readAllBytes();
                 toast = p.waitFor() == 0 ? "Screenshot copied  ·  paste it anywhere" : "Screenshot saved (clipboard copy failed)";
             } catch (Throwable t) { toast = "Screenshot saved (clipboard copy failed)"; }
@@ -505,8 +506,8 @@ public final class Fx {
                 drop = flat == 1 ? (float) (minY - 0.0625 + 0.03) : 0;   // vanilla lifts it by -minY + 1/16; lying flat it sits just above the ground
                 stAge.setFloat(state, 0); stOffset.setFloat(state, (float) (-Math.PI / 2));
             }
-            if (!physics && scale == 1) return;
-            synchronized (items) { items.put(state, new float[] { yaw, drop, flat, scale }); }
+            if (!physics && scale == 1) { synchronized (items) { items.remove(state); } return; }   // a reused state must not keep an old scale
+            synchronized (items) { float[] d = items.get(state); if (d == null) items.put(state, d = new float[4]); d[0] = yaw; d[1] = drop; d[2] = flat; d[3] = scale; }   // render states are reused: no array per item per frame
         } catch (Throwable t) { physics = uhc = false; System.out.println("[Orbit] item physics off: " + t); }
     }
     public static void itemLay(Object state, Object matrices) {

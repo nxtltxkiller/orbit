@@ -1,12 +1,17 @@
 package orbit.agent;
 
 import java.io.InputStream;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
+import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.Signature;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
@@ -43,12 +48,35 @@ public final class Capes {
     }
     /** "pack-web-crimson" -> "Web Crimson", "lightning" -> "Lightning". */
     static final Map<String, String> NAMES = new java.util.HashMap<>();   // pack display names (3rd column of pack.txt)
-    /** True on the Orbit owner's PC (it holds the cape signing key). */
+    /** True on the Orbit owner's PC: it holds the cape signing key, and that key really is PUBLIC_KEY's private half. */
     private static Boolean owner;
-    static boolean isOwner() { if (owner == null) owner = java.nio.file.Files.exists(java.nio.file.Path.of(System.getProperty("user.home"), ".orbit-owner", "cape-signing-key.pem")); return owner; }
+    private static PrivateKey ownerKey;
+    static boolean isOwner() {
+        if (owner == null) { ownerKey = Boolean.getBoolean("orbit.test.notOwner") ? null : ownerKey(java.nio.file.Path.of(System.getProperty("user.home"), ".orbit-owner", "cape-signing-key.pem")); owner = ownerKey != null; }
+        return owner;
+    }
+    /** The PKCS#8 PEM key in f if it signs something PUBLIC_KEY verifies, else null (missing, empty, garbage, another key). */
+    static PrivateKey ownerKey(java.nio.file.Path f) {
+        try {
+            String pem = java.nio.file.Files.readString(f).replaceAll("-----[A-Z ]+-----", "");
+            PrivateKey k = KeyFactory.getInstance("Ed25519").generatePrivate(new PKCS8EncodedKeySpec(Base64.getMimeDecoder().decode(pem)));
+            byte[] probe = "orbit-owner-check".getBytes(StandardCharsets.UTF_8);
+            Signature s = Signature.getInstance("Ed25519");
+            s.initSign(k); s.update(probe);
+            byte[] sig = s.sign();
+            s = Signature.getInstance("Ed25519");
+            s.initVerify(pub()); s.update(probe);
+            return s.verify(sig) ? k : null;
+        } catch (Throwable t) { return null; }
+    }
+    private static PublicKey pub() throws Exception {
+        if (key == null) key = KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(PUBLIC_KEY)));
+        return key;
+    }
     static String pretty(String id) {
         String n = NAMES.get(id);
         if (n != null) return n;
+        if ("jobapp".equals(id)) return "Job Cape";
         StringBuilder b = new StringBuilder();
         for (String part : id.replaceFirst("^pack-", "").split("-")) if (!part.isEmpty()) b.append(b.length() > 0 ? " " : "").append(Character.toUpperCase(part.charAt(0))).append(part.substring(1));
         return b.toString();
@@ -78,6 +106,8 @@ public final class Capes {
     private static final Set<String> broken = ConcurrentHashMap.newKeySet();
     private static volatile boolean ready, failed;
     private static Method texturePath, getWidth, getHeight, getColor, read, body, model, secure, profile, identifier, client, textureManager, register;
+    private static MethodHandle bodyH, pathH, profileH;   // hot getters as exact (Object)Object handles
+    private static MethodHandle getter(Method m) throws IllegalAccessException { return MethodHandles.publicLookup().unreflect(m).asType(MethodType.methodType(Object.class, Object.class)); }
     private static Constructor<?> skinTextures, assetInfo, backedTexture;
     private static PublicKey key;
 
@@ -109,23 +139,44 @@ public final class Capes {
     /** PlayerListEntry.getSkinTextures(), on return: the same textures with the Orbit cape, if any. */
     public static Object apply(Object entry, Object textures) {
         if (failed || textures == null) return textures;
+        Thread t = Thread.currentThread();
+        if (render == null && "Render thread".equals(t.getName())) render = t;
+        if (t != render) return apply0(entry, textures);   // culling-mod threads: the full path, no shared memo
+        long c0 = Cost.start();   // Cost's maps are render-thread only
+        try {
+            // The same player's textures are asked for many times a frame (model, arm, tab list, features): the answer
+            // is kept for 40 ms per (entry, textures) pair. Animated capes step every ~90 ms, so they still animate.
+            long now = System.nanoTime();
+            int h = (System.identityHashCode(textures) * 31 + System.identityHashCode(entry)) & (MEMO - 1);
+            if (mTex[h] == textures && mEntry[h] == entry && now - mAt[h] < 40_000_000L) return mOut[h];
+            Object out = apply0(entry, textures);
+            mTex[h] = textures; mEntry[h] = entry; mOut[h] = out; mAt[h] = now;
+            return out;
+        } finally { Cost.end("capes", c0); }
+    }
+    private static final int MEMO = 32;
+    private static final Object[] mTex = new Object[MEMO], mEntry = new Object[MEMO], mOut = new Object[MEMO];
+    private static final long[] mAt = new long[MEMO];
+    private static Thread render;
+    private static Object apply0(Object entry, Object textures) {
         try {
             if (!ready) init(textures.getClass().getClassLoader());
-            Object skin = body.invoke(textures);
-            Object skinId = skin == null ? null : texturePath.invoke(skin);
-            if (skinId != null && !Pets.settled(skinId)) Pets.note(uuidOf(entry), skinId);
-            int pick = Pets.capeOverride(uuidOf(entry));   // a cape picked in the Wardrobe beats the one in the skin
+            Object skin = (Object) bodyH.invokeExact(textures);   // MethodHandles: no Method.invoke arg arrays / access checks per call
+            Object skinId = skin == null ? null : (Object) pathH.invokeExact(skin);
+            UUID who = uuidOf(entry);
+            if (skinId != null && !Pets.settled(skinId)) Pets.note(who, skinId);
+            int pick = Pets.capeOverride(who);   // a cape picked in the Wardrobe beats the one in the skin
             if (pick >= 0 && pick < CAPES.length && skin != null) {
                 String c = CAPES[pick];
-                UUID who = uuidOf(entry);
-                if (!RARE.contains(c) || (who != null && !who.equals(Pets.me())) || owns(who, c)) return withCape(textures, skin, c);
+                boolean ok = !RARE.contains(c) || (who != null && (who.equals(Pets.me()) ? owns(who, c) : othersOwn(who, c)));
+                if (ok) return withCape(textures, skin, c);
             }
-            if (markers.isEmpty() && System.getProperty("orbit.capes.force") == null) return textures;
+            String force = System.getProperty("orbit.capes.force");   // test only: every player wears this cape (read once, was read twice)
+            if (markers.isEmpty() && force == null) return textures;
             int frames = Hud.lite() ? 0 : FRAMES.getOrDefault(capeOf(skinId), 0);   // Lite: the still cape
             Object done = frames == 0 ? swapped.get(textures) : null;
             if (done != null) return done == NONE ? textures : done;
             Marker m = skin == null ? null : markers.get(skinId);
-            String force = System.getProperty("orbit.capes.force");   // test only: every player wears this cape
             if (force != null && java.util.Arrays.asList(CAPES).contains(force)) { m = new Marker(java.util.Arrays.asList(CAPES).indexOf(force), null); frames = FRAMES.getOrDefault(force, 0); }
             if (m == null) return textures;   // not an Orbit skin (or not downloaded yet: ask again next frame)
             String cape = CAPES[m.index];
@@ -173,42 +224,95 @@ public final class Capes {
 
     // Rare capes this account unlocked: config/orbit/capes.properties (cape=signature, written by the launcher), each signature checked.
     private static java.util.Properties owned;
-    private static long ownedAt;
+    private record OwnKey(UUID me, String cape, String sig) {}
+    private static final Map<OwnKey, Boolean> ownsOk = new ConcurrentHashMap<>();
+    private static long ownedAt, ownedMtime;
     static boolean owns(UUID me, String cape) {
+        if (Winter.gated(cape)) return Winter.owns(cape);   // the winter calendar and shop (the owner too, so he sees it work)
         if (!RARE.contains(cape)) return true;
         if (isOwner()) return true;   // the owner has every cape
         if ("pack-centurion-gold".equals(cape) && Playtime.hours() >= 100) return true;   // playtime reward
-        if ("pack-ceo-gold".equals(cape) && Staff.role(Ranked.myName()) != null) return true;   // Orbit staff
+        if ("pack-ceo-gold".equals(cape) && Staff.role(me) != null) return true;   // Orbit staff
         try {
-            if (owned == null || System.currentTimeMillis() - ownedAt > 5000) {
-                java.util.Properties p = new java.util.Properties();
-                java.nio.file.Path f = java.nio.file.Path.of("config", "orbit", "capes.properties");
-                if (java.nio.file.Files.exists(f)) try (InputStream in = java.nio.file.Files.newInputStream(f)) { p.load(in); }
-                owned = p; ownedAt = System.currentTimeMillis();
-            }
-            String sig = owned.getProperty(cape);
+            String sig = ownedSig(cape);
             if (sig == null || me == null) return false;
-            if (key == null) return false;
-            Signature s = Signature.getInstance("Ed25519");
-            s.initVerify(key);
-            s.update(("orbit-cape:" + me.toString().replace("-", "") + ":" + cape).getBytes(StandardCharsets.UTF_8));
-            return s.verify(java.util.Base64.getDecoder().decode(sig));
+            return verifies(me, cape, sig);
         } catch (Throwable t) { return false; }
+    }
+    /** This account's signature for a rare cape, from config/orbit/capes.properties (null if it has none). */
+    private static String ownedSig(String cape) throws Exception {
+            if (owned == null || System.currentTimeMillis() - ownedAt > 5000) {   // re-parsed only when the launcher rewrote it
+                java.nio.file.Path f = java.nio.file.Path.of("config", "orbit", "capes.properties");
+                long m = java.nio.file.Files.exists(f) ? java.nio.file.Files.getLastModifiedTime(f).toMillis() : 0;
+                if (owned == null || m != ownedMtime) {
+                    java.util.Properties p = new java.util.Properties();
+                    if (m != 0) try (InputStream in = java.nio.file.Files.newInputStream(f)) { p.load(in); }
+                    owned = p; ownedMtime = m;
+                }
+                ownedAt = System.currentTimeMillis();
+            }
+            return owned.getProperty(cape);
+    }
+    private static boolean verifies(UUID me, String cape, String sig) {
+        try {
+            // An Ed25519 verify is ~700 us; this runs for every getSkinTextures (first-person arm, tab list, every frame).
+            OwnKey k = new OwnKey(me, cape, sig);   // record key, not a 3-part string concat per frame
+            Boolean ok = ownsOk.get(k);
+            if (ok != null) return ok;
+            Signature s = Signature.getInstance("Ed25519");
+            s.initVerify(pub());
+            s.update(("orbit-cape:" + me.toString().replace("-", "") + ":" + cape).getBytes(StandardCharsets.UTF_8));
+            ok = s.verify(java.util.Base64.getDecoder().decode(sig));
+            if (ownsOk.size() > 4096) ownsOk.clear();   // relay capesig messages land here too: keep it bounded
+            ownsOk.put(k, ok);
+            return ok;
+        } catch (Throwable t) { return false; }
+    }
+
+    // Rare capes other players picked in the Wardrobe (relay "cos"): only drawn with the owner's signature for that
+    // player's UUID, sent alongside as "<uuid> capesig <cape> <base64 sig>" (older Orbits ignore that message).
+    private record RelayKey(UUID who, String cape) {}
+    private static final Set<RelayKey> relayOwned = ConcurrentHashMap.newKeySet();
+    /** A relay capesig message: remembered only if the owner's signature checks out. */
+    static void relaySig(UUID who, String cape, String sig) {
+        if (who != null && RARE.contains(cape) && verifies(who, cape, sig)) relayOwned.add(new RelayKey(who, cape));
+    }
+    /** Another player may wear this rare cape: owner-signed for their UUID, staff (by UUID) for the CEO cape; Centurion is self-reported playtime. */
+    static boolean othersOwn(UUID who, String cape) {
+        if ("pack-centurion-gold".equals(cape)) return true;   // ponytail: playtime is self-reported on the relay anyway, nothing to verify
+        if ("pack-ceo-gold".equals(cape) && Staff.role(who) != null) return true;
+        return relayOwned.contains(new RelayKey(who, cape));
+    }
+    /** The signature to publish for our own rare cape (null if it needs none or we have none). */
+    static String sigFor(UUID me, String cape) {
+        if (me == null || !RARE.contains(cape) || "pack-centurion-gold".equals(cape) || "pack-ceo-gold".equals(cape)) return null;
+        try {
+            if (isOwner()) {
+                Signature s = Signature.getInstance("Ed25519");
+                s.initSign(ownerKey);
+                s.update(("orbit-cape:" + me.toString().replace("-", "") + ":" + cape).getBytes(StandardCharsets.UTF_8));
+                return Base64.getEncoder().encodeToString(s.sign());
+            }
+            String sig = ownedSig(cape);
+            return sig != null && verifies(me, cape, sig) ? sig : null;
+        } catch (Throwable t) { return null; }
     }
     private static final Map<String, Object> ids = new ConcurrentHashMap<>();
     private static final Map<String, int[]> sizes = new ConcurrentHashMap<>();
     /** The cape's texture id (registered if needed) and its pixel size, for drawing it in the Wardrobe; null if not ready. */
     static Object textureId(String cape) { if (!ready) return null; asset(cape); return ids.get(cape); }
     static int[] size(String cape) { return sizes.getOrDefault(cape, new int[] { 64, 32 }); }
-    private static final Map<Object, Boolean> sigOk = new ConcurrentHashMap<>();
+    private record SigKey(UUID uuid, String cape, int sig) {}   // was uuid + ":" + cape + ":" + hash, built per animated frame
+    private static final Map<SigKey, Boolean> sigOk = new ConcurrentHashMap<>();
     private static String capeOf(Object skinId) { Marker m = skinId == null ? null : markers.get(skinId); return m == null ? "" : CAPES[m.index]; }
 
+    private static volatile MethodHandle profileId;   // GameProfile.id(): one class, looked up once, as (Object)Object
     private static UUID uuidOf(Object entry) {
         try {
-            Object gp = profile.invoke(entry);
-            Method id;
-            try { id = Refl.method(gp, "id"); } catch (NoSuchMethodException e) { id = Refl.method(gp, "getId"); }
-            return (UUID) id.invoke(gp);
+            Object gp = profileH.invokeExact(entry);
+            MethodHandle id = profileId;
+            if (id == null) { Method m; try { m = Refl.method(gp, "id"); } catch (NoSuchMethodException e) { m = Refl.method(gp, "getId"); } id = getter(m); profileId = id; }
+            return (UUID) (Object) id.invokeExact(gp);
         } catch (Throwable t) { return null; }
     }
 
@@ -216,11 +320,11 @@ public final class Capes {
         if (sig == null) return false;
         UUID uuid = uuidOf(entry);
         if (uuid == null) return false;
-        String k = uuid + ":" + cape + ":" + Arrays.hashCode(sig);
+        SigKey k = new SigKey(uuid, cape, Arrays.hashCode(sig));
         Boolean ok = sigOk.get(k);
         if (ok != null) return ok;
         Signature s = Signature.getInstance("Ed25519");
-        s.initVerify(key);
+        s.initVerify(pub());
         s.update(("orbit-cape:" + uuid.toString().replace("-", "") + ":" + cape).getBytes(StandardCharsets.UTF_8));
         boolean v = s.verify(sig);
         sigOk.put(k, v);
@@ -278,13 +382,14 @@ public final class Capes {
         secure = textures.getMethod("comp_1630");
         skinTextures = textures.getConstructor(asset, asset, asset, skinType, boolean.class);
         profile = entry.getMethod("method_2966");
+        bodyH = getter(body); pathH = getter(texturePath); profileH = getter(profile);
         identifier = ident.getMethod("method_60655", String.class, String.class);
         assetInfo = info.getConstructor(ident, ident);
         backedTexture = backed.getConstructor(Supplier.class, image);
         client = mc.getMethod("method_1551");
         textureManager = mc.getMethod("method_1531");
         register = manager.getMethod("method_4616", ident, texture);
-        key = KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(PUBLIC_KEY)));
+        pub();
         ready = true;
         System.out.println("[Orbit] capes ready");
     }

@@ -120,4 +120,4 @@ function usesOpenGL(file) {
   return glCache.get(key);
 }
 
-module.exports = { readModInfo, readIcon, readEntry, usesOpenGL };
+module.exports = { readModInfo, readIcon, readEntry, usesOpenGL, zipEntries };

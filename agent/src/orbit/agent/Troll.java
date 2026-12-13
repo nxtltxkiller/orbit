@@ -2,62 +2,54 @@ package orbit.agent;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Troll week (everyone agreed): whispers from the owner run a few harmless pranks on an Orbit player's game.
+ * Troll week: vanilla /msg whispers from the Orbit owner run a few harmless pranks on an Orbit player's game.
  *   /msg <them> toss twin        -> they drop their whole inventory
- *   /msg <them> wya twin         -> their game whispers their coordinates back to the sender
  *   /msg <them> freeze twin 60   -> they can't move for 60 s (max 300)
  *   /msg <them> unfreeze         -> they can move again
- * Only whispers from names in troll.allow (default: the Orbit owner) count, so random players can't use it.
- * Each player can switch it off in Right Shift > "Troll: On/Off" (hud.properties troll.on).
- * Hooked into ChatHud.addMessage(text, signature, indicator), which every incoming chat line goes through.
+ * OFF unless the player opts in (Right Shift > "Troll week", hud.properties troll.optin). A command only counts when
+ * the server is online-mode (our own UUID is a v4 Mojang one), the whisper is signed chat the game verified with the
+ * sender's Mojang-certified key, and that signed sender UUID is the owner's. Names in chat text are never trusted.
+ * Hooks: MessageHandler.onChatMessage (signed message -> pending) and ChatHud.addMessage (shown as secure -> run).
  */
 public final class Troll {
     private Troll() {}
-    // the common whisper formats: vanilla, Essentials/CMI style, and a few server variants
-    private static final Pattern[] WHISPER = {
-        Pattern.compile("^([A-Za-z0-9_]{3,16}) whispers to you: (.+)$"),
-        Pattern.compile("^\\[([A-Za-z0-9_]{3,16}) -> (?:me|you|You|Me)\\] (.+)$"),
-        Pattern.compile("^\\[?([A-Za-z0-9_]{3,16}) ?(?:->|»|>>|➜) ?(?:me|you|You|Me)\\]?:? (.+)$"),
-        Pattern.compile("^(?:From|from) ([A-Za-z0-9_]{3,16}): (.+)$"),
-        Pattern.compile("^\\[(?:PM|MSG|Whisper)\\] ([A-Za-z0-9_]{3,16}):? (.+)$"),
-    };
+    static final UUID OWNER = UUID.fromString("26b326bc-581b-45d4-b90f-8f3dce9f5295");
     private static volatile long frozenUntil;
+    private record Pending(Object sig, String body, long at) {}
+    private static volatile Pending pending;
 
-    static boolean on() { return Hud.b("troll", "on", true); }
-    // ponytail: trusts the whisper sender name; on cracked servers a name can be faked. Fine while it is opt-in (Troll On/Off) for troll week; sign commands if it ever stays on.
-    private static boolean allowed(String sender) {
-        for (String n : Hud.s("troll", "allow", "NTxSWEATWASDTAP").split("[,\\s]+")) if (n.equalsIgnoreCase(sender)) return true;
-        return false;
-    }
+    static boolean on() { return Hud.b("troll", "optin", false); }
 
-    /** ChatHud.addMessage(text, signature, indicator), on entry. */
-    public static void onChat(Object text) {
-        if (text == null || !on()) return;
+    /** MessageHandler.onChatMessage(SignedMessage, GameProfile, MessageType.Parameters), on entry: the message already passed the sender's verifier. */
+    public static void signed(Object msg, Object params) {
+        if (msg == null || !on()) return;
         try {
-            String line = String.valueOf(Refl.method(text, "getString").invoke(text)).replaceAll("§.", "")
-                    .replaceAll("[\u200B-\u200F\u2060\uFEFF]", "")              // invisible characters some servers put around names
-                    .replaceAll("^(?:\\[[^\\]\\s]{1,24}\\] ?)+", "")                   // rank tags in front: "[UNRANKED] Name whispers to you"
-                    .replaceAll("(\\] |-> |» |From |from )\\[[^\\]]{1,24}\\] ?", "$1") // rank tags inside: "[Name -> [VIP] me]"
-                    .trim();
-            for (Pattern p : WHISPER) {
-                Matcher m = p.matcher(line);
-                if (!m.find()) continue;
-                String sender = m.group(1), body = m.group(2).trim().toLowerCase();
-                if (!allowed(sender) || sender.equalsIgnoreCase(Ranked.myName())) return;
-                run(sender, body);
-                return;
-            }
+            UUID me = Pets.me();
+            if (me == null || me.version() != 4 || me.equals(OWNER)) return;   // offline-mode/cracked server (v3 UUIDs): never
+            if (!OWNER.equals(Refl.method(msg, "method_46292").invoke(msg))) return;   // signed sender (the message link), not a name
+            Object sig = Refl.method(msg, "comp_1084").invoke(msg);
+            if (sig == null || params == null || !String.valueOf(Refl.method(params, "comp_919").invoke(params)).contains("minecraft:msg_command_incoming")) return;   // signed, and a vanilla whisper to us
+            pending = new Pending(sig, String.valueOf(Refl.method(msg, "method_44862").invoke(msg)).trim().toLowerCase(), System.currentTimeMillis());
         } catch (Throwable t) { System.out.println("[Orbit] troll: " + t); }
     }
 
-    private static void run(String sender, String body) throws Exception {
-        System.out.println("[Orbit] troll: \"" + body + "\" from " + sender);
+    /** ChatHud.addMessage(text, signature, indicator), on entry: runs the pending command once the game shows it as secure (no indicator). */
+    public static void onChat(Object text, Object sig, Object indicator) {
+        Pending p = pending;
+        if (p == null || sig == null || indicator != null || !sig.equals(p.sig) || !on()) return;
+        pending = null;
+        if (System.currentTimeMillis() - p.at > 60_000) return;
+        try { run(p.body); } catch (Throwable t) { System.out.println("[Orbit] troll: " + t); }
+    }
+
+    private static void run(String body) throws Exception {
+        System.out.println("[Orbit] troll: \"" + body + "\" from the owner");
         if (body.startsWith("toss")) toss();
-        else if (body.startsWith("wya")) wya(sender);
         else if (body.startsWith("unfreeze")) frozenUntil = 0;
         else if (body.startsWith("freeze")) {
             Matcher n = Pattern.compile("(\\d{1,4})").matcher(body);
@@ -69,7 +61,7 @@ public final class Troll {
     // ------------------------------------------------------------------ the pranks
     private static Field fManager, fHandler, fSync, fOptions, fNet;
     private static java.lang.reflect.Field fCurrent;
-    private static Method clickSlot, setPressed, setVelocity, getVelocity, sendCommand, getX, getY, getZ;
+    private static Method clickSlot, setPressed, setVelocity, getVelocity;
     private static Object throwType;
     private static void init(Object client) throws Exception {
         if (clickSlot != null) return;
@@ -86,8 +78,6 @@ public final class Troll {
         setPressed = Class.forName("net.minecraft.class_304", false, cl).getMethod("method_23481", boolean.class);
         setVelocity = entity.getMethod("method_18800", double.class, double.class, double.class);
         getVelocity = entity.getMethod("method_18798");
-        getX = entity.getMethod("method_23317"); getY = entity.getMethod("method_23318"); getZ = entity.getMethod("method_23321");
-        sendCommand = Class.forName("net.minecraft.class_634", false, cl).getMethod("method_45730", String.class);
     }
     private static Object player(Object client) throws Exception { return Refl.field(client, "field_1724").get(client); }
 
@@ -100,16 +90,6 @@ public final class Troll {
         if (fCurrent.get(p) != handler) { System.out.println("[Orbit] troll: toss skipped, a container is open"); return; }   // slots 5..45 only mean the inventory on the player screen
         int sync = fSync.getInt(handler);
         for (int slot = 5; slot <= 45; slot++) clickSlot.invoke(mgr, sync, slot, 1, throwType, p);   // button 1 + THROW = the whole stack
-    }
-
-    /** Whispers this player's position back to the sender. */
-    private static void wya(String sender) throws Exception {
-        Object client = Fight.client, p = player(client);
-        if (p == null) return;
-        init(client);
-        String where = String.format("%d %d %d", Math.round((Double) getX.invoke(p)), Math.round((Double) getY.invoke(p)), Math.round((Double) getZ.invoke(p)));
-        Object net = Refl.method(client, "method_1562").invoke(client);
-        if (net != null) sendCommand.invoke(net, "msg " + sender + " im at " + where);
     }
 
     /** Every frame from the HUD: while frozen, no movement keys and no sideways motion. */

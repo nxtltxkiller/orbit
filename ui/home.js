@@ -107,7 +107,7 @@
       last && last.playMin
         ? h('div', { class: 'hs-row' }, stat(String(last.perMin), 'freezes / min'), stat(last.worstMs + ' ms', 'worst freeze'), stat(String(last.hitchesPerMin), 'hitches / min'))
         : h('div', { class: 'hc-empty' }, 'Your first session shows up here.'),
-      last && last.playMin && runs.length > 2 ? graph : null].filter(Boolean));
+      last && last.playMin && runs.length > 2 && runs.some(r => (r.perMin || 0) > 0) ? graph : null].filter(Boolean));
   }
 
   // ------------------------------------------------------------------ playtime: total, this week, streak, last 7 days

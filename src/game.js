@@ -21,15 +21,15 @@ function cmpVer(a, b) {
   return 0;
 }
 
-function findFabricVersion() {
+function findFabricVersion(mc = P.MC_VERSION, loader = P.LOADER_VERSION) {
   const dir = path.join(P.MC, 'versions');
-  const re = new RegExp(`^fabric-loader-([\\d.]+)-${P.MC_VERSION.replace(/\./g, '\\.')}$`);
+  const re = new RegExp(`^fabric-loader-([\\d.]+)-${mc.replace(/\./g, '\\.')}$`);
   const ids = fs.readdirSync(dir)
     .filter(n => re.test(n) && fs.existsSync(path.join(dir, n, n + '.json')))
     .sort((a, b) => cmpVer(a.match(re)[1], b.match(re)[1]));
-  if (!ids.length) throw new Error(`No Fabric profile for ${P.MC_VERSION} in ${dir}`);
-  const pinned = `fabric-loader-${P.LOADER_VERSION}-${P.MC_VERSION}`;
-  return P.LOADER_VERSION && ids.includes(pinned) ? pinned : ids.pop();
+  if (!ids.length) throw new Error(`No Fabric profile for ${mc} in ${dir}`);
+  const pinned = `fabric-loader-${loader}-${mc}`;
+  return loader && ids.includes(pinned) ? pinned : ids.pop();
 }
 
 function loadVersion(id) {
@@ -82,6 +82,7 @@ function classpath(version) {
     if (!rulesAllow(lib.rules)) continue;
     const [group, artifact, , classifier = ''] = lib.name.split(':');
     if (/natives-(windows|linux|macos)-(arm64|arm32|x86)$/.test(classifier)) continue; // same rule as x64, wrong CPU
+    if (!lib.downloads?.artifact && lib.downloads?.classifiers) continue;   // natives-only entry (old versions): unpacked, not on the classpath
     const key = `${group}:${artifact}:${classifier}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -175,17 +176,45 @@ function splitArgs(s) {
  * opts:    { ramMb, javaPath, extraJvmArgs, jvmArgs, stutterMeter, clientId, quickPlayServer, quickPlayWorld,
  *          }
  */
+// Minecraft before 1.19 lists LWJGL's DLLs as "natives" classifier jars that the launcher unpacks itself.
+const OS_KEY = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux';
+function nativeDownload(lib) {
+  const key = lib.natives && lib.natives[OS_KEY];
+  return key && rulesAllow(lib.rules) ? lib.downloads?.classifiers?.[key.replace('${arch}', '64')] || null : null;
+}
+/** Unpacks an old version's native jars into natives/<version>; null when the version has none (1.19+). */
+function legacyNatives(v) {
+  const out = path.join(P.NATIVES, v.id);
+  let any = false;
+  for (const lib of v.libraries) {
+    const c = nativeDownload(lib);
+    if (!c) continue;
+    any = true;
+    const file = path.join(P.MC, 'libraries', c.path);
+    if (!fs.existsSync(file)) throw new Error('Missing game files:\n' + file);
+    require('./modinfo').zipEntries(fs.readFileSync(file), (name, data) => {
+      if (name.endsWith('/') || name.startsWith('META-INF')) return;
+      const to = path.join(out, path.basename(name));
+      if (!fs.existsSync(to)) { fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(to, data()); }
+    });
+  }
+  return any ? out : null;
+}
+
 function buildLaunch(account, opts) {
-  const id = findFabricVersion();
+  // opts.mc / loaderVersion / gameDir: another instance (instances.js); left out = Orbit's own instance
+  const mc = opts.mc || P.MC_VERSION, gameDir = opts.gameDir || P.INSTANCE;
+  const id = findFabricVersion(mc, opts.mc ? opts.loaderVersion || '' : P.LOADER_VERSION);
   const v = loadVersion(id);
   const { jars, missing } = classpath(v);
   if (missing.length) throw new Error('Missing game files:\n' + missing.join('\n'));
   fs.mkdirSync(P.NATIVES, { recursive: true });
+  const natives = legacyNatives(v) || P.NATIVES;
   fs.mkdirSync(P.NIO_TMP, { recursive: true });
 
   const features = { is_quick_play_multiplayer: !!opts.quickPlayServer, is_quick_play_singleplayer: !opts.quickPlayServer && !!opts.quickPlayWorld };
   const vars = {
-    natives_directory: P.NATIVES,
+    natives_directory: natives,
     launcher_name: 'Orbit',
     launcher_version: '1.0',
     classpath: jars.join(path.delimiter),
@@ -193,7 +222,7 @@ function buildLaunch(account, opts) {
     library_directory: path.join(P.MC, 'libraries'),
     auth_player_name: account.name,
     version_name: id,
-    game_directory: P.INSTANCE,
+    game_directory: gameDir,
     assets_root: path.join(P.MC, 'assets'),
     assets_index_name: v.assetIndex.id,
     auth_uuid: account.uuid,
@@ -240,9 +269,10 @@ function buildLaunch(account, opts) {
     // The agent patches LWJGL and Minecraft, which Fabric's Knot loader owns; Knot only lets
     // game classes reach it if the jar is declared a system library. It always loads, because
     // it also keeps world saves off the saves junction; the meter part can be switched off.
-    ...(fs.existsSync(P.AGENT) && P.MC_VERSION === require('./versions').AGENT_MC   // the agent's hooks are built for one version
+    ...(opts.agent !== false && fs.existsSync(P.AGENT) && mc === require('./versions').AGENT_MC   // the agent's hooks are built for one version
       ? [`-javaagent:${P.AGENT}`, `-Dfabric.systemLibraries=${P.AGENT}`, ...(opts.stutterMeter === false ? ['-Dorbit.meter=off'] : [])]
       : []),
+    ...(opts.hw && opts.hw.tier ? [`-Dorbit.hw.tier=${opts.hw.tier}`, `-Dorbit.hw.threads=${opts.hw.threads | 0}`] : []),   // cached hardware profile (settings.hw), read by the agent
     ...splitArgs(opts.extraJvmArgs),
     ...(opts.jvmArgs || []),   // Orbit's own flags (e.g. the AI pilot), already split
     ...expand(v.arguments.jvm, vars, features),
@@ -250,12 +280,12 @@ function buildLaunch(account, opts) {
   // Resource packs live behind a junction too; give Minecraft the real folder so adding a
   // pack (a create-new copy) never goes through it.
   let packDir = [];
-  try { packDir = ['--resourcePackDir', fs.realpathSync.native(path.join(P.INSTANCE, 'resourcepacks'))]; } catch {}
+  if (!opts.gameDir) try { packDir = ['--resourcePackDir', fs.realpathSync.native(path.join(P.INSTANCE, 'resourcepacks'))]; } catch {}
   return {
     versionId: id,
     java,
     args: [...jvm, v.mainClass, ...expand(v.arguments.game, vars, features), ...packDir],
-    cwd: P.INSTANCE,
+    cwd: gameDir,
   };
 }
 
@@ -264,4 +294,4 @@ function redact(args, token) {
   return args.map(a => (token && token.length > 8 && a === token ? '<token>' : a));
 }
 
-module.exports = { buildLaunch, redact, offlineUuid, findJava, javaMajor, findFabricVersion, cmpVer, loadVersion, classpath, rulesAllow };
+module.exports = { nativeDownload, legacyNatives, buildLaunch, redact, offlineUuid, findJava, javaMajor, findFabricVersion, cmpVer, loadVersion, classpath, rulesAllow };

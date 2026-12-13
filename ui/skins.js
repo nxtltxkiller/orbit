@@ -215,7 +215,7 @@
     const i = K.info.get(e.id);
     const page = $('page-skins');
     page.style.setProperty('--sk-h', i.accent.h);
-    page.style.setProperty('--sk-s', i.accent.s + '%');
+    page.style.setProperty('--sk-s', Math.min(i.accent.s, 38) + '%');
     page.style.setProperty('--sk-ink', inkFor(i.accent));
     if (document.activeElement !== $('skName')) $('skName').value = e.name;
     $('skName').disabled = e.builtin;
@@ -288,7 +288,7 @@
       h('div', { class: 'sk-card-meta' }, h('b', {}, e.name), h('span', {}, worn ? 'On your account' : SOURCE[e.source] || 'Skin')),
       worn ? h('span', { class: 'sk-badge' }, 'Wearing') : e.builtin ? h('span', { class: 'sk-badge orbit' }, 'Orbit') : null);
     el.style.setProperty('--h', i.accent.h);
-    el.style.setProperty('--s', i.accent.s + '%');
+    el.style.setProperty('--s', Math.min(i.accent.s, 38) + '%');
     return el;
   }
   function renderGrid() {

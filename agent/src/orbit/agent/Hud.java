@@ -37,8 +37,8 @@ public final class Hud {
     private static final Path FILE = Path.of("config", "orbit", "hud.properties");
     private static long stamp = Long.MIN_VALUE, nextCheck;
     static Properties cfg = new Properties();
-    static final String[] IDS = {"keystrokes", "cps", "fps", "ping", "coords", "armor", "totems", "day", "speed", "clock", "effects", "ring", "opparmor", "jr", "hittype", "waypoints", "server", "biome", "memory", "session", "rotation", "compass", "entities", "players", "target", "combo", "reach", "pots", "gapples", "pearls", "arrows", "crystals", "webs", "xp", "kd", "streak", "srhud", "kit", "lowhp", "lowarmor", "zoom", "sprint", "fullbright", "motionblur", "hunger", "cost", "net", "wind", "anchors", "glow", "obby", "timers", "frametime", "music", "fightcard", "deathrecap", "loadout", "cart", "topbar", "vitals", "perfgraph", "potions", "resources", "invgrid", "position", "stopwatch", "packs", "tracker", "pvpinfo", "waila", "cooldowns", "bedwars"};
-    static final String[] NAMES = {"Keystrokes", "CPS", "FPS", "Ping", "Coordinates", "Armor Status", "Totem Counter", "Day Counter", "Speed", "Clock", "Potion Effects", "Swing Ring", "Opponent Armor", "Jump Resets", "Hit Type", "Waypoints", "Server", "Biome", "Memory", "Session Time", "Rotation", "Compass", "Entities", "Players Online", "Target HUD", "Combo", "Reach", "Potions", "Golden Apples", "Pearls", "Arrows", "Crystals", "Cobwebs", "XP Bottles", "Session K/D", "Win Streak", "SR & Tier", "Kit", "Low HP Warning", "Armor Warning", "Zoom (C)", "Toggle Sprint", "Fullbright", "Motion Blur", "Hunger", "Orbit Cost", "Connection", "Wind Charges", "Respawn Anchors", "Glowstone", "Obsidian", "Combat Timers", "Frame Time", "Now Playing", "Fight Card", "Death Recap", "Loadout Check", "Ride HUD", "Info Bar", "Vitals", "FPS Graph", "Potion Panel", "Resources", "Inventory Grid", "Position", "Stopwatch", "Pack Display", "Item Tracker", "PvP Info", "WAILA", "Cooldowns", "Bed Wars"};
+    static final String[] IDS = {"keystrokes", "cps", "fps", "ping", "coords", "armor", "totems", "day", "speed", "clock", "effects", "ring", "opparmor", "jr", "hittype", "waypoints", "server", "biome", "memory", "session", "rotation", "compass", "entities", "players", "target", "combo", "reach", "pots", "gapples", "pearls", "arrows", "crystals", "webs", "xp", "kd", "streak", "srhud", "kit", "lowhp", "lowarmor", "zoom", "sprint", "fullbright", "motionblur", "hunger", "cost", "net", "wind", "anchors", "glow", "obby", "timers", "frametime", "music", "fightcard", "deathrecap", "loadout", "cart", "topbar", "vitals", "perfgraph", "potions", "resources", "invgrid", "position", "stopwatch", "packs", "tracker", "pvpinfo", "waila", "cooldowns", "bedwars", "lyrics"};
+    static final String[] NAMES = {"Keystrokes", "CPS", "FPS", "Ping", "Coordinates", "Armor Status", "Totem Counter", "Day Counter", "Speed", "Clock", "Potion Effects", "Swing Ring", "Opponent Armor", "Jump Resets", "Hit Type", "Waypoints", "Server", "Biome", "Memory", "Session Time", "Rotation", "Compass", "Entities", "Players Online", "Target HUD", "Combo", "Reach", "Potions", "Golden Apples", "Pearls", "Arrows", "Crystals", "Cobwebs", "XP Bottles", "Session K/D", "Win Streak", "SR & Tier", "Kit", "Low HP Warning", "Armor Warning", "Zoom (C)", "Toggle Sprint", "Fullbright", "Motion Blur", "Hunger", "Orbit Cost", "Connection", "Wind Charges", "Respawn Anchors", "Glowstone", "Obsidian", "Combat Timers", "Frame Time", "Music & Lyrics", "Fight Card", "Death Recap", "Loadout Check", "Ride HUD", "Info Bar", "Vitals", "FPS Graph", "Potion Panel", "Resources", "Inventory Grid", "Position", "Stopwatch", "Pack Display", "Item Tracker", "PvP Info", "WAILA", "Cooldowns", "Bed Wars", "Lyrics"};
     static { if (NAMES.length != IDS.length) System.out.println("[Orbit] HUD error: " + IDS.length + " ids but " + NAMES.length + " names"); }
     // Which panel tab each module is listed under (Right Shift): PvP ones, everything else is HUD.
     static final String[] DESC = {
@@ -74,7 +74,7 @@ public final class Hud {
         "Reach and combo of your last hit, and the gap to the player you fight.",
         "The block or mob you look at: its name, mod, and health.",
         "Items on cooldown (pearls, wind charges, shields...) with the seconds left.",
-        "Hypixel Bed Wars: every team's bed and players, and the next upgrade."
+        "Hypixel Bed Wars: every team's bed and players, and the next upgrade.", "The song's words in time, big and movable (needs the Orbit launcher open)."
     };
     static String desc(String id) { for (int i = 0; i < IDS.length; i++) if (IDS[i].equals(id)) return i < DESC.length ? DESC[i] : ""; return ""; }
     static final java.util.Set<String> PVP = java.util.Set.of("armor", "totems", "ring", "opparmor", "jr", "hittype", "target", "combo", "reach", "pots", "gapples",
@@ -103,7 +103,7 @@ public final class Hud {
             java.util.Map.entry("perfgraph", new String[] { "bottomLeft", "4", "-22" }), java.util.Map.entry("potions", new String[] { "topLeft", "4", "40" }),
             java.util.Map.entry("resources", new String[] { "bottomLeft", "4", "-72" }), java.util.Map.entry("invgrid", new String[] { "middleLeft", "4", "34" }),
             java.util.Map.entry("position", new String[] { "bottomLeft", "4", "-4" }),
-            java.util.Map.entry("stopwatch", new String[] { "bottomRight", "-4", "-40" }), java.util.Map.entry("packs", new String[] { "bottomRight", "-4", "-4" }),
+            java.util.Map.entry("stopwatch", new String[] { "bottomRight", "-4", "-40" }), java.util.Map.entry("lyrics", new String[] { "bottomCenter", "0", "-62" }), java.util.Map.entry("packs", new String[] { "bottomRight", "-4", "-4" }),
             java.util.Map.entry("tracker", new String[] { "middleLeft", "4", "-60" }), java.util.Map.entry("pvpinfo", new String[] { "middleCenter", "-95", "-30" }),
             java.util.Map.entry("waila", new String[] { "topCenter", "0", "20" }), java.util.Map.entry("cooldowns", new String[] { "middleCenter", "0", "40" }),
             java.util.Map.entry("bedwars", new String[] { "middleLeft", "4", "-20" }));
@@ -205,11 +205,14 @@ public final class Hud {
     // Cleared whenever the layout changes (version) or the Properties object is swapped.
     private static final java.util.HashMap<String, java.util.HashMap<String, Object>> memo = new java.util.HashMap<>();
     private static int memoVersion = -1;
+    private static final java.util.HashMap<String, java.util.HashMap<String, float[]>> fmemo = new java.util.HashMap<>();
     private static Properties memoCfg;
+    private static String lastMemoId; private static java.util.HashMap<String, Object> lastMemo;
     private static final Object NONE = new Object();
     private static Object raw(String id, String k) {
-        if (memoVersion != version || memoCfg != cfg || !onRender()) { if (onRender()) { memo.clear(); memoVersion = version; memoCfg = cfg; } else { String v = cfg.getProperty(id + "." + k); return v == null ? NONE : v; } }
-        java.util.HashMap<String, Object> m = memo.computeIfAbsent(id, x -> new java.util.HashMap<>());
+        if (memoVersion != version || memoCfg != cfg || !onRender()) { if (onRender()) { memo.clear(); fmemo.clear(); imemo.clear(); memoVersion = version; memoCfg = cfg; lastMemoId = null; } else { String v = cfg.getProperty(id + "." + k); return v == null ? NONE : v; } }
+        java.util.HashMap<String, Object> m;   // a module asks for many keys in a row: the same id skips the outer lookup
+        if (id == lastMemoId) m = lastMemo; else { m = memo.computeIfAbsent(id, x -> new java.util.HashMap<>()); lastMemoId = id; lastMemo = m; }
         Object v = m.get(k);
         if (v == null) { String p = cfg.getProperty(id + "." + k); v = p == null ? NONE : p; m.put(k, v); }
         return v;
@@ -220,8 +223,36 @@ public final class Hud {
     static boolean b(String id, String k, boolean d) { return Boolean.parseBoolean(s(id, k, String.valueOf(d))); }
     // Unset keys return the default without parsing: a NumberFormatException per missing key per frame (bg, color,
     // outline, minWidth on every module) was thousands of thrown exceptions a second.
-    static float f(String id, String k, float d) { String v = s(id, k, null); if (v == null || v.isEmpty()) return d; try { return Float.parseFloat(v); } catch (NumberFormatException e) { return d; } }
+    static float f(String id, String k, float d) {
+        // render thread: the parsed number is kept next to the string memo (same lifetime), so a frame parses nothing
+        if (onRender() && memoVersion == version && memoCfg == cfg) {
+            java.util.HashMap<String, float[]> m = fmemo.get(id);
+            if (m == null) fmemo.put(id, m = new java.util.HashMap<>());
+            float[] c = m.get(k);
+            if (c != null && c[1] == d) return c[0];
+            float v = f0(id, k, d);
+            m.put(k, new float[] { v, d });
+            return v;
+        }
+        return f0(id, k, d);
+    }
+    private static float f0(String id, String k, float d) { String v = s(id, k, null); if (v == null || v.isEmpty()) return d; try { return Float.parseFloat(v); } catch (NumberFormatException e) { return d; } }
+    // parsed colours, same lifetime as fmemo: a colour key was a substring + parseLong per module per frame
+    private static final java.util.HashMap<String, java.util.HashMap<String, int[]>> imemo = new java.util.HashMap<>();
+    private static final boolean IMEMO = !"off".equals(System.getProperty("orbit.hud.memo"));
     private static int argb(String id, String k, int d) {
+        if (IMEMO && onRender() && memoVersion == version && memoCfg == cfg) {
+            java.util.HashMap<String, int[]> m = imemo.get(id);
+            if (m == null) imemo.put(id, m = new java.util.HashMap<>());
+            int[] c = m.get(k);
+            if (c != null && c[1] == d) return c[0];
+            int v = argb0(id, k, d);
+            if (c != null) { c[0] = v; c[1] = d; } else m.put(k, new int[] { v, d });
+            return v;
+        }
+        return argb0(id, k, d);
+    }
+    private static int argb0(String id, String k, int d) {
         String v = s(id, k, null);
         if (v == null || v.isEmpty()) return d;
         try { return (int) Long.parseLong(v.charAt(0) == '#' ? v.substring(1) : v, 16); } catch (NumberFormatException e) { return d; }
@@ -232,6 +263,7 @@ public final class Hud {
     private static Object client, options, head, chest, legs, feet, totem, totemStack;
     private static Field fPlayer, fText, fWorld, vx, vz;
     private static Field[] keys;
+    private static Object[] keyObj; private static Object keyOpts; private static java.lang.invoke.MethodHandle hPressed;
     private static Method getFps, getNet, fill, drawText, drawItem, getMatrices, scaledW, scaledH, width,
             isPressed, keyText, getString, getX, getY, getZ, getYaw, equipped, mainHand, inventory, invSize, invGet,
             isEmpty, damage, maxDamage, damageable, count, isOf, uuid, entry, latency, timeOfDay, button,
@@ -310,13 +342,14 @@ public final class Hud {
     // The module loop is also registered as a Fabric HUD element ("orbit:hud"), so Gnetum redraws it at its HUD rate
     // (60/s, spread over passes) into its cached layer instead of every frame. JFR 2026-12-05: drawing it every frame
     // was ~15% of the render thread at ~1800 FPS. Off when Gnetum isn't installed, or while the HUD editor is open.
-    static boolean cached;
+    static boolean cached; private static boolean cachedTried; private static long cachedCalls, cachedLog;
     private static void registerCached(ClassLoader cl) {
         if (cached || Boolean.getBoolean("orbit.hud.live")) return;
         try {
             boolean gnetum = false;
-            try { Class.forName("me.decce.gnetum.versioned.StatefulHudHandler", false, cl); gnetum = true; } catch (Throwable ignored) {}
-            if (!gnetum) return;
+            Throwable why = null;
+            try { Class.forName("me.decce.gnetum.versioned.StatefulHudHandler", false, cl); gnetum = true; } catch (Throwable e) { why = e; }
+            if (!gnetum) { System.out.println("[Orbit] cached HUD off: no Gnetum (" + why + ")"); return; }
             Class<?> reg = Class.forName("net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry", false, cl);
             Class<?> el = Class.forName("net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement", false, cl);
             Class<?> idc = Class.forName("net.minecraft.class_2960", false, cl);
@@ -337,16 +370,17 @@ public final class Hud {
     }
     private static void cachedRender(Object context) {
         if (!cached || editing || failed || !ready || context == null) return;
+        if (Boolean.getBoolean("orbit.bench")) { cachedCalls++; long n = System.currentTimeMillis(); if (n - cachedLog > 5000) { System.out.println("[Orbit] cached HUD redraws/s " + cachedCalls * 1000 / Math.max(1, n - cachedLog)); cachedCalls = 0; cachedLog = n; } }
         try {
-            boolean hudOn = Boolean.parseBoolean(cfg.getProperty("hud.enabled", "true")) && !cfg.isEmpty();
+            boolean hudOn = Boolean.parseBoolean(cfg.getProperty("hud.enabled", "true")) && !cfg.isEmpty() && !Pets.wheelOpen();   // the emote wheel gets a clean screen
             if (!hudOn) return;
             Object player = fPlayer.get(client);
             if (player == null) return;
             Object prevCtx = ctx;
-            ctx = context; tr = fText.get(client); mat = getMatrices.invoke(ctx);
+            ctx = context; tr = fText.get(client); mat = mats(ctx);
             Ui.frame(ctx);
             matrixHandles();
-            W = (Integer) scaledW.invoke(ctx); H = (Integer) scaledH.invoke(ctx);
+            W = sW(ctx); H = sH(ctx);
             modules(player);
             if (prevCtx != null) { ctx = prevCtx; }
         } catch (Throwable t) {
@@ -376,6 +410,7 @@ public final class Hud {
                     case "pots", "gapples", "pearls", "arrows", "crystals", "webs", "xp", "wind", "anchors", "glow", "obby" -> counter(id, player);
                     case "lowhp" -> lowHp(id, player);
                     case "zoom" -> zoomHud(id);
+                    case "lyrics" -> { if (editing || !s(id, "style", "world").equals("world")) lyricsHud(id); else if (!cached) LyricWorld.draw(ctx, W, H, player); }
                     case "topbar" -> gTopbar(id, player);
                     case "vitals" -> gVitals(id, player);
                     case "perfgraph" -> gPerf(id);
@@ -393,17 +428,31 @@ public final class Hud {
             }
     }
 
+    // DrawContext getters as exact MethodHandles: Hud.render asked for them by reflection 6 times a frame
+    private static java.lang.invoke.MethodHandle hSW, hSH, hMats;
+    private static void dcHandles() throws Exception {
+        java.lang.invoke.MethodHandles.Lookup lk = java.lang.invoke.MethodHandles.publicLookup();
+        hSW = lk.unreflect(scaledW).asType(java.lang.invoke.MethodType.methodType(int.class, Object.class));
+        hSH = lk.unreflect(scaledH).asType(java.lang.invoke.MethodType.methodType(int.class, Object.class));
+        hMats = lk.unreflect(getMatrices).asType(java.lang.invoke.MethodType.methodType(Object.class, Object.class));
+    }
+    private static int sW(Object c) throws Exception { if (hSW == null) dcHandles(); try { return (int) hSW.invokeExact(c); } catch (Exception | Error e) { throw e; } catch (Throwable e) { throw new RuntimeException(e); } }
+    private static int sH(Object c) throws Exception { if (hSH == null) dcHandles(); try { return (int) hSH.invokeExact(c); } catch (Exception | Error e) { throw e; } catch (Throwable e) { throw new RuntimeException(e); } }
+    private static Object mats(Object c) throws Exception { if (hMats == null) dcHandles(); try { return (Object) hMats.invokeExact(c); } catch (Exception | Error e) { throw e; } catch (Throwable e) { throw new RuntimeException(e); } }
+
     public static void render(Object context) {
         if (failed || context == null) return;
         try {
-            if (!ready) { init(context); registerCached(client.getClass().getClassLoader()); }
+            if (!ready) init(context);
+            if (!cachedTried) { cachedTried = true; registerCached(client.getClass().getClassLoader()); }   // once, even when the title menu ran init first
             Playtime.tick(fWorld.get(client) != null);
+            Warm.hud(client);
             Staff.any();
             Troll.tick();   // troll week: holds a freeze
             toggles();      // Toggle Sprint / Fullbright modules
             Waypoints.tick();   // Toggle sneak, no sign editor popup   // keeps the signed staff list fresh (fetches in the background every 15 min)
             Cost.frame();
-            int sw = (Integer) scaledW.invoke(context), sh = (Integer) scaledH.invoke(context);
+            int sw = sW(context), sh = sH(context);
             Join.reveal(context, sw, sh);
             long c0 = Cost.start();
             Pets.hud(context, sw, sh);
@@ -415,13 +464,13 @@ public final class Hud {
             Perf.guard(context, sw, sh);
             reload();
             boxes.clear();
-            boolean hudOn = editing || (Boolean.parseBoolean(cfg.getProperty("hud.enabled", "true")) && !cfg.isEmpty());
+            boolean hudOn = editing || (Boolean.parseBoolean(cfg.getProperty("hud.enabled", "true")) && !cfg.isEmpty() && !Pets.wheelOpen());
             String ai = Ai.label();   // shown even with the HUD off: you must always see when the AI has control
             String grinder = Grinder.label();   // likewise the grinder
             if (!hudOn && ai == null && grinder == null && !botInv) return;
             Object player = fPlayer.get(client);
             if (player == null) return;
-            ctx = context; tr = fText.get(client); mat = getMatrices.invoke(ctx);
+            ctx = context; tr = fText.get(client); mat = mats(ctx);
             Ui.frame(ctx);   // panels draw through Ui (baked images): it must hold this frame's context
             if (push == null) {
                 Class<?> m = mat.getClass();
@@ -429,11 +478,14 @@ public final class Hud {
                 translate = m.getMethod("translate", float.class, float.class); scale = m.getMethod("scale", float.class, float.class);
             }
             matrixHandles();
-            W = (Integer) scaledW.invoke(ctx); H = (Integer) scaledH.invoke(ctx);
+            W = sW(ctx); H = sH(ctx);
             Fx.draw(W, H);   // screenshot toast
+            if (hudOn) Pets.killHud(ctx, W, H, player);
+            if (hudOn) DeathScene.hud(ctx, W, H);
             if (hudOn) trackSpeed(player);
             if (hudOn && cached && !editing) {   // modules draw in Gnetum's cached pass (cachedRender); markers follow the camera so stay live
-                if (java.util.Arrays.asList(enabled()).contains("waypoints")) Waypoints.hud(ctx, W, H, player);
+                if (isOn("waypoints")) Waypoints.hud(ctx, W, H, player);
+                if (isOn("lyrics") && s("lyrics", "style", "world").equals("world")) LyricWorld.draw(ctx, W, H, player);   // hangs in the world: live like the markers
             } else if (hudOn) modules(player);
             if (hudOn) try { profileTick(player); } catch (Throwable ignored) {}
             if (botInv) try { botInventory(player); } catch (Throwable t) { botInv = false; System.out.println("[Orbit] bot inventory off: " + t); }
@@ -475,6 +527,45 @@ public final class Hud {
         return r;
     }
 
+    private static final boolean RING_TEX = !"off".equals(System.getProperty("orbit.ring.tex"));
+    private static boolean ringTexOff;
+    private static Object[] ringCanvas;
+    private static int ringN, ringCount, ringKCol, ringKBack;
+    private static float ringKR = -1, ringKT = -1, ringKProg = Float.NaN;
+    private static int[] ringIdx, ringPx;
+    private static double[] ringCover, ringAng, ringDist;
+    /** Bakes the ring (same per-pixel maths as the fill loop in ring()) into one texture and draws it at -reach. */
+    private static void ringTex(float R, float T, int reach, float prog, int col, int back) throws Exception {
+        int n = 2 * reach;
+        if (R != ringKR || T != ringKT || ringCanvas == null) {   // geometry: once per size / thickness / GUI scale
+            int[] idx = new int[n * n]; double[] cv = new double[n * n], an = new double[n * n], di = new double[n * n];
+            int k = 0;
+            for (int y = -reach; y < reach; y++) for (int x = -reach; x < reach; x++) {
+                double cx = x + 0.5, cy = y + 0.5, d = Math.sqrt(cx * cx + cy * cy);
+                double cover = Math.min(1, T / 2 + 0.5 - Math.abs(d - R));
+                if (cover <= 0) continue;
+                double a = Math.atan2(cx, -cy);
+                if (a < 0) a += 2 * Math.PI;
+                idx[k] = (y + reach) * n + (x + reach); cv[k] = cover; an[k] = a; di[k] = d; k++;
+            }
+            if (ringCanvas == null || ringN != n) { ringCanvas = Ui.canvas("hud/ring", n, n); ringN = n; }
+            else Ui.canvasClear(ringCanvas, n, n);
+            ringIdx = idx; ringCover = cv; ringAng = an; ringDist = di; ringCount = k; ringPx = new int[k];
+            ringKR = R; ringKT = T; ringKProg = Float.NaN;
+        }
+        if (prog != ringKProg || col != ringKCol || back != ringKBack) {
+            for (int i = 0; i < ringCount; i++) {
+                double t = Math.max(0, Math.min(1, (prog * 2 * Math.PI - ringAng[i]) * ringDist[i] + 0.5));
+                int base = t >= 1 ? col : t <= 0 ? back : mix(back, col, (float) t);
+                int alpha = (int) Math.round((base >>> 24) * ringCover[i]);
+                ringPx[i] = alpha > 0 ? (alpha << 24) | (base & 0xFFFFFF) : 0;
+            }
+            Ui.canvasPut(ringCanvas, n, ringIdx, ringPx, ringCount);
+            ringKProg = prog; ringKCol = col; ringKBack = back;
+        }
+        Ui.imageGui(ringCanvas[0], -reach, -reach, n, n);
+    }
+
     private static void ring(String id, Object player) throws Exception {
         if (rCooldown == null) {
             ClassLoader cl = player.getClass().getClassLoader();
@@ -508,12 +599,22 @@ public final class Hud {
                 : prog >= 1f ? argb(id, "readyColor", 0xFF5EE08F) : argb(id, "color", 0xFFF5F6F7);
         int back = argb(id, "trackColor", 0x40FFFFFF);
         int gs = Math.max(1, ((Number) rScale.invoke(rWindow.invoke(client))).intValue());
+        float R = radius * p[2] * gs, T = thick * p[2] * gs;
+        int reach = (int) Math.ceil(R + T / 2 + 1);
+        if (RING_TEX && !ringTexOff) {   // the same pixels from one texture: re-baked only when the charge or colour changes
+            push.invoke(mat);
+            try {   // centre snapped to a real pixel: the 1x1 fills below rasterise to the same pixels
+                translate.invoke(mat, Math.round((p[0] + box * p[2] / 2f) * gs) / (float) gs, Math.round((p[1] + box * p[2] / 2f) * gs) / (float) gs);
+                scale.invoke(mat, 1f / gs, 1f / gs);
+                ringTex(R, T, reach, prog, col, back);
+                return;
+            } catch (Throwable t) { ringTexOff = true; System.out.println("[Orbit] ring texture off: " + t); }
+            finally { pop.invoke(mat); }
+        }
         // switch to real screen pixels around the ring's centre
         push.invoke(mat);
         translate.invoke(mat, p[0] + box * p[2] / 2f, p[1] + box * p[2] / 2f);
         scale.invoke(mat, 1f / gs, 1f / gs);
-        float R = radius * p[2] * gs, T = thick * p[2] * gs;
-        int reach = (int) Math.ceil(R + T / 2 + 1);
         for (int y = -reach; y < reach; y++) for (int x = -reach; x < reach; x++) {
             double cx = x + 0.5, cy = y + 0.5, d = Math.sqrt(cx * cx + cy * cy);
             double cover = Math.min(1, T / 2 + 0.5 - Math.abs(d - R));
@@ -545,6 +646,15 @@ public final class Hud {
             }
         }
         float left = ax + f(id, "x", d != null ? Float.parseFloat(d[1]) : 0) - px * w * sc, top = ay + f(id, "y", d != null ? Float.parseFloat(d[2]) : 0) - py * h * sc;
+        // a bottom-corner box that runs into the hotbar on a narrow window: shrink it to fit beside it, else lift it clear
+        if (!editing && py == 1 && px != 0.5f && top + h * sc > H - 24) {
+            float room = W / 2f - 91 - 4 - (px == 0 ? left : W - (left + w * sc));
+            if (w * sc > room) {
+                float s2 = Math.max(0.25f, room / w);
+                if (s2 >= sc * 0.6f) { float bottom = top + h * sc; if (px == 1) left += w * (sc - s2); top = bottom - h * s2; sc = s2; }
+                else top = Math.min(top, H - 64 - h * sc);
+            }
+        }
         boxes.put(id, new float[] {left, top, w, h, sc});
         return new float[] {left, top, sc};
     }
@@ -588,6 +698,16 @@ public final class Hud {
         try { hPush.invokeExact(mat); hTranslate.invokeExact(mat, p[0], p[1]); hScale.invokeExact(mat, p[2], p[2]); } catch (Throwable t) { throw wrap(t); }
     }
     private static void end() { try { hPop.invokeExact(mat); } catch (Throwable t) { throw wrap(t); } }
+    static Object ctxNow() { return ctx; }
+    private static java.lang.invoke.MethodHandle hRotate;
+    /** push; move to x,y; turn by rot radians; squash x by sx */
+    static void matPush(float x, float y, float rot, float sx) {
+        try {
+            if (hRotate == null) hRotate = mh(mat.getClass().getMethod("rotate", float.class), Object.class, Object.class, float.class);
+            hPush.invokeExact(mat); hTranslate.invokeExact(mat, x, y); Object ignored = (Object) hRotate.invokeExact(mat, rot); hScale.invokeExact(mat, sx, 1f);
+        } catch (Throwable t) { throw wrap(t); }
+    }
+    static void matPop() { end(); }
     static void rect(int x1, int y1, int x2, int y2, int argb) { if ((argb >>> 24) != 0) fillOn(ctx, x1, y1, x2, y2, argb); }
     static void text(String t, int x, int y, int rgb, boolean shadow) {
         try { hText.invokeExact(ctx, tr, t, x, y, 0xFF000000 | rgb, shadow); } catch (Throwable th) { throw wrap(th); }
@@ -621,6 +741,17 @@ public final class Hud {
 
     // Drawing for the editor screen, which gets its own DrawContext.
     /** An item at (x, y) on Ui's current context (menus). False when it can't be drawn. */
+    /** An item drawn size x size GUI px with its centre at (cx, cy), on Ui's context. */
+    static boolean item(Object stack, float cx, float cy, float size) {
+        if (drawItem == null || Ui.ctx == null || hPush == null) return false;
+        try {
+            Object m = getMatrices.invoke(Ui.ctx);
+            float k = size / 16f;
+            hPush.invokeExact(m); hTranslate.invokeExact(m, cx - size / 2, cy - size / 2); hScale.invokeExact(m, k, k);
+            try { drawItem.invoke(Ui.ctx, stack, 0, 0); } finally { hPop.invokeExact(m); }
+            return true;
+        } catch (Throwable t) { return false; }
+    }
     static boolean item(Object stack, int x, int y) {
         if (drawItem == null || Ui.ctx == null) return false;
         try { drawItem.invoke(Ui.ctx, stack, x, y); return true; } catch (Throwable t) { return false; }
@@ -652,10 +783,12 @@ public final class Hud {
         try { Object net = getNet.invoke(client), e = net == null ? null : entry.invoke(net, id); return e == null ? -1 : (Integer) latency.invoke(e); } catch (Exception ex) { return -1; }
     }
     /** Modules that are on until you turn them off. */
-    static boolean defOn(String id) { return id.equals("effects") || id.equals("waypoints") || id.equals("fightcard"); }
+    static boolean defOn(String id) { return id.equals("effects") || id.equals("waypoints") || id.equals("fightcard") || id.equals("lyrics"); }
     /** Lite mode (Low-end preset, or lite=true in the perf section): skip the costly add-on visuals. */
     static final boolean LITE_FLAG = Boolean.getBoolean("orbit.lite");
-    static boolean lite() { return LITE_FLAG || b("perf", "lite", false); }
+    static boolean lite() { return LITE_FLAG || Director.lite() || b("perf", "lite", LOW_TIER); }
+    // The launcher passes the PC's tier (src/hwprofile.js): on a low-end PC Lite visuals start on unless the player chose
+    static final boolean LOW_TIER = "low".equals(System.getProperty("orbit.hw.tier"));
     static boolean ready() { return ready && !failed; }
 
     /** A grabbable stand-in for a module that has nothing to show right now (editor only). */
@@ -712,6 +845,8 @@ public final class Hud {
     private static String[] enabledIds = new String[0];
     private static int enabledVersion = -1;
     /** Modules switched on (effects and waypoints are on unless turned off), cached per layout version. */
+    /** Is this module on (no list allocation: runs every frame). */
+    private static boolean isOn(String id) { for (String e : enabled()) if (e.equals(id)) return true; return false; }
     private static String[] enabled() {
         if (enabledVersion == version) return enabledIds;
         List<String> on = new ArrayList<>();
@@ -765,7 +900,7 @@ public final class Hud {
             case "deathrecap" -> { String[] c = Fight.recap; if (editing) java.util.Collections.addAll(out, "Killed by Opponent (Netherite Sword)", "Armour left 34%  \u00B7  Unused: 3 pearls, 1 totem", "Death waypoint saved (N to see it)"); else if (c != null && System.currentTimeMillis() - Fight.recapAt < f(id, "secs", 10) * 1000) java.util.Collections.addAll(out, c); }
             case "loadout" -> loadout(player, out);
             case "cart" -> ride(player, out);
-            case "frametime" -> out.add(String.format("%d fps  ·  worst %.1f ms", Meter.secFps, Meter.secWorst));
+            case "frametime" -> { out.add(String.format("%d fps  ·  worst %.1f ms", Meter.secFps, Meter.secWorst)); if (Stats.low1 > 0) out.add("1% low " + Stats.low1 + "  ·  0.1% " + Stats.low01 + (Stats.top().isEmpty() ? "" : "  ·  " + Stats.top())); }
             case "stopwatch" -> out.add(Fx.stopwatch() + (Fx.stopwatchRunning() || Fx.stopwatch().equals("0:00.00") ? "" : "  ·  paused"));
             case "packs" -> packs(id, out);
             case "pvpinfo" -> pvpInfo(player, out);
@@ -894,7 +1029,7 @@ public final class Hud {
             drawItem.invoke(ctx, c[0], x, 3);
             float k = (Float) c[1];
             fillOn(ctx, x, 20, x + 16, 22, 0x55000000);
-            fillOn(ctx, x, 20, x + Math.round(16 * k), 22, 0xFFFF5468);
+            fillOn(ctx, x, 20, x + Math.round(16 * k), 22, 0xFFE8EAED);
             String t = String.format("%.1f", (Float) c[2]);
             text(t, x + 8 - tw(t) / 2, 22, 0xFFFFFF, true);
         }
@@ -1007,7 +1142,7 @@ public final class Hud {
             boolean out = t[1].equals("\u2716");
             if (!t[2].isEmpty()) fillOn(ctx, x - 1, y - 2, x + chip - 3, y + 10, 0x30FFFFFF);
             text(t[0], x + 1, y, out ? 0x555555 : col, true);
-            text(t[1], x + 9, y, t[1].equals("\u2714") ? 0x55FF55 : out ? 0xFF5555 : 0xFFD23C, true);
+            text(t[1], x + 9, y, t[1].equals("\u2714") ? 0x7FD6A0 : out ? 0xF0A070 : 0xFFD23C, true);
         }
         end();
     }
@@ -1050,15 +1185,13 @@ public final class Hud {
             java.util.Map.entry("obby", new String[] { "obsidian" }));
     private static Method stackItem, cooldowns, cdProgress;
     private static void counter(String id, Object player) throws Exception {
-        if (stackItem == null) stackItem = Class.forName("net.minecraft.class_1799", false, client.getClass().getClassLoader()).getMethod("method_7909");
-        Object inv = inventory.invoke(player), icon = null;
-        int n = 0, size = (Integer) invSize.invoke(inv);
+        Object icon = null;
+        int n = 0;
         String want = COUNT.get(id)[0];
-        for (int i = 0; i < size; i++) {
-            Object st = invGet.invoke(inv, i);
-            if ((Boolean) isEmpty.invoke(st)) continue;
-            String item = String.valueOf(stackItem.invoke(st));
-            if (item.endsWith(want) || item.endsWith(want + "s") || (id.equals("arrows") && item.contains("arrow")) || (id.equals("gapples") && item.contains("golden_apple"))) { n += (Integer) count.invoke(st); if (icon == null) icon = st; }
+        Snap sn = snap(player);
+        for (var e : sn.n.entrySet()) {
+            String item = e.getKey();
+            if (item.endsWith(want) || item.endsWith(want + "s") || (id.equals("arrows") && item.contains("arrow")) || (id.equals("gapples") && item.contains("golden_apple"))) { n += e.getValue(); if (icon == null) icon = sn.first.get(item); }
         }
         if (n == 0 && !editing && !b(id, "showZero", false)) return;
         String t = editing && n == 0 ? "x16" : "x" + n;
@@ -1072,8 +1205,8 @@ public final class Hud {
         begin(p);
         panel(id, 0, 0, w, h, argb(id, "bg", 0x00000000), 0x00000000);
         if (icon != null) drawItem.invoke(ctx, icon, 0, 0);
-        text(t, 18, 4, n == 0 ? 0xFF5555 : argb(id, "color", 0xFFFFFF) & 0xFFFFFF, b(id, "shadow", true));
-        if (cd > 0) { fillOn(ctx, 18, 14, w - 1, 15, 0x66000000); fillOn(ctx, 18, 14, 18 + Math.round((w - 19) * cd), 15, 0xFFFF5468); }
+        text(t, 18, 4, n == 0 ? 0xF0A070 : argb(id, "color", 0xFFFFFF) & 0xFFFFFF, b(id, "shadow", true));
+        if (cd > 0) { fillOn(ctx, 18, 14, w - 1, 15, 0x66000000); fillOn(ctx, 18, 14, 18 + Math.round((w - 19) * cd), 15, 0xFFE8EAED); }
         end();
     }
 
@@ -1097,13 +1230,13 @@ public final class Hud {
         text(d, w - 5 - tw(d), 4, 0xA8ADBB, sh);
         float k = Math.max(0, Math.min(1, hp / Math.max(1, max)));
         fillOn(ctx, 5, 16, w - 5, 21, 0x55000000);
-        int col = k > 0.6f ? 0xFF55FF55 : k > 0.3f ? 0xFFFFD23C : 0xFFFF5555;
+        int col = k > 0.6f ? 0xFF7FD6A0 : k > 0.3f ? 0xFFFFD23C : 0xFFF0A070;
         fillOn(ctx, 5, 16, 5 + Math.round((w - 10) * k), 21, col);
         String hpT = String.format("%.1f \u2764", hp / 2);
         text(hpT, 5, 24, col & 0xFFFFFF, sh);
         float gap = (mine - hp) / 2;
         String g = Math.abs(gap) < 0.25f ? "Even" : (gap > 0 ? "+" : "") + String.format("%.1f", gap) + " \u2764";
-        text(g, w - 5 - tw(g), 24, gap >= 0 ? 0x55FF55 : 0xFF5555, sh);
+        text(g, w - 5 - tw(g), 24, gap >= 0 ? 0x7FD6A0 : 0xF0A070, sh);
         end();
     }
 
@@ -1118,9 +1251,9 @@ public final class Hud {
             float deg = i * 45, rel = ((deg - yaw + 540) % 360) - 180, x = w / 2 + rel * 1.2f;
             if (x < 6 || x > w - 6) continue;
             String m = marks[i];
-            text(m, Math.round(x - tw(m) / 2f), 3, m.length() == 1 ? (m.equals("N") ? 0xFF5468 : 0xFFFFFF) : 0xA8ADBB, true);
+            text(m, Math.round(x - tw(m) / 2f), 3, m.length() == 1 ? (m.equals("N") ? 0xE8C38A : 0xFFFFFF) : 0xA8ADBB, true);
         }
-        fillOn(ctx, (int) (w / 2), 11, (int) (w / 2) + 1, 14, 0xFFFF2742);
+        fillOn(ctx, (int) (w / 2), 11, (int) (w / 2) + 1, 14, 0xFFE8EAED);
         end();
     }
 
@@ -1138,7 +1271,7 @@ public final class Hud {
         String s = "LOW HP  " + String.format("%.1f", hp / 2) + " \u2764";
         float[] p = place(id, tw(s) + 10, 14);
         begin(p);
-        text(s, 5, 3, 0xFF5555, true);
+        text(s, 5, 3, 0xF0A070, true);
         end();
     }
     // Combat Timers: their shield (5 s after your axe hit), your shield cooldown, mace fall bonus while you drop.
@@ -1228,16 +1361,31 @@ public final class Hud {
         if (blk.contains("rail")) out.add("On " + blk.substring(blk.indexOf(':') + 1).replace("}", ""));
     }
 
-    static int count(Object player, String want) throws Exception {
+    // One inventory scan per 100 ms shared by every counter module (totems, pots, pearls, webs...): each used to walk all
+    // 41 slots through reflection every frame (~4 us per module, bench 2026-12-06).
+    private static final class Snap { final java.util.LinkedHashMap<String, Integer> n = new java.util.LinkedHashMap<>(); final java.util.HashMap<String, Object> first = new java.util.HashMap<>(); }
+    private static volatile Snap snap; private static long snapAt; private static Object snapOf;
+    private static Snap snap(Object player) throws Exception {
+        long now = System.nanoTime();
+        Snap sn = snap;
+        if (sn != null && snapOf == player && now - snapAt < 100_000_000L) return sn;
         if (stackItem == null) stackItem = Class.forName("net.minecraft.class_1799", false, client.getClass().getClassLoader()).getMethod("method_7909");
+        sn = new Snap();
         Object inv = inventory.invoke(player);
-        int n = 0, size = (Integer) invSize.invoke(inv);
+        int size = (Integer) invSize.invoke(inv);
         for (int i = 0; i < size; i++) {
             Object st = invGet.invoke(inv, i);
             if ((Boolean) isEmpty.invoke(st)) continue;
             String it = String.valueOf(stackItem.invoke(st));
-            if (it.equals(want) || it.endsWith(":" + want)) n += (Integer) count.invoke(st);   // exact id: golden_apple is not enchanted_golden_apple
+            sn.n.merge(it, (Integer) count.invoke(st), Integer::sum);
+            sn.first.putIfAbsent(it, st);
         }
+        snap = sn; snapAt = now; snapOf = player;
+        return sn;
+    }
+    static int count(Object player, String want) throws Exception {
+        int n = 0;
+        for (var e : snap(player).n.entrySet()) { String it = e.getKey(); if (it.equals(want) || it.endsWith(":" + want)) n += e.getValue(); }   // exact id: golden_apple is not enchanted_golden_apple
         return n;
     }
     static int armourPct(Object player) throws Exception {
@@ -1321,6 +1469,45 @@ public final class Hud {
             else if (!down && zooming) { if (fovBefore != null) optSet.invoke(fovOption, fovBefore); zooming = false; }
         } catch (Throwable t) { System.out.println("[Orbit] zoom off: " + t); }
     }
+    // Lyrics: no box, just the words. The line being sung is big and white, the next one smaller and grey (below, above or
+    // hidden), long lines wrap instead of cutting off, and a new line slides up into place.
+    private static String lyricLast = ""; private static long lyricAt;
+    private static void lyricsHud(String id) throws Exception {
+        String[] nn = Music.nowNext();
+        String cur = nn[0], next = nn[1];
+        if (cur.isEmpty() && editing) { cur = "The words show up here"; next = "and the next line here"; }
+        if (cur.isEmpty()) return;
+        if (!cur.equals(lyricLast)) { lyricLast = cur; lyricAt = System.currentTimeMillis(); }
+        String where = s(id, "next", "below"), align = s(id, "align", "center");
+        float big = Math.max(1, Math.min(2.5f, f(id, "big", 1.3f)));
+        int maxW = (int) Math.max(120, f(id, "width", 240));
+        List<String> a = wrapText(cur, (int) (maxW / big)), b = where.equals("off") || next.isEmpty() ? List.of() : wrapText(next, maxW);
+        float w = 0; for (String t : a) w = Math.max(w, tw(t) * big); for (String t : b) w = Math.max(w, tw(t));
+        float hA = a.size() * 10 * big, hB = b.size() * 10, gap = b.isEmpty() ? 0 : 3;
+        float[] p = place(id, w, hA + gap + hB);
+        begin(p);
+        float slide = Math.max(0, 1 - (System.currentTimeMillis() - lyricAt) / 160f) * 5;
+        float yA = where.equals("above") ? hB + gap : 0, yB = where.equals("above") ? 0 : hA + gap;
+        for (int i = 0; i < b.size(); i++) { String t = b.get(i); text(t, (int) alignX(align, w, tw(t)), (int) (yB + i * 10), 0x9AA0AA, true); }
+        try {
+            hPush.invokeExact(mat); hTranslate.invokeExact(mat, 0f, yA + slide); hScale.invokeExact(mat, big, big);
+            for (int i = 0; i < a.size(); i++) { String t = a.get(i); text(t, (int) (alignX(align, w, tw(t) * big) / big), i * 10, 0xFFFFFF, true); }
+            hPop.invokeExact(mat);
+        } catch (Throwable t) { throw wrap(t); }
+        end();
+    }
+    private static float alignX(String align, float w, float lw) { return align.equals("left") ? 0 : align.equals("right") ? w - lw : (w - lw) / 2; }
+    private static List<String> wrapText(String s, int max) {
+        List<String> out = new ArrayList<>();
+        StringBuilder line = new StringBuilder();
+        for (String word : s.split(" ")) {
+            String t = line.length() == 0 ? word : line + " " + word;
+            if (tw(t) > max && line.length() > 0) { out.add(line.toString()); line = new StringBuilder(word); } else line = new StringBuilder(t);
+        }
+        if (line.length() > 0) out.add(line.toString());
+        return out;
+    }
+
     private static void zoomHud(String id) throws Exception {
         if (!zooming && !editing) return;
         String s = "Zoom 4x";
@@ -1338,18 +1525,21 @@ public final class Hud {
     }
 
     // Speed: horizontal blocks per second, smoothed over the last 0.5 s.
-    private static double speed, lastX = Double.NaN, lastZ;
+    private static double speed, lastX = Double.NaN, lastZ, speedSum;
+    private static long speedAt;
     private static final ArrayDeque<double[]> samples = new ArrayDeque<>();
 
     private static void trackSpeed(Object player) throws Exception {
         if (!b("speed", "on", false)) return;
-        double x = (Double) getX.invoke(player), z = (Double) getZ.invoke(player);
         long t = System.nanoTime();
-        if (!Double.isNaN(lastX)) samples.addLast(new double[] {t, Math.hypot(x - lastX, z - lastZ)});
+        if (t - speedAt < 20_000_000L) return;   // one sample per 20 ms: at 2000 FPS the window held ~1000 samples, summed every frame
+        if (t - speedAt > 200_000_000L) { lastX = Double.NaN; samples.clear(); speedSum = 0; }   // after a pause: no jump from the old spot
+        speedAt = t;
+        double x = (Double) getX.invoke(player), z = (Double) getZ.invoke(player);
+        if (!Double.isNaN(lastX)) { double d = Math.hypot(x - lastX, z - lastZ); samples.addLast(new double[] {t, d}); speedSum += d; }
         lastX = x; lastZ = z;
-        while (!samples.isEmpty() && samples.peekFirst()[0] < t - 500_000_000L) samples.pollFirst();
-        double dist = 0;
-        for (double[] s : samples) dist += s[1];
+        while (!samples.isEmpty() && samples.peekFirst()[0] < t - 500_000_000L) speedSum -= samples.pollFirst()[1];
+        double dist = Math.max(0, speedSum);
         double span = samples.isEmpty() ? 0 : (t - samples.peekFirst()[0]) / 1e9;
         speed = span > 0.05 ? dist / span : 0;
     }
@@ -1365,8 +1555,15 @@ public final class Hud {
         long now = System.nanoTime();
         float step = lastFrame == 0 ? 1 : Math.min(1, (now - lastFrame) / 80_000_000f);   // ~80 ms fade
         lastFrame = now;
+        if (keyObj == null || keyOpts != options) {   // the key bindings are fixed objects: look them up once, not 7 reflective reads a frame
+            Object[] ko = new Object[keys.length];
+            for (int i = 0; i < keys.length; i++) ko[i] = keys[i].get(options);
+            if (hPressed == null) hPressed = mh(isPressed, boolean.class, Object.class);
+            keyObj = ko; keyOpts = options;
+        }
         for (int i = 0; i < fade.length; i++) {
-            boolean down = (Boolean) isPressed.invoke(keys[i].get(options));
+            boolean down;
+            try { down = (boolean) hPressed.invokeExact(keyObj[i]); } catch (Throwable t) { throw wrap(t); }
             fade[i] = down ? Math.min(1, fade[i] + step) : Math.max(0, fade[i] - step);
         }
         int up = argb(id, "bg", 0x66000000), pressed = argb(id, "pressedBg", 0xCCFFFFFF);
@@ -1395,7 +1592,13 @@ public final class Hud {
         end();
     }
 
-    private static String label(int i) throws Exception {
+    private static final String[] keyLabel = new String[4]; private static long keyLabelAt;
+    private static String label(int i) throws Exception {   // the key names change only when rebound: read twice a second
+        long now = System.currentTimeMillis();
+        if (now - keyLabelAt > 500) { keyLabelAt = now; for (int k = 0; k < 4; k++) keyLabel[k] = label0(k); }
+        return keyLabel[i];
+    }
+    private static String label0(int i) throws Exception {
         String t = (String) getString.invoke(keyText.invoke(keys[i].get(options)));
         return t.length() > 3 ? t.substring(0, 3) : t;
     }
@@ -1414,11 +1617,9 @@ public final class Hud {
         boolean sh = shadow && fade[i] < 0.5f;
         text(name, x + (34 - tw(name)) / 2, y + 3, c, sh);
         String sub = cps + " CPS";
-        push.invoke(mat);
-        translate.invoke(mat, x + 17f, y + 13f);
-        scale.invoke(mat, 0.75f, 0.75f);
+        try { hPush.invokeExact(mat); hTranslate.invokeExact(mat, x + 17f, y + 13f); hScale.invokeExact(mat, 0.75f, 0.75f); } catch (Throwable t) { throw wrap(t); }
         text(sub, -tw(sub) / 2, 0, c, sh);
-        pop.invoke(mat);
+        try { hPop.invokeExact(mat); } catch (Throwable t) { throw wrap(t); }
     }
 
     private static int lerp(int a, int b, float t) {
@@ -1469,7 +1670,7 @@ public final class Hud {
         float hp = (Float) getHealth.invoke(bot);
         text((String) getString.invoke(getName.invoke(bot)), x0, y0 + 2, 0xFFFFFF, true);
         String h = String.format("%.1f ❤", hp / 2f);
-        text(h, W - 6 - tw(h), y0 + 2, hp > 12 ? 0x55FF55 : hp > 6 ? 0xFFAA00 : 0xFF5555, true);
+        text(h, W - 6 - tw(h), y0 + 2, hp > 12 ? 0x7FD6A0 : hp > 6 ? 0xE8C38A : 0xF0A070, true);
         // armour + offhand with durability left
         Object[] gear = {equipped.invoke(bot, head), equipped.invoke(bot, chest), equipped.invoke(bot, legs), equipped.invoke(bot, feet), equipped.invoke(bot, offhand)};
         for (int i = 0; i < gear.length; i++) {
@@ -1481,7 +1682,7 @@ public final class Hud {
             if ((Boolean) damageable.invoke(st)) {
                 int max = (Integer) maxDamage.invoke(st), left = max - (Integer) damage.invoke(st);
                 float r = max == 0 ? 1 : left / (float) max;
-                text(String.valueOf(left), x + 17, y + 4, r > 0.6f ? 0x55FF55 : r > 0.3f ? 0xFFFF55 : r > 0.12f ? 0xFFAA00 : 0xFF5555, true);
+                text(String.valueOf(left), x + 17, y + 4, r > 0.6f ? 0x7FD6A0 : r > 0.3f ? 0xE8D98A : r > 0.12f ? 0xE8C38A : 0xF0A070, true);
             }
         }
         // hotbar (selected slot outlined) then the three inventory rows
@@ -1502,35 +1703,45 @@ public final class Hud {
     }
 
     // Armour: one 16px row per piece (helmet to boots, then the held item), durability beside it.
+    // The armor read (14 reflective calls + strings) is redone every 100 ms; each frame only draws the items.
+    private static long armorAt; private static Object armorFor;
+    private static Object[] armorShown = new Object[0]; private static String[] armorTxt; private static int[] armorCol;
     private static void armor(String id, Object player) throws Exception {
-        Object[] stacks = {equipped.invoke(player, head), equipped.invoke(player, chest), equipped.invoke(player, legs),
-                equipped.invoke(player, feet), b(id, "hand", true) ? mainHand.invoke(player) : null};
-        List<Object> shown = new ArrayList<>(5);
-        for (Object st : stacks) if (st != null && !(Boolean) isEmpty.invoke(st)) shown.add(st);
-        if (shown.isEmpty()) { if (editing) placeholder(id, "Armor", 44, 84); return; }
+        long now = System.nanoTime();
+        if (now - armorAt > 100_000_000L || player != armorFor || editing) {
+            armorAt = now; armorFor = player;
+            Object[] stacks = {equipped.invoke(player, head), equipped.invoke(player, chest), equipped.invoke(player, legs),
+                    equipped.invoke(player, feet), b(id, "hand", true) ? mainHand.invoke(player) : null};
+            crack(stacks);
+            List<Object> shown = new ArrayList<>(5);
+            for (Object st : stacks) if (st != null && !(Boolean) isEmpty.invoke(st)) shown.add(st);
+            int n = shown.size(); armorShown = shown.toArray(); armorTxt = new String[n]; armorCol = new int[n];
+            for (int i = 0; i < n; i++) {
+                Object st = armorShown[i];
+                if ((Boolean) damageable.invoke(st)) {
+                    int max = (Integer) maxDamage.invoke(st), left = max - (Integer) damage.invoke(st);
+                    float r = max == 0 ? 1 : left / (float) max;
+                    armorTxt[i] = String.valueOf(left);
+                    armorCol[i] = r > 0.6f ? 0x7FD6A0 : r > 0.3f ? 0xE8D98A : r > 0.12f ? 0xE8C38A : 0xF0A070;   // sage, sand, amber, orange: no red
+                } else {
+                    int c = (Integer) count.invoke(st);
+                    armorTxt[i] = c > 1 ? String.valueOf(c) : null; armorCol[i] = argb(id, "color", 0xFFFFFF) & 0xFFFFFF;
+                }
+            }
+        }
+        Object[] shown = armorShown;
+        if (shown.length == 0) { if (editing) placeholder(id, "Armor", 44, 84); return; }
         boolean leftText = "left".equals(s(id, "durability", "right"));
-        int w = 44, h = shown.size() * 17 - 1;
+        int w = 44, h = shown.length * 17 - 1;
         float[] p = place(id, w, h);
         begin(p);
         panel(id, 0, 0, w, h, argb(id, "bg", 0x00000000), 0x00000000);
         boolean shadow = b(id, "shadow", true);
-        crack(stacks);
-        for (int i = 0; i < shown.size(); i++) {
-            Object st = shown.get(i);
+        for (int i = 0; i < shown.length; i++) {
             int y = i * 17, ix = leftText ? w - 16 : 0;
-            drawItem.invoke(ctx, st, ix, y);
-            String t; int c;
-            if ((Boolean) damageable.invoke(st)) {
-                int max = (Integer) maxDamage.invoke(st), left = max - (Integer) damage.invoke(st);
-                float r = max == 0 ? 1 : left / (float) max;
-                t = String.valueOf(left);
-                c = r > 0.6f ? 0x55FF55 : r > 0.3f ? 0xFFFF55 : r > 0.12f ? 0xFFAA00 : 0xFF5555;
-            } else {
-                int n = (Integer) count.invoke(st);
-                if (n <= 1) continue;
-                t = String.valueOf(n); c = argb(id, "color", 0xFFFFFF) & 0xFFFFFF;
-            }
-            text(t, leftText ? w - 18 - tw(t) : 18, y + 4, c, shadow);
+            drawItem.invoke(ctx, shown[i], ix, y);
+            String t = armorTxt[i];
+            if (t != null) text(t, leftText ? w - 18 - tw(t) : 18, y + 4, armorCol[i], shadow);
         }
         end();
     }
@@ -1576,7 +1787,7 @@ public final class Hud {
         begin(p);
         boolean shadow = b(id, "shadow", true);
         if (main != null) {
-            int col = Fight.jrResult == 9 && !editing ? 0xFF5555 : Fight.jrResult == 0 || editing ? 0x55FF55 : 0xFFFF55;
+            int col = Fight.jrResult == 9 && !editing ? 0xF0A070 : Fight.jrResult == 0 || editing ? 0x7FD6A0 : 0xE8D98A;
             text(main, (w - tw(main)) / 2, 0, col, shadow);
         }
         text(rate, (w - tw(rate)) / 2, main == null ? 0 : 11, argb(id, "color", 0xBBBBBB) & 0xFFFFFF, shadow);
@@ -1588,7 +1799,7 @@ public final class Hud {
         long age = System.currentTimeMillis() - Fight.lastHitAt;
         String t2 = age < 1000 ? Fight.lastHitType : editing ? "CRIT" : null;
         if (t2 == null || t2.isEmpty()) return;
-        int col = switch (t2) { case "CRIT" -> 0xFFC857; case "SPRINT" -> 0x55DDFF; case "SWEEP" -> 0xC98BFF; case "WEAK" -> 0xFF5555; default -> 0xFFFFFF; };
+        int col = switch (t2) { case "CRIT" -> 0xFFC857; case "SPRINT" -> 0x55DDFF; case "SWEEP" -> 0xC98BFF; case "WEAK" -> 0xF0A070; default -> 0xFFFFFF; };
         float[] p = place(id, tw(t2) + 4, 10);
         begin(p);
         text(t2, 2, 1, col, b(id, "shadow", true));
@@ -1638,7 +1849,7 @@ public final class Hud {
             int left = real ? max - (Integer) damage.invoke(st) : Math.max(0, max - wear);
             int pct = max == 0 ? 100 : Math.round(left * 100f / max);
             String t2 = (real ? "" : "~") + left;
-            int c = pct > 60 ? 0x55FF55 : pct > 30 ? 0xFFFF55 : pct > 12 ? 0xFFAA00 : 0xFF5555;
+            int c = pct > 60 ? 0x7FD6A0 : pct > 30 ? 0xE8D98A : pct > 12 ? 0xE8C38A : 0xF0A070;
             begin(new float[] {x + 9 - tw(t2) * 0.35f, 27, 0.7f});
             text(t2, 0, 0, c, shadow);
             end();
@@ -1646,7 +1857,7 @@ public final class Hud {
         if (mineMax > 0 && theirMax > 0) {
             int diff = Math.round((mineLeft / (float) mineMax - theirLeft / (float) theirMax) * 100);
             String verdict = Math.abs(diff) < 3 ? "EVEN ON DURA" : diff > 0 ? "WINNING DURA +" + diff + "%" : "LOSING DURA " + diff + "%";
-            int vc = Math.abs(diff) < 3 ? 0xFFFF55 : diff > 0 ? 0x55FF55 : 0xFF5555;
+            int vc = Math.abs(diff) < 3 ? 0xE8D98A : diff > 0 ? 0x7FD6A0 : 0xF0A070;
             begin(new float[] {(w - tw(verdict) * 0.75f) / 2, 35, 0.75f});
             text(verdict, 0, 0, vc, shadow);
             end();
@@ -1683,7 +1894,7 @@ public final class Hud {
         for (int i = 0; i < rows.size(); i++) {
             Object[] r = rows.get(i);
             text((String) r[0], 5, 4 + i * 10, (Integer) r[2], shadow);
-            text((String) r[1], w - 5 - tw((String) r[1]), 4 + i * 10, (Integer) r[3] < 200 ? 0xFF5555 : timeColor, shadow);
+            text((String) r[1], w - 5 - tw((String) r[1]), 4 + i * 10, (Integer) r[3] < 200 ? 0xF0A070 : timeColor, shadow);
         }
         end();
     }
@@ -1701,12 +1912,7 @@ public final class Hud {
 
     // Totems: icon plus how many are in the inventory (red at zero).
     private static void totems(String id, Object player) throws Exception {
-        Object inv = inventory.invoke(player);
-        int n = 0, size = (Integer) invSize.invoke(inv);
-        for (int i = 0; i < size; i++) {
-            Object st = invGet.invoke(inv, i);
-            if ((Boolean) isOf.invoke(st, totem)) n += (Integer) count.invoke(st);
-        }
+        int n = snap(player).n.getOrDefault("minecraft:totem_of_undying", 0);
         if (n == 0 && !b(id, "showZero", true) && !editing) return;
         String t = "x" + n;
         int w = 18 + tw(t) + 2, h = 16;
@@ -1714,7 +1920,7 @@ public final class Hud {
         begin(p);
         panel(id, 0, 0, w, h, argb(id, "bg", 0x00000000), 0x00000000);
         drawItem.invoke(ctx, totemStack, 0, 0);
-        text(t, 18, 4, n == 0 ? 0xFF5555 : argb(id, "color", 0xFFFFFF) & 0xFFFFFF, b(id, "shadow", true));
+        text(t, 18, 4, n == 0 ? 0xF0A070 : argb(id, "color", 0xFFFFFF) & 0xFFFFFF, b(id, "shadow", true));
         end();
     }
 
@@ -1857,7 +2063,7 @@ public final class Hud {
             int y = 21 + i * 11;
             rect(6, y + 1, 10, y + 5, 0xFF000000 | (Integer) r[2]);
             text((String) r[0], 14, y, 0xFFFFFF, false);
-            text((String) r[1], w - 6 - tw((String) r[1]), y, (Integer) r[3] < 200 ? 0xFF5468 : G_DIM, false);
+            text((String) r[1], w - 6 - tw((String) r[1]), y, (Integer) r[3] < 200 ? 0xE8C38A : G_DIM, false);
         }
         end();
     }

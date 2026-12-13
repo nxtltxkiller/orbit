@@ -16,6 +16,9 @@ import java.util.function.Supplier;
  * the frame it draws; on any error it hands the cape back to Minecraft for good.
  */
 public final class Cloth {
+    private static final boolean CLOTH_OFF = "off".equals(System.getProperty("orbit.cloth"));
+    private static java.lang.invoke.MethodHandle hVertex, hColor, hTexture, hOverlay, hLight, hNormal;
+    private static int overlayInt;
     private Cloth() {}
 
     static final int ROWS = 16;
@@ -31,10 +34,11 @@ public final class Cloth {
 
     /** CapeFeatureRenderer.render(matrices, queue, light, state, ...): true = drawn here, skip Minecraft's cape. */
     public static boolean render(Object matrices, Object queue, int lightUv, Object state) {
-        if (failed || state == null || "off".equals(System.getProperty("orbit.cloth")) || Hud.lite()) return false;   // Lite: Minecraft's own cape
+        if (failed || state == null || CLOTH_OFF || Hud.lite()) return false;   // Lite: Minecraft's own cape
         try {
             if (!ready) init(state.getClass().getClassLoader());
             if (fInvisible.getBoolean(state) || !fCapeVisible.getBoolean(state)) return false;
+            if (Director.trimOthers() && !Director.isSelf(fId.getInt(state))) return false;   // combat/lobby: Minecraft's own cape for others
             Object chest = fChest.get(state);
             // chestplates: leave to Minecraft. An elytra that Orbit wings replace: keep the cape (Minecraft would hide it)
             if (chest != null && !(Boolean) isEmpty.invoke(chest) && !Pets.hideElytra(state)) return false;
@@ -154,12 +158,15 @@ public final class Cloth {
         vtx(vc, e, x3, y3, z3, u3, v3, lightUv, nx, ny, nz);
     }
     private static void vtx(Object vc, Object e, float x, float y, float z, float u, float v, int lightUv, float nx, float ny, float nz) throws Exception {
-        Object c = vertex.invoke(vc, e, x, y, z);
-        c = color.invoke(c, -1);
-        c = texture.invoke(c, u, v);
-        c = overlay.invoke(c, overlayUv);
-        c = light.invoke(c, lightUv);
-        normal.invoke(c, e, nx, ny, nz);
+        // MethodHandles with exact types: no boxing or argument arrays (this runs ~260 times per cape per frame)
+        try {
+            Object c = (Object) hVertex.invokeExact(vc, e, x, y, z);
+            c = (Object) hColor.invokeExact(c, -1);
+            c = (Object) hTexture.invokeExact(c, u, v);
+            c = (Object) hOverlay.invokeExact(c, overlayInt);
+            c = (Object) hLight.invokeExact(c, lightUv);
+            Object ignored = (Object) hNormal.invokeExact(c, e, nx, ny, nz);
+        } catch (Exception | Error x2) { throw x2; } catch (Throwable x2) { throw new RuntimeException(x2); }
     }
 
     // orbit:capes/<name> -> orbit:capes/<name>_glow, drawn full-bright and additive. Only Orbit capes have one.
@@ -219,6 +226,15 @@ public final class Cloth {
         light = vcc.getMethod("method_60803", int.class);
         normal = vcc.getMethod("method_60831", entry, float.class, float.class, float.class);
         overlayUv = c("class_4608").getField("field_21444").get(null);
+        overlayInt = ((Number) overlayUv).intValue();
+        java.lang.invoke.MethodHandles.Lookup lk = java.lang.invoke.MethodHandles.lookup();
+        java.lang.invoke.MethodType O = java.lang.invoke.MethodType.methodType(Object.class, Object.class);
+        hVertex = lk.unreflect(vertex).asType(O.appendParameterTypes(Object.class, float.class, float.class, float.class));
+        hColor = lk.unreflect(color).asType(O.appendParameterTypes(int.class));
+        hTexture = lk.unreflect(texture).asType(O.appendParameterTypes(float.class, float.class));
+        hOverlay = lk.unreflect(overlay).asType(O.appendParameterTypes(int.class));
+        hLight = lk.unreflect(light).asType(O.appendParameterTypes(int.class));
+        hNormal = lk.unreflect(normal).asType(O.appendParameterTypes(Object.class, float.class, float.class, float.class));
         getNs = ident.getMethod("method_12836"); getPath = ident.getMethod("method_12832");
         identifier = ident.getMethod("method_60655", String.class, String.class);
         read = image.getMethod("method_4309", InputStream.class);

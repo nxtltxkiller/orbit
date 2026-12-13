@@ -34,6 +34,7 @@ async function guard(fn) {
     let msg = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
     // a wrong PC clock makes every HTTPS certificate look expired or not yet valid
     if (/ERR_CERT_DATE_INVALID|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID/.test(msg)) msg = "Your PC's date or time is wrong, so secure downloads fail. Windows Settings > Time & language > Date & time: turn on \"Set time automatically\", press Sync now, then Play again.";
+    if (/^(TypeError: )?(fetch failed|Failed to fetch)$/.test(msg)) msg = "Couldn't connect. Check your internet and try again.";
     toast(msg, 'error');
   }
 }
@@ -188,6 +189,8 @@ function setRunning(running, text) {
   S.running = running;
   const b = $('playBtn');
   b.classList.toggle('running', running);
+  document.body.classList.toggle('game-on', running);
+  if (!setRunning.hooked) { setRunning.hooked = true; addEventListener('blur', () => document.body.classList.add('win-blur')); addEventListener('focus', () => document.body.classList.remove('win-blur')); if (!document.hasFocus()) document.body.classList.add('win-blur'); }   // the launcher sits still while you play: no idle animation steals GPU time
   b.classList.remove('busy');
   $('playText').textContent = running ? 'RUNNING' : 'PLAY';
   if (text) $('playSub').textContent = text;

@@ -40,7 +40,7 @@ public final class Party {
     private record Skin(Object id, boolean legacy) {}
 
     private static final Path FILE = Path.of("config", "orbit", "party.json");
-    private static final int RED = 0xFFE5303A;
+    private static final int RED = 0xFFE8EAED;
     private static volatile Snap snap;          // null: no party
     private static volatile long drawnAt;       // last frame one of the screens showed; the poller idles otherwise
     private static volatile boolean off;
@@ -53,6 +53,8 @@ public final class Party {
     // ------------------------------------------------------------------ drawing (render thread)
     /** End of Screen.render(ctx, mx, my, delta). */
     public static void render(Object screen, Object ctx) {
+        Warm.menu(screen);
+        DeathScene.render(screen, ctx);
         if (off || screen == null || ctx == null) return;
         try {
             if (!ready) init(screen.getClass().getClassLoader());

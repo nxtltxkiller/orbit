@@ -112,8 +112,13 @@ public final class Menu {
 
     private static boolean fontLoaded() {
         if (fontId == null) return false;
-        try { return ((Map<?, ?>) fontStorages).containsKey(fontId); } catch (Throwable t) { return false; }
+        long now = System.nanoTime();   // asked for every text width: the answer is kept 1 s (a resource reload re-checks within a second)
+        if (loadedAt != 0 && now - loadedAt < 1_000_000_000L) return loadedMemo;
+        try { loadedMemo = ((Map<?, ?>) fontStorages).containsKey(fontId); } catch (Throwable t) { loadedMemo = false; }
+        loadedAt = now == 0 ? 1 : now;
+        return loadedMemo;
     }
+    private static volatile boolean loadedMemo; private static volatile long loadedAt;
 
     private static Object color(Method withColor, Object base, String hex) throws Exception {
         if (hex == null || hex.isBlank()) return base;

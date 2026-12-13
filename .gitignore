@@ -24,3 +24,13 @@ ui/blocks/
 ui/steve.png
 assets/packs/
 ui/dev-tex/*.png
+.claude/
+bench/
+scripts/bench-suite.json
+
+# native (Rust) build + local dev
+native/target/
+native/collab/
+native/ref/
+native-*/
+replay_pid*.log

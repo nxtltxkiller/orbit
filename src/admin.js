@@ -14,14 +14,27 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const REPO = 'nxtltxkiller/orbit-releases';
 const STAFF_FILE = path.join(os.homedir(), '.orbit-owner', 'staff.json');
-const NAME = /^[A-Za-z0-9_]{1,16}$/, ROLE = /^[A-Za-z0-9 +&.-]{1,16}$/;
+const NAME = /^[A-Za-z0-9_]{1,16}$/, ROLE = /^[A-Za-z0-9 +&.-]{1,16}$/, UUID = /^[0-9a-f]{32}$/;
+
+/** A premium account's UUID (32 hex) from Mojang; throws for a name with no Mojang account. */
+async function mojangUuid(name) {
+  const r = await fetch(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(name)}`, { headers: { 'User-Agent': 'Orbit' }, signal: AbortSignal.timeout(8000) });
+  const id = r.ok ? String((await r.json()).id || '').toLowerCase() : '';
+  if (!UUID.test(id)) throw new Error(`${name} has no Minecraft account (roles go by account UUID).`);
+  return id;
+}
 
 function staffList() { try { return JSON.parse(fs.readFileSync(STAFF_FILE, 'utf8')); } catch { return []; } }
 function saveStaff(list) { fs.writeFileSync(STAFF_FILE, JSON.stringify(list, null, 2)); }
 
-/** The signed file the game reads: "name<TAB>role" lines, then "sig<TAB>base64" over everything before it. */
+/**
+ * The signed file the game reads: "uuid<TAB>name<TAB>role" lines (roles go by Mojang UUID), plus the old
+ * "name<TAB>role" lines that only older Orbits read, then "sig<TAB>base64" over everything before it.
+ */
 function signedText(list, key) {
-  const body = ['# Orbit staff roles, signed by the Orbit owner', ...list.map(s => `${s.name}\t${s.role}`)].join('\n');
+  const body = ['# Orbit staff roles, signed by the Orbit owner',
+    ...list.filter(s => UUID.test(s.uuid || '')).map(s => `${s.uuid}\t${s.name}\t${s.role}`),
+    ...list.map(s => `${s.name}\t${s.role}`)].join('\n');
   return body + '\nsig\t' + crypto.sign(null, Buffer.from(body, 'utf8'), key).toString('base64') + '\n';
 }
 
@@ -31,6 +44,8 @@ function gh(args) {
 /** Saves the list and publishes it (creating the "staff" pre-release the first time). */
 async function setStaff(list, key) {
   list = list.map(s => ({ name: String(s.name).trim(), role: String(s.role).trim() })).filter(s => NAME.test(s.name) && ROLE.test(s.role));
+  const had = new Map(staffList().map(s => [String(s.name).toLowerCase(), s.uuid]));
+  for (const s of list) s.uuid = UUID.test(had.get(s.name.toLowerCase()) || '') ? had.get(s.name.toLowerCase()) : await mojangUuid(s.name);
   saveStaff(list);
   const file = path.join(os.tmpdir(), 'staff.txt');
   fs.writeFileSync(file, signedText(list, key));
@@ -97,7 +112,7 @@ function demoUsers(n = 1000) {
 async function publicStaff() {
   try {
     const r = await fetch(`https://github.com/${REPO}/releases/download/staff/staff.txt`, { headers: { 'User-Agent': 'Orbit' }, signal: AbortSignal.timeout(8000) });
-    return (await r.text()).split(String.fromCharCode(10)).map(l => l.split(String.fromCharCode(9))).filter(p => p.length === 2 && p[0] !== 'sig' && NAME.test(p[0])).map(([name, role]) => ({ name, role: role.trim() }));
+    return (await r.text()).split(String.fromCharCode(10)).map(l => l.split(String.fromCharCode(9))).filter(p => p.length === 3 && UUID.test(p[0]) && NAME.test(p[1])).map(([uuid, name, role]) => ({ uuid, name, role: role.trim() }));
   } catch { return []; }
 }
 

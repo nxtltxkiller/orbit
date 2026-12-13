@@ -139,9 +139,20 @@ final class Ui {
 
     /** Call once per frame before drawing. */
     static void frame(Object c) throws Exception {
+        // Called by ~10 features a frame with the same context: the matrices and GUI scale only change with it
+        // (or once a frame at most), so a repeat call with the same context within 2 ms is free.
+        long t0 = System.nanoTime();
+        if (c == ctx && c != null && mat != null && t0 - frameAt < 2_000_000L) return;
+        frameAt = t0;
         init(c);
         ctx = c;
-        mat = matrices.invoke(c);
+        if (hMatrices == null) {
+            java.lang.invoke.MethodType oo = java.lang.invoke.MethodType.methodType(Object.class, Object.class);
+            hMatrices = java.lang.invoke.MethodHandles.publicLookup().unreflect(matrices).asType(oo);
+            hWindowOf = java.lang.invoke.MethodHandles.publicLookup().unreflect(windowOf).asType(oo);
+            hScaleOf = java.lang.invoke.MethodHandles.publicLookup().unreflect(scaleOf).asType(java.lang.invoke.MethodType.methodType(double.class, Object.class));
+        }
+        try { mat = (Object) hMatrices.invokeExact(c); } catch (Exception | Error e) { throw e; } catch (Throwable e) { throw new RuntimeException(e); }
         if (push == null) {
             Class<?> m = mat.getClass(); push = m.getMethod("pushMatrix"); pop = m.getMethod("popMatrix"); scale = m.getMethod("scale", float.class, float.class);
             hPush = mh(push, void.class, Object.class); hPop = mh(pop, void.class, Object.class); hScale = mh(scale, void.class, Object.class, float.class, float.class);
@@ -149,11 +160,13 @@ final class Ui {
             hStyled = mh(drawStyled, void.class, Object.class, Object.class, Object.class, int.class, int.class, int.class, boolean.class);
             hWidthStyled = mh(widthStyled, int.class, Object.class, Object.class);
         }
-        gs = Math.max(1, ((Number) scaleOf.invoke(windowOf.invoke(mc()))).floatValue());
+        try { gs = Math.max(1, (float) (double) hScaleOf.invokeExact((Object) hWindowOf.invokeExact(mc()))); } catch (Exception | Error e) { throw e; } catch (Throwable e) { throw new RuntimeException(e); }
         long now = System.nanoTime();
         if (now - textsAt > 2_000_000_000L) { texts.clear(); widths.clear(); textsAt = now; }   // bounded, and font changes show within 2 s
     }
 
+    private static long frameAt;
+    private static java.lang.invoke.MethodHandle hMatrices, hWindowOf, hScaleOf;
     private static int lerp(int a, int b, float t) {
         int r = 0;
         for (int s = 0; s < 32; s += 8) {
@@ -217,6 +230,47 @@ final class Ui {
         strips.put(key, id);
         return id;
     }
+    static void texReady() throws Exception { texInit(); }
+    /** A NativeImage filled from ARGB pixels: no GPU work, so any thread may call it once texReady() ran. */
+    static Object nativeImage(int w, int h, int[] argb) throws Exception {
+        Object im = newImage.newInstance(w, h, false);
+        java.lang.invoke.MethodHandle set = mh(setColor, void.class, Object.class, int.class, int.class, int.class);   // direct calls, no boxing per pixel
+        try { for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) set.invokeExact(im, x, y, argb[y * w + x]); } catch (Throwable e) { throw wrap(e); }
+        return im;
+    }
+    /** Uploads a NativeImage under a fixed name; the texture it replaces is closed by the texture manager (render thread). */
+    static Object registerSlot(String path, Object nativeImage) throws Exception {
+        texInit();
+        Object id = identifier.invoke(null, "orbit", path);
+        java.util.function.Supplier<String> label = () -> "Orbit lyric";
+        register.invoke(textureManager.invoke(mc()), id, backed.newInstance(label, nativeImage));
+        return id;
+    }
+    // A texture redrawn in place (Hud's swing ring): {id, NativeImageBackedTexture, NativeImage}. Re-registering under
+    // the same name closes the previous one, so a size change never leaks.
+    private static java.lang.invoke.MethodHandle hUpload;
+    static Object[] canvas(String path, int w, int h) throws Exception {
+        texInit();
+        if (hSetArgb == null) hSetArgb = mh(setColor, void.class, Object.class, int.class, int.class, int.class);
+        if (hUpload == null) hUpload = mh(backed.getDeclaringClass().getMethod("method_4524"), void.class, Object.class);
+        Object im = newImage.newInstance(w, h, false);
+        Object[] c = { identifier.invoke(null, "orbit", path), null, im };
+        canvasClear(c, w, h);   // NativeImage memory starts uninitialised
+        java.util.function.Supplier<String> label = () -> "Orbit canvas " + path;
+        c[1] = backed.newInstance(label, im);
+        register.invoke(textureManager.invoke(mc()), c[0], c[1]);
+        return c;
+    }
+    static void canvasClear(Object[] c, int w, int h) {
+        try { for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) hSetArgb.invokeExact(c[2], x, y, 0); } catch (Throwable t) { throw wrap(t); }
+    }
+    /** Writes argb[i] at pixel idx[i] (row-major, width w) for i < count, then uploads the image. */
+    static void canvasPut(Object[] c, int w, int[] idx, int[] argb, int count) {
+        try {
+            for (int i = 0; i < count; i++) hSetArgb.invokeExact(c[2], idx[i] % w, idx[i] / w, argb[i]);
+            hUpload.invokeExact(c[1]);
+        } catch (Throwable t) { throw wrap(t); }
+    }
     private static void texInit() throws Exception {
         if (drawTex == null) {
             ClassLoader cl = ctx.getClass().getClassLoader();
@@ -260,6 +314,7 @@ final class Ui {
     // Ownership: textures belong to this map and are destroyed when the GUI scale changes. Budget: shapes up to 250k
     // pixels, 6M pixels in total; past that new shapes use the corner-quad path, never unbounded memory.
     private record Shape(int w, int h, int r, int top, int bottom) {}
+    private static final java.util.HashMap<Shape, Integer> seen = new java.util.HashMap<>();
     private static final java.util.HashMap<Shape, Object> bakedShapes = new java.util.HashMap<>();
     private static long bakedPixels;
     private static float bakedScale;
@@ -275,6 +330,11 @@ final class Ui {
         if (id != null) return id;
         long px = (long) w * h;
         if (px > 250_000) return null;
+        // bake only shapes that stay put: a label that resizes as you walk (waypoints) would bake a new texture every
+        // frame and fill the budget, whose clear then re-bakes every menu at once. 20 draws first, the corner path until then.
+        if (seen.size() > 2048) seen.clear();
+        if (seen.merge(k, 1, Integer::sum) < 20) return null;
+        seen.remove(k);
         if (bakedPixels + px > 6_000_000) clearBaked();   // budget full: start over rather than refuse every new shape
         texInit();
         if (hSetArgb == null) hSetArgb = mh(setColor, void.class, Object.class, int.class, int.class, int.class);

@@ -31,8 +31,7 @@ final class Playtime {
         return minutes;
     }
     static double hours() { return minutes() / 60.0; }
-    /** Owner and staff have every reward; everyone else from their hours. */
-    static boolean unlocked(int hoursNeeded) { return Staff.role(Ranked.myName()) != null || Capes.isOwner() || hours() >= hoursNeeded; }
+    static boolean unlocked(int hoursNeeded) { return true; }   // every reward for everybody now (owner asked, 2026-12-06); hours still show as stats
     static boolean unlockedKind(int kind, int value) {
         if (value <= 0) return true;
         for (Object[] r : REWARDS) if ((int) r[1] == kind && (int) r[2] == value) return unlocked((int) r[0]);
@@ -60,7 +59,8 @@ final class Playtime {
         lastTick = now;
         if (carryMs >= 60_000) {
             minutes();
-            minutes += carryMs / 60_000; carryMs %= 60_000;
+            long add = carryMs / 60_000; minutes += add; carryMs %= 60_000;
+            for (long k = 0; k < add; k++) try { Winter.minute(); } catch (Throwable ignored) {}
             if (minutes / 30 != lastSent / 30 || lastSent < 0) { lastSent = minutes; publish(minutes); }   // the owner's Admin page lists everyone's
             try { Files.createDirectories(FILE.getParent()); Ranked.atomicWrite(FILE, "{\"minutes\":" + minutes + "}"); } catch (Exception ignored) {}
         }

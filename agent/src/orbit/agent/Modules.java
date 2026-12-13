@@ -37,7 +37,7 @@ final class Modules {
     }
     private static List<Card> cards;
 
-    private static final Set<String> VISUAL = Set.of("fullbright", "motionblur", "zoom"), QOL = Set.of("sprint", "waypoints", "music", "stopwatch"), HYP = Set.of("bedwars");
+    private static final Set<String> VISUAL = Set.of("fullbright", "motionblur", "zoom"), QOL = Set.of("sprint", "waypoints", "music", "lyrics", "stopwatch"), HYP = Set.of("bedwars");
     private static Card flag(String id, String name, String desc, int cat, String sec, String key, boolean def) {
         Card c = new Card(id, name, desc, cat);
         c.on = () -> Hud.b(sec, key, def);
@@ -73,7 +73,7 @@ final class Modules {
             String id = Hud.IDS[i];
             int cat = HYP.contains(id) ? C_HYP : VISUAL.contains(id) ? C_VISUAL : QOL.contains(id) ? C_QOL : Hud.PVP.contains(id) || Hud.COUNT.containsKey(id) ? C_PVP : C_HUD;
             Card c = flag(id, Hud.NAMES[i], Hud.desc(id), cat, id, "on", Hud.defOn(id));
-            c.gear = () -> { Hud.put(id, "on", true); HudEditor.selected = id; HudEditor.panelHidden = true; };   // place it on screen
+            c.gear = () -> { cfg = id; cfgAt = System.currentTimeMillis(); };   // its settings sheet (Move on screen is in it)
             if ("waypoints".equals(id)) c.gear = Waypoints::openSettings;   // its own screen: groups, keybinds, settings
             if ("stopwatch".equals(id)) { c.key = keyOf("stopwatch", Fx.SW_KEY); c.bindTo = "stopwatch"; }
             l.add(c);
@@ -84,21 +84,25 @@ final class Modules {
         em.key = keyOf("pets", Pets.KEY_B); em.bindTo = "pets"; l.add(em);
         l.add(flag("x:party", "Party lineup", "Your party beside you in the menus", C_VISUAL, "party", "on", true));
         l.add(flag("x:menu", "Orbit main menu", "Orbit's title screen (off: Minecraft's)", C_VISUAL, "menu", "orbit", true));
+        l.add(flag("x:pause", "Orbit pause menu", "Orbit's Esc menu in game (off: Minecraft's)", C_VISUAL, "menu", "pause", true));
         l.add(flag("x:splash", "Orbit loading screen", "Orbit's loading screen  ·  next launch", C_VISUAL, "menu", "splash", true));
+        l.add(flag("x:deathscene", "Death scene", "A short cinematic when you die", C_VISUAL, "death", "scene", true));
         l.add(flag("x:edges", "Aura screen edges", "Your aura's glow around the screen", C_VISUAL, "cos", "edges", true));
         l.add(flag("x:hands", "Flames on screen", "Flaming hands in first person", C_VISUAL, "cos", "handsScreen", true));
         // Looks: Pack Tweaks, Custom Skies, PvP Packs (the gear opens each page)
         Card pt = new Card("x:packtweaks", "Pack Tweaks", "Low fire, low shield, small sword, clear glass", C_VISUAL);
         pt.gear = () -> { Hud.save(); Looks.open(Looks.TWEAKS); }; l.add(pt);
-        Card sk = new Card("x:skies", "Custom Skies", "Orbit skies, pack skies, time of day", C_VISUAL);
+        Card sk = new Card("x:skies", "Custom Skies", "Change the sky: Orbit skies, pack skies, time of day", C_VISUAL);
         sk.gear = () -> { Hud.save(); Looks.open(Looks.SKIES); }; l.add(sk);
         Card pp = new Card("x:pvppacks", "PvP Packs", "Your packs: turn on, reorder, Orbit PvP preset", C_VISUAL);
         pp.gear = () -> { Hud.save(); Looks.open(Looks.PACKS); }; l.add(pp);
+        Card pm = new Card("x:packmaker", "Pack Maker", "Paint any item, or pick a quick look", C_VISUAL);
+        pm.gear = () -> { Hud.save(); Looks.open(Looks.PAINT); }; l.add(pm);
         // QoL
         Card knife = new Card("x:knife", "Knife inspect", "Inspect and slash with any axe", C_QOL);
         knife.key = keyOf("karambit", Slash.KEY_Y); knife.bindTo = "karambit"; l.add(knife);
-        Card troll = new Card("x:troll", "Troll week", "Let friends prank you this week", C_QOL);
-        troll.on = Troll::on; troll.toggle = () -> { Hud.put("troll", "on", !Troll.on()); Hud.save(); }; l.add(troll);
+        Card troll = new Card("x:troll", "Troll week", "Let the Orbit owner prank you (online servers)", C_QOL);
+        troll.on = Troll::on; troll.toggle = () -> { Hud.put("troll", "optin", !Troll.on()); Hud.save(); }; l.add(troll);
         l.add(flag("x:autohud", "Auto HUD preset", "Mace, crystals or blocks pick the layout", C_QOL, "profile", "auto", false));
         lunar(l);
         // Performance
@@ -109,7 +113,18 @@ final class Modules {
         l.add(flag("p:guard", "FPS guard", "Steps settings down when FPS stays under refresh", C_PERF, "perf", "guard", false));
         l.add(flag("p:precise", "Precise frame limiter", "Even frame pacing at your FPS cap", C_PERF, "perf", "precise", false));
         l.add(flag("p:fastsplash", "Fast loading screen", "Skips 1.5 s of fade on launch and reloads", C_PERF, "perf", "fastSplash", true));
-        l.add(flag("p:lite", "Lite visuals", "Skips Orbit's costly add-on visuals", C_PERF, "perf", "lite", false));
+        l.add(flag("p:lite", "Lite visuals", "Skips Orbit's costly add-on visuals", C_PERF, "perf", "lite", Hud.LOW_TIER));
+        c = new Card("p:profile", "Performance profile", "Balanced · Competitive (lean in fights) · Stable (flat frame times)", C_PERF);
+        c.value = () -> { String p = Director.PROFILES[Director.profile()]; return Character.toUpperCase(p.charAt(0)) + p.substring(1); };
+        c.step = d -> { Hud.put("perf", "profile", Director.PROFILES[Math.floorMod(Director.profile() + d, Director.PROFILES.length)]); Hud.save(); }; l.add(c);
+        c = new Card("p:lobby", "Lobby mode", "Fewer particles, near players only, no cosmetics  ·  auto = server + Adventure", C_PERF);
+        final String[] LM = { "auto", "on", "off" };
+        c.value = () -> { String v = Hud.s("perf", "lobby", "off"); return Character.toUpperCase(v.charAt(0)) + v.substring(1); };
+        c.step = d -> { int i = java.util.Arrays.asList(LM).indexOf(Hud.s("perf", "lobby", "off")); Hud.put("perf", "lobby", LM[Math.floorMod(Math.max(0, i) + d, LM.length)]); Hud.save(); }; l.add(c);
+        c = flag("p:lobbyhide", "Lobby: hide far players", "Only draws players near you or under your crosshair", C_PERF, "perf", "lobbyHidePlayers", true);
+        c.value = () -> (int) Hud.f("perf", "lobbyRadius", 10) + " blocks"; c.step = steps("perf", "lobbyRadius", new int[] { 4, 6, 10, 16, 32, 64 }, 10); l.add(c);
+        l.add(flag("p:warm", "Warm start", "Preloads game classes in menus so first hits and explosions don't hitch", C_PERF, "perf", "warm", true));
+        l.add(flag("p:monitor", "Performance monitor", "Logs 1%/0.1% lows and what limits your FPS each minute", C_PERF, "perf", "monitor", false));
         c = new Card("p:entitydist", "Entity distance", "How far mobs and players render", C_PERF);
         c.value = () -> Perf.entityDistance() + "%"; c.step = Perf::stepEntityDistance; l.add(c);
         c = new Card("p:particles", "Particles", "How many particles Minecraft spawns", C_PERF);
@@ -257,7 +272,7 @@ final class Modules {
         String q = query.trim().toLowerCase();
         List<Card> out = new ArrayList<>();
         for (Card c : cards) {
-            boolean match = q.isEmpty() ? cat == 0 || c.cat == cat : c.name.toLowerCase().contains(q) || c.desc.toLowerCase().contains(q) || CATS[c.cat].toLowerCase().contains(q);
+            boolean match = q.isEmpty() ? cat == 0 || c.cat == cat : c.name.toLowerCase().contains(q) || c.id.substring(c.id.indexOf(':') + 1).toLowerCase().contains(q) || c.desc.toLowerCase().contains(q) || CATS[c.cat].toLowerCase().contains(q);
             if (match) out.add(c);
         }
         if (q.isEmpty() && cat == 0) out.sort((a, b) -> Integer.compare(a.cat, b.cat));
@@ -327,6 +342,7 @@ final class Modules {
             header(x1 + SB, y1, x2, mx, my);
             grid(x1 + SB + 10, y1 + HEAD + 4, x2 - 10, y2 - FOOT - 2, mx, my, dt);
             footer(x1 + SB + 10, x2 - 10, y2);
+            if (cfg != null) cfgSheet(x1, y1, x2, y2);
         } finally { Ui.pop(); Ui.alpha = prev; }
         hoverAct = hitAt(mx, my);
     }
@@ -358,20 +374,21 @@ final class Modules {
         Ui.rrect(x1 + 12, ay - 4, x1 + SB - 12, ay - 3.5f, 0, 0x12FFFFFF);
         Ui.text("ORBIT", x1 + 12, ay + 1, 0x59FFFFFF, 0.52f);
         ay += 9;
-        float ah = Math.min(15, (y2 - 8 - ay) / ACTIONS.length);
+        // short window: two columns, so the chips never squash (they used to shrink to ~9 px and overlap)
+        int cols = (y2 - 8 - ay) / ACTIONS.length < 12 ? 2 : 1, rows = (ACTIONS.length + cols - 1) / cols;
+        float ah = Math.max(10, Math.min(15, (y2 - 8 - ay) / rows)), cw = (SB - 16) / (float) cols, ts = cols == 2 ? 0.56f : 0.62f;
         for (int i = 0; i < ACTIONS.length; i++) {
-            float ry = ay + i * ah;
+            float ry = ay + (i / cols) * ah, ax1 = x1 + 8 + (i % cols) * cw, ax2 = ax1 + cw - (cols == 2 ? 2 : 0);
             String t = i == 4 ? (FsrKeys.present() ? "FSR" : FsrKeys.queued() ? "FSR: next start" : "Get FSR") : i == 5 ? "HUD: " + Hud.profile() + (Hud.b("profile", "auto", false) ? " (auto)" : "") : ACTIONS[i];
             boolean over = ("act:" + i).equals(hoverAct);
             if (i == 0) {   // the main action: a soft filled chip, brighter on hover
-                Ui.rrect(x1 + 8, ry, x1 + SB - 8, ry + ah - 2, 4, over ? 0x2EFFFFFF : 0x1AFFFFFF);
-                Ui.rrect(x1 + 12, ry, x1 + SB - 12, ry + 0.5f, 0, 0x26FFFFFF);
-                Ui.text(t, x1 + SB / 2 - Ui.width(t, 0.64f) / 2, ry + (ah - 2 - 4.5f) / 2, 0xFFF4F5F8, 0.64f);
+                Ui.rrect(ax1, ry, ax2, ry + ah - 2, 4, over ? 0x2EFFFFFF : 0x1AFFFFFF);
+                Ui.text(fit(t, ax2 - ax1 - 6, ts), (ax1 + ax2) / 2 - Ui.width(fit(t, ax2 - ax1 - 6, ts), ts) / 2, ry + (ah - 2 - 4.5f) / 2, 0xFFF4F5F8, ts);
             } else {
-                if (over) Ui.rrect(x1 + 8, ry, x1 + SB - 8, ry + ah - 2, 4, 0x0FFFFFFF);
-                Ui.text(fit(t, SB - 26, 0.62f), x1 + 14, ry + (ah - 2 - 4.4f) / 2, over ? 0xFFFFFFFF : 0x99FFFFFF, 0.62f);
+                if (over) Ui.rrect(ax1, ry, ax2, ry + ah - 2, 4, 0x0FFFFFFF);
+                Ui.text(fit(t, ax2 - ax1 - 10, ts), ax1 + 6, ry + (ah - 2 - 4.4f) / 2, over ? 0xFFFFFFFF : 0x99FFFFFF, ts);
             }
-            hit(x1 + 8, ry, x1 + SB - 8, ry + ah - 2, "act:" + i);
+            hit(ax1, ry, ax2, ry + ah - 2, "act:" + i);
         }
     }
 
@@ -379,16 +396,25 @@ final class Modules {
         // search
         float sx = x1 + 10, sw = Math.min(190, x2 - x1 - 70), sy = y1 + 8, sh = 15;
         boolean active = !query.isEmpty();
-        Ui.rrect(sx, sy, sx + sw, sy + sh, sh / 2, active ? 0xFF1C1E24 : 0xFF16181C);
+        if (active) Ui.rrect(sx - 1, sy - 1, sx + sw + 1, sy + sh + 1, sh / 2 + 1, 0xB3E8EAED);   // searching: a clear soft-white ring
+        Ui.rrect(sx, sy, sx + sw, sy + sh, sh / 2, active ? 0xFF22252C : 0xFF16181C);
         Ui.rrect(sx, sy, sx + sw, sy + sh, sh / 2, active ? 0x14FFFFFF : 0x08FFFFFF);
+        int mg = active ? 0xFFFFFFFF : 0x99FFFFFF;
         float cx = sx + 9, cy = sy + sh / 2 - 0.6f;   // magnifier
-        Ui.rrect(cx - 3, cy - 3, cx + 3, cy + 3, 3, 0x99FFFFFF);
-        Ui.rrect(cx - 2, cy - 2, cx + 2, cy + 2, 2, active ? 0xFF1C1E24 : 0xFF16181C);
-        Ui.line(cx + 2, cy + 2, cx + 4.3f, cy + 4.3f, 1.1f, 0x99FFFFFF);
-        boolean caret = (System.currentTimeMillis() / 530) % 2 == 0;
-        if (active) Ui.text(query + (caret ? "|" : ""), sx + 17, sy + 4.4f, 0xFFFFFFFF, 0.68f);
-        else Ui.text("Search modules", sx + 17, sy + 4.4f, 0x66FFFFFF, 0.68f);
+        Ui.rrect(cx - 3, cy - 3, cx + 3, cy + 3, 3, mg);
+        Ui.rrect(cx - 2, cy - 2, cx + 2, cy + 2, 2, active ? 0xFF22252C : 0xFF16181C);
+        Ui.line(cx + 2, cy + 2, cx + 4.3f, cy + 4.3f, 1.1f, mg);
         hit(sx, sy, sx + sw, sy + sh, "search");
+        boolean caret = (System.currentTimeMillis() / 530) % 2 == 0;
+        if (active) {
+            Ui.text(fit(query, sw - 44, 0.68f) + (caret ? "|" : ""), sx + 17, sy + 4.4f, 0xFFFFFFFF, 0.68f);
+            float kx = sx + sw - 13, ky = sy + sh / 2;   // clear: Esc or click
+            boolean ov = "clear".equals(hoverAct);
+            Ui.rrect(kx - 5, ky - 5, kx + 5, ky + 5, 5, ov ? 0x33FFFFFF : 0x1AFFFFFF);
+            Ui.line(kx - 2, ky - 2, kx + 2, ky + 2, 1, 0xE6FFFFFF);
+            Ui.line(kx - 2, ky + 2, kx + 2, ky - 2, 1, 0xE6FFFFFF);
+            hit(kx - 6, ky - 6, kx + 6, ky + 6, "clear");
+        } else Ui.text("Search modules  ·  just type", sx + 17, sy + 4.4f, 0x66FFFFFF, 0.68f);
         // close
         float kx = x2 - 22, ky = sy;
         boolean over = "close".equals(hoverAct);
@@ -405,7 +431,7 @@ final class Modules {
 
     private static void grid(float x1, float y1, float x2, float y2, int mx, int my, float dt) throws Exception {
         List<Card> list = shown();
-        String title = query.isEmpty() ? CATS[cat] : "Results";
+        String title = query.isEmpty() ? CATS[cat] : "Search results for “" + query.trim() + "”";
         Ui.text(title, x1, y1 + 2, 0xFFFFFFFF, 0.85f);
         Ui.text(String.valueOf(list.size()), x1 + Ui.width(title, 0.85f) + 5, y1 + 3.2f, 0x59FFFFFF, 0.62f);
         float top = y1 + 15, gap = 5, ch = 34;
@@ -555,6 +581,7 @@ final class Modules {
             Map.entry("timers", "redstone_torch"),
             Map.entry("frametime", "daylight_detector"),
             Map.entry("music", "jukebox"),
+            Map.entry("lyrics", "writable_book"),
             Map.entry("fightcard", "paper"),
             Map.entry("deathrecap", "bone"),
             Map.entry("loadout", "bundle"),
@@ -583,6 +610,7 @@ final class Modules {
             Map.entry("x:packtweaks", "netherite_sword"),
             Map.entry("x:skies", "phantom_membrane"),
             Map.entry("x:pvppacks", "painting"),
+            Map.entry("x:packmaker", "brush"),
             Map.entry("x:knife", "iron_axe"),
             Map.entry("x:troll", "pufferfish"),
             Map.entry("x:autohud", "crafter"),
@@ -636,7 +664,11 @@ final class Modules {
         if (itemsFailed) return null;
         String item = ITEMS.get(c.id);
         if (item == null) item = c.id.startsWith("q:") ? "firework_rocket" : c.id.startsWith("mod:") ? "redstone" : null;
-        if (item == null) return null;
+        return stackOf(item);
+    }
+    /** A cached item stack by vanilla id ("bell"), or null. */
+    static Object stackOf(String item) {
+        if (itemsFailed || item == null) return null;
         if (stacks.containsKey(item)) return stacks.get(item);
         Object st = null;
         try {
@@ -684,16 +716,128 @@ final class Modules {
         Ui.text(fit(help, x2 - x1, 0.56f), x1, y2 - 11, HudEditor.binding ? 0xFFFFFFFF : 0x59FFFFFF, 0.56f);
     }
 
+    // ------------------------------------------------------------------ a HUD module's settings sheet (the card's sliders button)
+    static String cfg;
+    private static long cfgAt;
+    /** { label, key, kind (b = switch, n = number), default, min, max, step } ; module extras first, then the common rows */
+    private static Object[][] cfgRows(String id) {
+        List<Object[]> r = new ArrayList<>();
+        if (id.equals("music")) r.add(new Object[] { "Lyrics", "lyrics", "b", true, 0f, 0f, 0f });
+        if (id.equals("lyrics")) {   // c = tap to cycle: { label, key, "c", default, String[] values, String[] names, 0 }
+            r.add(new Object[] { "Style", "style", "c", "world", new String[] { "world", "classic" }, new String[] { "In the world", "Classic" }, 0f });
+            r.add(new Object[] { "Colours", "colours", "c", "soft", new String[] { "soft", "white", "sand" }, new String[] { "Teal & lilac", "White", "Sand & sage" }, 0f });
+            r.add(new Object[] { "Height", "height", "n", 1.4f, 0f, 3f, 0.2f });
+            r.add(new Object[] { "Next line", "next", "c", "below", new String[] { "below", "above", "off" }, new String[] { "Below", "Above", "Hidden" }, 0f });
+            r.add(new Object[] { "Line up", "align", "c", "center", new String[] { "left", "center", "right" }, new String[] { "Left", "Centre", "Right" }, 0f });
+            r.add(new Object[] { "Sung line size", "big", "n", 1.3f, 1f, 2.5f, 0.1f });
+            r.add(new Object[] { "Wrap width", "width", "n", 240f, 120f, 400f, 20f });
+        }
+        if (id.equals("deathrecap")) r.add(new Object[] { "Show for (seconds)", "secs", "n", 10f, 3f, 30f, 1f });
+        r.add(new Object[] { "Show on screen", "on", "b", Hud.defOn(id), 0f, 0f, 0f });
+        r.add(new Object[] { "Size", "scale", "n", 1f, 0.5f, 2f, 0.1f });
+        r.add(new Object[] { "Text shadow", "shadow", "b", true, 0f, 0f, 0f });
+        return r.toArray(new Object[0][]);
+    }
+    private static String cfgName(String id) { for (int i = 0; i < Hud.IDS.length; i++) if (Hud.IDS[i].equals(id)) return Hud.NAMES[i]; return id; }
+    private static void cfgSheet(float X1, float Y1, float X2, float Y2) throws Exception {
+        String id = cfg;
+        float in = ease((System.currentTimeMillis() - cfgAt) / 160f);
+        Ui.rrect(X1, Y1, X2, Y2, 10, Math.round(0x99 * in) << 24);
+        hit(X1, Y1, X2, Y2, "cfg:bg");
+        Object[][] rows = cfgRows(id);
+        float w = 210, rh = 19, h = 34 + rows.length * rh + 26, x1 = (X1 + X2) / 2 - w / 2, y1 = (Y1 + Y2) / 2 - h / 2 + (1 - in) * 6, x2 = x1 + w;
+        float prev = Ui.alpha; Ui.alpha = prev * in;
+        try {
+            for (int i = 2; i >= 1; i--) Ui.rrect(x1 - i * 2, y1 - i * 2 + 3, x2 + i * 2, y1 + h + i * 2 + 3, 9 + i * 2, (0x22 / i) << 24);
+            Ui.rrect(x1, y1, x2, y1 + h, 9, 0xFA15171B);
+            Ui.rrect(x1 + 8, y1, x2 - 8, y1 + 0.5f, 0, 0x26FFFFFF);
+            hit(x1, y1, x2, y1 + h, "cfg:sheet");
+            Ui.text(cfgName(id), x1 + 12, y1 + 11, 0xFFFFFFFF, 0.8f);
+            Ui.text("Settings", x1 + 12 + Ui.width(cfgName(id) + " ", 0.8f), y1 + 12.2f, 0x66FFFFFF, 0.6f);
+            float kx = x2 - 20, ky = y1 + 7;
+            boolean ov = "cfg:close".equals(hoverAct);
+            if (ov) Ui.rrect(kx, ky, kx + 13, ky + 13, 6.5f, 0x14FFFFFF);
+            Ui.line(kx + 4, ky + 4, kx + 9, ky + 9, 1.1f, ov ? 0xFFFFFFFF : 0x99FFFFFF);
+            Ui.line(kx + 9, ky + 4, kx + 4, ky + 9, 1.1f, ov ? 0xFFFFFFFF : 0x99FFFFFF);
+            hit(kx, ky, kx + 13, ky + 13, "cfg:close");
+            float y = y1 + 30;
+            for (int i = 0; i < rows.length; i++) {
+                Object[] r = rows[i];
+                float ry = y + i * rh;
+                if (i > 0) Ui.rrect(x1 + 12, ry, x2 - 12, ry + 0.5f, 0, 0x0FFFFFFF);
+                Ui.text((String) r[0], x1 + 12, ry + 6.5f, 0xE6FFFFFF, 0.66f);
+                if (r[2].equals("c")) {
+                    String[] vals = (String[]) r[4], names = (String[]) r[5];
+                    String v = Hud.s(id, (String) r[1], (String) r[3]);
+                    int k = Math.max(0, java.util.Arrays.asList(vals).indexOf(v));
+                    float bx2 = x2 - 12, bx1 = bx2 - 58;
+                    boolean o = ("cfg:row:" + i).equals(hoverAct);
+                    Ui.rrect(bx1, ry + 3.5f, bx2, ry + 15.5f, 6, o ? 0x24FFFFFF : 0x12FFFFFF);
+                    Ui.text(names[k], (bx1 + bx2) / 2 - Ui.width(names[k], 0.62f) / 2, ry + 6.8f, 0xFFFFFFFF, 0.62f);
+                    hit(x1 + 6, ry, x2 - 6, ry + rh, "cfg:row:" + i);
+                } else if (r[2].equals("b")) {
+                    boolean on = Hud.b(id, (String) r[1], (Boolean) r[3]);
+                    float sx = x2 - 12 - 16, sy = ry + 5.5f;
+                    Ui.rrect(sx, sy, sx + 16, sy + 8, 4, on ? ACC : 0xFF2A2D35);
+                    float kx2 = on ? sx + 9 : sx + 1;
+                    Ui.rrect(kx2, sy + 1, kx2 + 6, sy + 7, 3, on ? 0xFF121317 : 0xFF6B707C);
+                    hit(x1 + 6, ry, x2 - 6, ry + rh, "cfg:row:" + i);
+                } else {
+                    float v = Hud.f(id, (String) r[1], (Float) r[3]), step = (Float) r[6];
+                    String t = step < 1 ? String.format(java.util.Locale.ROOT, "%.1fx", v) : String.valueOf(Math.round(v));
+                    float bx2 = x2 - 12, bx1 = bx2 - 58;
+                    Ui.rrect(bx1, ry + 3.5f, bx2, ry + 15.5f, 6, 0x12FFFFFF);
+                    Ui.text(t, (bx1 + bx2) / 2 - Ui.width(t, 0.62f) / 2, ry + 6.8f, 0xFFFFFFFF, 0.62f);
+                    for (int k = 0; k < 2; k++) {
+                        float cx = k == 0 ? bx1 + 7 : bx2 - 7, cy = ry + 9.5f;
+                        boolean o = ("cfg:" + (k == 0 ? "dec:" : "inc:") + i).equals(hoverAct);
+                        if (o) Ui.rrect(cx - 5, cy - 5, cx + 5, cy + 5, 5, 0x1FFFFFFF);
+                        Ui.rrect(cx - 2.5f, cy - 0.5f, cx + 2.5f, cy + 0.5f, 0, 0xCCFFFFFF);
+                        if (k == 1) Ui.rrect(cx - 0.5f, cy - 2.5f, cx + 0.5f, cy + 2.5f, 0, 0xCCFFFFFF);
+                        hit(cx - 6, cy - 6, cx + 6, cy + 6, "cfg:" + (k == 0 ? "dec:" : "inc:") + i);
+                    }
+                }
+            }
+            // move it on screen: the HUD editor, as before
+            float by = y + rows.length * rh + 4;
+            boolean mo = "cfg:move".equals(hoverAct);
+            Ui.rrect(x1 + 12, by, x2 - 12, by + 15, 5, mo ? 0xFFFFFFFF : ACC);
+            String mt = "Move it on screen";
+            Ui.text(mt, (x1 + x2) / 2 - Ui.width(mt, 0.64f) / 2, by + 4.3f, 0xFF121317, 0.64f);
+            hit(x1 + 12, by, x2 - 12, by + 15, "cfg:move");
+        } finally { Ui.alpha = prev; }
+    }
+    private static void cfgClick(String act) {
+        String id = cfg;
+        if (act.equals("cfg:bg") || act.equals("cfg:close")) { cfg = null; Hud.save(); return; }
+        if (act.equals("cfg:move")) { cfg = null; Hud.put(id, "on", true); Hud.save(); HudEditor.selected = id; HudEditor.panelHidden = true; return; }
+        String[] p = act.split(":");
+        if (p.length < 3) return;
+        Object[] r = cfgRows(id)[Integer.parseInt(p[2])];
+        if (p[1].equals("row") && r[2].equals("c")) {
+            List<String> vals = java.util.Arrays.asList((String[]) r[4]);
+            Hud.put(id, (String) r[1], vals.get((vals.indexOf(Hud.s(id, (String) r[1], (String) r[3])) + 1) % vals.size()));
+        } else if (p[1].equals("row")) Hud.put(id, (String) r[1], !Hud.b(id, (String) r[1], (Boolean) r[3]));
+        else {
+            float v = Hud.f(id, (String) r[1], (Float) r[3]) + (p[1].equals("inc") ? 1 : -1) * (Float) r[6];
+            v = Math.round(Math.max((Float) r[4], Math.min((Float) r[5], v)) * 10) / 10f;
+            Hud.put(id, (String) r[1], v);
+        }
+        Hud.save();
+    }
+
     // ------------------------------------------------------------------ input
     static boolean contains(double x, double y) { layout(); return x >= X1 && x < X2 && y >= Y1 && y < Y2; }
 
     static boolean click(double x, double y, int button) throws Exception {
         if (!contains(x, y)) return false;
         String act = hitAt(x, y);
+        if (cfg != null) { if (act != null && act.startsWith("cfg:")) cfgClick(act); else { cfg = null; Hud.save(); } return true; }
         if (act == null) return true;
         if (act.startsWith("cat:")) { int k = Integer.parseInt(act.substring(4)); if (k != cat || !query.isEmpty()) { catDir = k >= cat ? 1 : -1; cat = k; query = ""; scrollTo = scroll = 0; catAt = System.currentTimeMillis(); } return true; }
         if (act.equals("close")) { requestClose(); return true; }
         if (act.equals("search")) return true;
+        if (act.equals("clear")) { query = ""; scrollTo = scroll = 0; return true; }
         if (act.startsWith("act:")) { action(Integer.parseInt(act.substring(4)), button); return true; }
         if (act.startsWith("card:")) {
             int cut = act.lastIndexOf(':');
@@ -742,6 +886,7 @@ final class Modules {
         if (key >= 48 && key <= 57 && query.length() < 24) { query += (char) key; return true; }
         if (key == 32 && !query.isEmpty() && query.length() < 24) { query += ' '; return true; }
         if (key == 259 && !query.isEmpty()) { query = query.substring(0, query.length() - 1); return true; }
+        if (key == 256 && cfg != null) { cfg = null; Hud.save(); return true; }
         if (key == 256 && !query.isEmpty()) { query = ""; return true; }
         return false;
     }

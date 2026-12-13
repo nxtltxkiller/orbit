@@ -48,7 +48,7 @@ public final class Ranked {
     static String tierOf(int sr) { int i = tierIndex(sr); return i < 0 ? "Unranked" : TIERS[i]; }
     static int tierColor(int sr) {
         int i = tierIndex(sr);
-        return i >= 8 ? 0xFFD23C : i >= 6 ? 0xFF7A3C : i >= 4 ? 0xB45CFF : i >= 2 ? 0x3CA8FF : i >= 0 ? 0x5CFF7A : 0xB0B4C0;
+        return i >= 8 ? 0xDCC488 : i >= 6 ? 0xD8AE8E : i >= 4 ? 0xBFAADA : i >= 2 ? 0xA2BBD8 : i >= 0 ? 0xA2CBB0 : 0xB0B4C0;   // muted tier palette, same as the launcher
     }
     /** Elo with a margin: won = 1/0, hpLeft = the winner's health share at the end (0..1). */
     static int delta(int me, int opp, boolean won, float hpLeft, int played) {
@@ -371,6 +371,8 @@ public final class Ranked {
     private static Method getUuid, literal, append, withColor;
     private static Field displayName;
     private static boolean labelOff;
+    private static final Map<UUID, Object[]> tagMemo = new java.util.HashMap<>();
+    private static void memoTag(UUID id, Object[] v) { if (tagMemo.size() > 256) tagMemo.clear(); tagMemo.put(id, v); }   // { the name it was built from, the tag (null = none), at, keep ms }
     /** PlayerEntityRenderer.updateRenderState(player, state, tickDelta), on exit: "Name ◉ 1250 SR · HT3" for Orbit players. */
     public static void label(Object player, Object state) {
         Fx.label(player, state);   // own nametag in F5, hide nametags, nick hider
@@ -388,11 +390,18 @@ public final class Ranked {
             Object name = displayName.get(state);
             if (name == null) return;
             UUID pid = (UUID) getUuid.invoke(player);
+            // built name tags are reused for 200 ms (a rainbow name 50 ms): every player was rebuilt every frame with
+            // reflection + String.format, a crowded lobby paid that per player per frame
+            long nowMs = System.currentTimeMillis();
+            Object[] memo = tagMemo.get(pid);
+            if (memo != null && name.equals(memo[0]) && nowMs - (Long) memo[2] < (Integer) memo[3]) { if (memo[1] != null) displayName.set(state, memo[1]); return; }
+            Object before = name;
             Integer s = known.get(pid);
-            String role = Staff.role(profileName(player));
+            String role = Staff.role(pid);
             int glow = Pets.glowOf(pid);
             Object st = stats(player);   // health, distance, ping (Glass name tag), others only
-            if (s == null && role == null && glow == 0 && st == null) return;
+            int title = Pets.titleOf(pid);
+            if (s == null && role == null && glow == 0 && st == null && title == 0) { memoTag(pid, new Object[] { before, null, nowMs, 200 }); return; }
             Object out = literal.invoke(null, "");
             if (glow > 0) {   // playtime reward: the name in gold, or a rainbow sliding along it
                 String plain = profileName(player);
@@ -408,7 +417,8 @@ public final class Ranked {
                 Object ri = glyph(roleIcon(role)); if (ri != null) append.invoke(out, ri);
                 append.invoke(out, withColor.invoke(literal.invoke(null, "[" + role + "]"), STAFF_GOLD));
             }
-            if (s == null) { if (st != null) append.invoke(out, st); displayName.set(state, out); return; }
+            if (title == 1) append.invoke(out, withColor.invoke(literal.invoke(null, " [Tryhard]"), TRYHARD));   // winter: every day to New Year
+            if (s == null) { if (st != null) append.invoke(out, st); displayName.set(state, out); memoTag(pid, new Object[] { before, out, nowMs, glow == 2 ? 50 : 200 }); return; }
             append.invoke(out, literal.invoke(null, " "));
             append.invoke(out, mark());
             Map<String, Integer> kk = knownKits.get((UUID) getUuid.invoke(player));
@@ -420,6 +430,7 @@ public final class Ranked {
             else append.invoke(out, withColor.invoke(literal.invoke(null, " " + s + " SR \u00B7 " + tierOf(s)), tierColor(s)));
             if (st != null) append.invoke(out, st);
             displayName.set(state, out);
+            memoTag(pid, new Object[] { before, out, nowMs, glow == 2 ? 50 : 200 });
         } catch (Throwable t) { labelOff = true; System.out.println("[Orbit] ranked name tags off: " + t); }
     }
 
@@ -439,7 +450,7 @@ public final class Ranked {
         return out;
     }
 
-    private static final int STAFF_GOLD = 0xFFC93D;
+    private static final int STAFF_GOLD = 0xFFC93D, TRYHARD = 0xA9D4F0;   // Tryhard: a soft winter ice blue
     private static Method gameProfile;
     /** A player entity's account name (its GameProfile), or null. */
     private static String profileName(Object player) {
@@ -471,11 +482,23 @@ public final class Ranked {
             if (fillStyle == null) fillStyle = append.getDeclaringClass().getMethod("method_27696", icons.getClass());
             return fillStyle.invoke(literal.invoke(null, ""), icons);
         }
-        return withColor.invoke(literal.invoke(null, "◉"), 0xFF2742);
+        return withColor.invoke(literal.invoke(null, "◉"), 0xE8EAED);
     }
     /** PlayerListHud.getPlayerName(entry), on exit: a red Orbit mark before Orbit players' names in the tab list. */
     public static Object tabName(Object entry, Object name) {
         if (labelOff || name == null || entry == null || (known.isEmpty() && !Staff.any())) return name;
+        // Runs per tab-list row per frame (render thread only) with 5-8 reflective calls + new Text objects: the built
+        // name is reused for 200 ms per (entry, name it was built from); rank/staff/title changes show once it expires.
+        long nowMs = System.currentTimeMillis();
+        Object[] memo = tabMemo.get(entry);
+        if (memo != null && nowMs - (Long) memo[2] < 200 && (name == memo[0] || name.equals(memo[0]))) return memo[1] == null ? name : memo[1];
+        Object out = tabName0(entry, name);
+        if (tabMemo.size() > 256) tabMemo.clear();
+        tabMemo.put(entry, new Object[] { name, out == name ? null : out, nowMs });   // { built from, result (null = unchanged), at }
+        return out;
+    }
+    private static final Map<Object, Object[]> tabMemo = new java.util.IdentityHashMap<>();
+    private static Object tabName0(Object entry, Object name) {
         try {
             if (literal == null) label(null, null);   // nothing to do: literal etc. are set up by the first name tag
             if (literal == null) {
@@ -487,9 +510,10 @@ public final class Ranked {
             Object gp = profileOf.invoke(entry);
             UUID id;
             try { id = (UUID) Refl.method(gp, "id").invoke(gp); } catch (NoSuchMethodException x) { id = (UUID) Refl.method(gp, "getId").invoke(gp); }
-            String role = Staff.role(nameOf(gp));
+            String role = Staff.role(id);
             boolean orbit = known.containsKey(id);
-            if (!orbit && role == null) return name;
+            int title = Pets.titleOf(id);
+            if (!orbit && role == null && title == 0) return name;
             Object out = literal.invoke(null, "");   // a plain parent: the logo's icon font must not reach the name
             if (orbit) { append.invoke(out, mark()); append.invoke(out, literal.invoke(null, " ")); }
             if (role != null) {   // tab list: role icon + [tag]
@@ -497,6 +521,7 @@ public final class Ranked {
                 append.invoke(out, withColor.invoke(literal.invoke(null, "[" + role + "] "), STAFF_GOLD));
             }
             append.invoke(out, name);
+            if (title == 1) append.invoke(out, withColor.invoke(literal.invoke(null, " [Tryhard]"), TRYHARD));
             return out;
         } catch (Throwable t) { return name; }
     }
@@ -512,8 +537,8 @@ public final class Ranked {
             String a = (m.won ? "WIN" : "LOSS") + " vs " + m.opp, b = m.counted ? (m.delta >= 0 ? "+" : "") + m.delta + " SR  \u2192  " + now + " SR \u00B7 " + tierOf(now) : "Not counted: " + m.why;
             int bw = Math.max(Hud.textWidth(a), Hud.textWidth(b)) + 20, x = (w - bw) / 2, y = 8;
             Hud.fillOn(ctx, x, y, x + bw, y + 26, 0xD0101014);
-            Hud.fillOn(ctx, x, y, x + bw, y + 1, m.won ? 0xFF5CFF7A : 0xFFFF2742);
-            Hud.textOn(ctx, a, x + (bw - Hud.textWidth(a)) / 2, y + 4, m.won ? 0xFF5CFF7A : 0xFFFF5468, true);
+            Hud.fillOn(ctx, x, y, x + bw, y + 1, m.won ? 0xFF7FD6A0 : 0xFF9AA0AA);
+            Hud.textOn(ctx, a, x + (bw - Hud.textWidth(a)) / 2, y + 4, m.won ? 0xFF7FD6A0 : 0xFFC9CED6, true);
             Hud.textOn(ctx, b, x + (bw - Hud.textWidth(b)) / 2, y + 15, m.counted ? 0xFF000000 | tierColor(now) : 0xFFC8CCD6, true);
         } catch (Throwable ignored) {}
     }

@@ -1,4 +1,5 @@
 'use strict';
+require('./netretry');   // retries dropped connections and makes "fetch failed" readable, for every fetch below
 const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog, screen } = require('electron');
 const fs = require('fs');
 const os = require('os');
@@ -12,6 +13,7 @@ const auth = require('./auth');
 const gameOptions = require('./options');
 const optimizer = require('./optimizer');
 const modrinth = require('./modrinth');
+const instances = require('./instances');
 const servers = require('./servers');
 const panoramas = require('./panoramas');
 const hud = require('./hud');
@@ -30,6 +32,7 @@ const coach = require('./coach');
 const ai = require('./ai');
 const installer = require('./install');
 const updater = require('./update');
+const winter = require('./winter');
 
 // First start after Orbit's data moved from Roaming to Local: copy it over (before Chromium opens
 // its profile, which holds the key that decrypts the saved sign-in), then re-link shared folders.
@@ -185,6 +188,17 @@ app.on('window-all-closed', () => { if (!gameProc) app.quit(); });
 app.whenReady().then(() => {
   createWindow();
   win.webContents.once('did-finish-load', () => updater.check(m => toast(m)).catch(e => console.log('[update]', e.message)));
+  // ORBIT_AUTOPLAY=1 (set by whoever starts Orbit, e.g. after an install): press Play once the window is up
+  if (process.env.ORBIT_AUTOPLAY === '1') win.webContents.once('did-finish-load', () => setTimeout(() => launch({}).catch(e => console.log('[autoplay]', e.message)), 2500));
+  // ORBIT_CAPTURE=<folder> (test only): screenshot each main tab into that folder, then quit
+  if (process.env.ORBIT_CAPTURE) win.webContents.once('did-finish-load', async () => {
+    const dir = process.env.ORBIT_CAPTURE, wait = ms => new Promise(r => setTimeout(r, ms));
+    await wait(3500);
+    for (const t of (process.env.ORBIT_CAPTURE_TABS || 'games,play,mods,skins,ranked,history,settings,support').split(',')) {
+      try { await win.webContents.executeJavaScript(`document.querySelector('.tab[data-tab="${t}"]')?.click()`); await wait(+process.env.ORBIT_CAPTURE_WAIT || 1500); fs.writeFileSync(path.join(dir, t + '.png'), (await win.webContents.capturePage()).toPNG()); } catch (e) { console.log('[capture]', t, e.message); }
+    }
+    app.quit();
+  });
   // Java 25 gives about twice the FPS of the bundled Java 21: fetch it in the background if this PC has none.
   setTimeout(() => { try { if (!settings.javaPath && game.javaMajor(game.findJava()) < 25) require('./runtime').ensure(m => toast(m)); } catch {} }, 8000);
   // Screen share: Electron asks the app what to share; offer the whole primary screen (with its audio where Windows allows).
@@ -398,10 +412,19 @@ async function bundleMods() {
   saveSettings();
 }
 
-async function launch({ offline = false, skipLunarCheck = false, server = '', bot = true } = {}) {
+async function launch({ offline = false, skipLunarCheck = false, server = '', bot = true, instance = '' } = {}) {
   if (gameProc) throw new Error('Minecraft is already running.');
   if (!skipLunarCheck && await lunarRunning()) return { needsLunarClosed: true };
 
+  // Another instance (modpack, speedrun, custom): its own folder and version, none of Orbit's own setup below.
+  const alt = instance ? instances.get(instance) : null;
+  if (instance && !alt) throw new Error('That instance no longer exists.');
+  let expectedMods = [];
+  if (alt) {
+    send('game:state', { state: 'preparing', text: 'Preparing ' + alt.name });
+    await instances.ensureGame(alt, text => send('game:state', { state: 'preparing', text }));
+    instances.update(alt.id, { lastPlayed: Date.now() });
+  } else {
   send('game:state', { state: 'preparing', text: 'Preparing mods' });
   if (!inst.isImported() && fs.existsSync(P.LUNAR_MODS)) inst.importFromLunar(m => pendingLog.push('[Orbit] ' + m));
   // Without Lunar or the official launcher (Linux), Orbit downloads Minecraft + Fabric itself, and on
@@ -470,7 +493,8 @@ async function launch({ offline = false, skipLunarCheck = false, server = '', bo
     for (const m of clashes) pendingLog.push(`[Orbit] turned off ${m.name}: ${m.clash}`);
     toast(`Turned off ${clashes.map(m => m.name).join(', ')} so Minecraft can start (see Mods).`);
   }
-  const expectedMods = modList.filter(x => x.enabled).map(x => x.id);
+  expectedMods = modList.filter(x => x.enabled).map(x => x.id);
+  }
 
   let account;
   if (offline) {
@@ -485,15 +509,18 @@ async function launch({ offline = false, skipLunarCheck = false, server = '', bo
     account = { name: fresh.profile.name, uuid: fresh.profile.id, token: fresh.mc.token, type: 'msa', xuid: fresh.xuid };
   }
   if (!settings.clientId) { settings.clientId = crypto.randomUUID(); saveSettings(); }
+  if (!settings.hw) await scanHw().catch(e => console.log('[Orbit] hw scan:', e.message));   // once; hw:rescan redoes it
 
+  if (!alt) {
   // Lunar-style menu background: pick this launch's world and write the small pack for it.
   try { panoramas.writeEffects(); } catch (e) { console.log('[Orbit] effects pack:', e.message); }
   const bg = panoramas.choose(settings.menuBackgrounds, settings.bgShuffle, settings.bgCurrent);
   if (bg && panoramas.writePack(bg, { menuFont: settings.menuFont })) { settings.bgCurrent = bg; saveSettings(); }
+  writeCapeCodes();
+  }
 
   // A server address makes Minecraft skip the menus and join it directly (vanilla quick play).
-  writeCapeCodes();
-  const L = game.buildLaunch(account, {
+  const L = alt ? game.buildLaunch(account, { ...settings, mc: alt.mc, loaderVersion: alt.loaderVersion, gameDir: alt.dir, agent: false, jvmArgs: [] }) : game.buildLaunch(account, {
     ...settings, quickPlayServer: /^[\w.\-:\[\]]+$/.test(server) ? server : '',
     jvmArgs: [...(bot ? ai.jvmArgs() : ['-Dorbit.ai.off=true']), ...(settings.fpsPreset === 'lowend' ? ['-Dorbit.lite=true'] : [])],   // Low-end preset: Lite mode in game   // the AI pilot (F8) finds its brain there; "No bot" leaves it out
   });
@@ -682,6 +709,13 @@ ipcMain.handle('optimize:apply', async (_e, answers) => {
 ipcMain.handle('servers:list', () => servers.list());
 ipcMain.handle('servers:ping', (_e, ips) => servers.pingAll(ips));
 ipcMain.handle('pc:report', () => require('./hwprofile').report());
+async function scanHw() {
+  const p = await require('./hwprofile').profile();
+  settings.hw = { tier: p.tier, threads: p.threads, gpu: p.gpu ? p.gpu.name : '', at: Date.now() };
+  saveSettings();
+  return settings.hw;
+}
+ipcMain.handle('hw:rescan', () => scanHw());
 // PC optimizer: asks first, per-user settings only, every change remembered for Undo.
 const javawPath = () => settings.javaPath || game.findJava();
 ipcMain.handle('pc:status', async () => ({ items: await pctweaks.status(javawPath()), asked: settings.pcTweaksAsked, changed: Object.keys(settings.pcTweaks || {}) }));
@@ -755,6 +789,26 @@ ipcMain.handle('mr:remove', async (_e, id) => {
 });
 
 ipcMain.handle('mods:list', () => inst.applyRenderer(settings.renderer, settings.overrides));
+
+// ---- instances: modpacks (Modrinth), speedrun (the community's legal mods) and custom ones, each in its own folder
+let instBusy = false;
+const instJob = fn => async (...a) => {
+  if (instBusy) throw new Error('Another install is still running.');
+  instBusy = true;
+  try { return await fn(...a, text => send('inst:progress', { text })); } finally { instBusy = false; send('inst:progress', { text: '' }); }
+};
+// links from the Speedrun guide: only these sites, opened in the user's browser
+const LINK_HOSTS = ['www.speedrun.com', 'speedrun.com', 'mcsrranked.com', 'www.mcsrranked.com', 'github.com', 'modrinth.com', 'www.youtube.com', 'discord.gg'];
+ipcMain.handle('open:url', (_e, url) => { try { const u = new URL(String(url)); if (u.protocol === 'https:' && LINK_HOSTS.includes(u.hostname)) shell.openExternal(u.href); } catch {} });
+ipcMain.handle('inst:list', () => instances.list());
+ipcMain.handle('inst:packs', (_e, q) => instances.searchPacks(q || {}));
+ipcMain.handle('inst:installPack', instJob((_e, id, say) => instances.installPack(String(id), say)));
+ipcMain.handle('inst:speedrunPreview', (_e, o) => instances.speedrunPreview(o || {}));
+ipcMain.handle('inst:createSpeedrun', instJob((_e, o, say) => instances.createSpeedrun(o || {}, say)));
+ipcMain.handle('inst:create', (_e, o) => instances.create({ name: String(o.name || 'My instance'), mc: String(o.mc || P.MC_VERSION), kind: 'custom' }));
+ipcMain.handle('inst:remove', (_e, id) => { if (gameProc) throw new Error('Close Minecraft first.'); instances.remove(String(id)); return instances.list(); });
+ipcMain.handle('inst:open', (_e, id) => { const i = instances.get(String(id)); if (i) shell.openPath(i.dir); });
+ipcMain.handle('inst:versions', async () => (await require('./versions').gameVersions()).filter(v => v.stable !== false).map(v => v.version || v).slice(0, 40));
 
 ipcMain.handle('mods:icons', () => {
   const icons = {};
@@ -860,6 +914,13 @@ ipcMain.handle('pets:set', (_e, on, variant, seat) => {
   return capeState();
 });
 ipcMain.handle('capes:list', () => capeState());
+// Winter calendar + Points shop: the state plus each cape's name and picture from the cape list.
+const winterState = s => {
+  const all = capes.list(loadAccount()?.profile?.id, settings.capeCodes);
+  return { ...s, rewards: s.rewards.map(r => { const c = all.find(x => x.id === r.id) || {}; return { ...r, name: c.name || r.id, data: c.data, frameUrls: c.frameUrls }; }) };
+};
+ipcMain.handle('winter:state', () => winterState(winter.state()));
+ipcMain.handle('winter:buy', (_e, id) => winterState(winter.buy(String(id))));
 ipcMain.handle('app:version', () => app.getVersion());   // the footer shows the real version
 // Owner tools: only on the PC holding the Orbit signing key, which never leaves this process.
 const needOwner = () => { const k = capes.ownerKey(); if (!k) throw new Error('Owner tools only work on the PC with the Orbit signing key.'); return k; };

@@ -3,7 +3,8 @@
 // missing. On Windows the official launcher (or Lunar) has already done this, so it finds nothing to
 // do; on Linux (Submergeble OS) there is no other launcher, so Orbit fetches the files itself from
 // Mojang's and Fabric's own servers. Every download is checked against its published SHA-1.
-const { net } = require('electron');
+let net; try { net = require('electron').net; } catch {}
+const get = (url, init) => (net && net.fetch ? net.fetch(url, init) : fetch(url, init));   // plain Node (scripts/test-instance.js) has no Electron net
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -17,7 +18,7 @@ const UA = 'Orbit/1.0 (personal Minecraft launcher)';
 const MIN_FABRIC = '0.19.5'; // Sodium Extra, Sword Swing Optimizer and Pitch Display need 0.19.2+
 
 async function getJson(url) {
-  const res = await net.fetch(url, { headers: { 'User-Agent': UA } });
+  const res = await get(url, { headers: { 'User-Agent': UA } });
   if (!res.ok) throw new Error(`${new URL(url).host} answered HTTP ${res.status}`);
   return res.json();
 }
@@ -25,7 +26,7 @@ async function getJson(url) {
 /** Downloads url to file unless a file of the expected size is already there. Returns true if it downloaded. */
 async function fetchFile(url, file, { sha1, size } = {}) {
   try { if (fs.statSync(file).size === size || (size === undefined && fs.statSync(file).size > 0)) return false; } catch {}
-  const res = await net.fetch(url, { headers: { 'User-Agent': UA } });
+  const res = await get(url, { headers: { 'User-Agent': UA } });
   if (!res.ok) throw new Error(`Download failed (HTTP ${res.status}): ${url}`);
   const buf = Buffer.from(await res.arrayBuffer());
   if (sha1 && crypto.createHash('sha1').update(buf).digest('hex') !== sha1) throw new Error(`Checksum mismatch: ${path.basename(file)}`);
@@ -78,6 +79,8 @@ async function installVanilla(say) {
   for (const lib of json.libraries) {
     const a = lib.downloads?.artifact;
     if (a && game.rulesAllow(lib.rules)) jobs.push(() => fetchFile(a.url, path.join(P.MC, 'libraries', a.path), a));
+    const nat = game.nativeDownload(lib);   // Minecraft before 1.19 ships LWJGL's native DLLs as separate classifier jars
+    if (nat) jobs.push(() => fetchFile(nat.url, path.join(P.MC, 'libraries', nat.path), nat));
   }
   await pool(jobs, 8, (n, all) => say(`Downloading Minecraft ${n}/${all}`));
 
@@ -129,4 +132,4 @@ async function ensure(say = () => {}, autoLoader = true) {
   return !hasVanilla;   // "fresh" = Minecraft itself was new; a loader update alone must not re-run the starter mods
 }
 
-module.exports = { ensure, complete };
+module.exports = { ensure, complete, getJson, fetchFile, get };

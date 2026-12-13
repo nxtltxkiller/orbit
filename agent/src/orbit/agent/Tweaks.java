@@ -243,7 +243,7 @@ public final class Tweaks {
     /** Anything that needs the pack. */
     static boolean packWanted() {
         String sky = Hud.s(SKY, "id", "vanilla");
-        return on("glint") || on("glass") || on("ores") || on("xp") || on("pumpkin") || !Hud.b(SKY, "sun", true) || !Hud.b(SKY, "moon", true) || (BUILT_IN(sky) && nuit());
+        return on("glint") || on("glass") || on("ores") || on("xp") || on("pumpkin") || !Hud.b(SKY, "sun", true) || !Hud.b(SKY, "moon", true) || (BUILT_IN(sky) && nuit()) || PackMaker.any();
     }
     static boolean BUILT_IN(String id) { for (String s : SKY_IDS) if (s.equals(id)) return true; return false; }
 
@@ -258,6 +258,8 @@ public final class Tweaks {
         building = true; status = "Building Orbit Tweaks…";
         Thread t = new Thread(() -> {
             try {
+                // never rewrite the folder while the game is still reading it (a reload in progress), or textures go missing
+                for (int i = 0; i < 400 && reloading(); i++) Thread.sleep(50);
                 do { rebuild = false; build(); } while (rebuild);
                 reloadReady = true;
             } catch (Throwable e) { status = "Orbit Tweaks failed: " + e; System.out.println("[Orbit] tweaks pack: " + e); e.printStackTrace(); }
@@ -266,8 +268,10 @@ public final class Tweaks {
         t.setDaemon(true);
         t.start();
     }
+    /** The game is mid resource reload (its overlay is up): a second reload request would be dropped, so wait. */
+    static boolean reloading() { try { Object mc = Hud.client(); return mc.getClass().getMethod("method_18506").invoke(mc) != null; } catch (Throwable t) { return false; } }
     static void pollReload() {
-        if (!reloadReady) return;
+        if (!reloadReady || reloading()) return;
         reloadReady = false;
         try {
             Object mc = Hud.client(), mgr = mc.getClass().getMethod("method_1520").invoke(mc), opts = Refl.field(mc, "field_1690").get(mc);
@@ -313,19 +317,40 @@ public final class Tweaks {
         if (on("xp")) { BufferedImage x = tex("gui/sprites/hud/experience_bar_progress.png"); if (x != null) png(mc, "gui/sprites/hud/experience_bar_progress.png", tint(x, xpRgb())); }
         if (on("glint")) for (String g : new String[] { "misc/enchanted_glint_item.png", "misc/enchanted_glint_armor.png" }) { BufferedImage x = tex(g); if (x != null) png(mc, g, tint(x, glintRgb())); }
         if (on("pumpkin")) png(mc, "misc/pumpkinblur.png", new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB));
+        boolean orbitSky = BUILT_IN(Hud.s(SKY, "id", "vanilla")) && Hud.b(SKY, "orbitSunMoon", true);   // an Orbit sky gets Orbit's sun and moon too
         if (!Hud.b(SKY, "sun", true)) png(mc, "environment/celestial/sun.png", new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB));
+        else if (orbitSky) png(mc, "environment/celestial/sun.png", sunTex());
         if (!Hud.b(SKY, "moon", true)) for (String m : MOONS) png(mc, "environment/celestial/moon/" + m + ".png", new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB));
+        else if (orbitSky) for (int i = 0; i < MOONS.length; i++) png(mc, "environment/celestial/moon/" + MOONS[i] + ".png", moonTex(i));
         String sky = Hud.s(SKY, "id", "vanilla");
         if (BUILT_IN(sky) && nuit()) {
-            File cache = new File(gameDir(), "config/orbit/skies/" + sky + "-v" + SKY_VER + ".png");
-            if (!cache.exists()) { cache.getParentFile().mkdirs(); status = "Painting the " + skyName(sky) + " sky…"; ImageIO.write(cube(sky, 512), "png", cache); }
+            File dir = new File(gameDir(), "config/orbit/skies");
+            File[] cache = new File[4];
+            for (int p = 0; p < 4; p++) cache[p] = new File(dir, sky + "-v" + SKY_VER + "-" + PHASES[p] + ".png");
+            if (!java.util.Arrays.stream(cache).allMatch(File::exists)) {
+                dir.mkdirs(); status = "Painting the " + skyName(sky) + " sky…";
+                File[] old = dir.listFiles((d, nm) -> nm.matches(".*-v[0-9]+(-.*)?\\.png") && !nm.contains("-v" + SKY_VER + "-"));   // earlier paint versions
+                if (old != null) for (File f : old) f.delete();
+                BufferedImage[] img = cubes(sky, 512);
+                for (int p = 0; p < 4; p++) ImageIO.write(img[p], "png", cache[p]);
+            }
             Path sd = root.resolve("assets/orbit/sky"), jd = root.resolve("assets/nuit/sky");
             Files.createDirectories(sd); Files.createDirectories(jd);
-            Files.copy(cache.toPath(), sd.resolve(sky + ".png"));
-            String cond = "\"conditions\": { \"dimensions\": { \"entries\": [\"minecraft:overworld\"] }, \"weather\": { \"entries\": [\"clear\", \"rain\", \"thunder\", \"snow\"] } }";
-            Files.writeString(jd.resolve("orbit_sky.json"), "{\n  \"schemaVersion\": 1,\n  \"type\": \"square-textured\",\n  \"properties\": { \"layer\": 900, \"blend\": \"alpha\", \"sunSkyTint\": false,\n    \"fade\": { \"duration\": 24000, \"keyFrames\": { \"0\": 1.0, \"12000\": 1.0 } } },\n  " + cond + ",\n  \"texture\": \"orbit:sky/" + sky + ".png\"\n}\n", StandardCharsets.UTF_8);
-            Files.writeString(jd.resolve("orbit_sun_moon.json"), "{\n  \"schemaVersion\": 1,\n  \"type\": \"decorations\",\n  \"showSun\": true,\n  \"showMoon\": true,\n  \"showStars\": false,\n  \"properties\": { \"layer\": 901, \"blend\": \"decorations\" },\n  " + cond + "\n}\n", StandardCharsets.UTF_8);
+            // Nuit beta.6 schema (read from its codecs): "blend" is a top-level object (inside "properties" it was ignored and
+            // the sky drew invisible); properties.fade = { duration, keyFrames { "tick": alpha } } against properties.clock,
+            // whose default is the client world's time of day, i.e. the server's synced time; it stops with doDaylightCycle.
+            String cond = "\"conditions\": { \"dimensions\": { \"entries\": [\"minecraft:overworld\"] } }";
+            boolean cycle = Hud.b(SKY, "timeOfDay", true);
+            int n = cycle ? 4 : 1;
+            for (int p = 0; p < n; p++) {
+                int ph = cycle ? p : dark(sky) ? 3 : 0;   // static: the sky as painted (its own day or its own night)
+                Files.copy(cache[ph].toPath(), sd.resolve(sky + "_" + PHASES[ph] + ".png"));
+                String fade = cycle ? ", \"fade\": { \"duration\": 24000, \"keyFrames\": { " + PHASE_KEYS[ph] + " } }" : "";
+                Files.writeString(jd.resolve("orbit_sky_" + PHASES[ph] + ".json"), "{\n  \"schemaVersion\": 1,\n  \"type\": \"square-textured\",\n  \"properties\": { \"layer\": " + (900 + p) + ", \"sunSkyTint\": false" + fade + " },\n  \"blend\": { \"type\": \"normal\" },\n  " + cond + ",\n  \"texture\": \"orbit:sky/" + sky + "_" + PHASES[ph] + ".png\"\n}\n", StandardCharsets.UTF_8);
+            }
+            Files.writeString(jd.resolve("orbit_sun_moon.json"), "{\n  \"schemaVersion\": 1,\n  \"type\": \"decorations\",\n  \"showSun\": true,\n  \"showMoon\": true,\n  \"showStars\": false,\n  \"properties\": { \"layer\": 910 },\n  \"blend\": { \"type\": \"decorations\" },\n  " + cond + "\n}\n", StandardCharsets.UTF_8);
         }
+        PackMaker.copyInto(mc);   // painted items win over the tweaks above
         status = "Reloading packs…";
     }
     private static final String[] DYES = { "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black", "tinted" };
@@ -438,16 +463,37 @@ public final class Tweaks {
     }
 
     // ------------------------------------------------------------------ Orbit skies (procedural, no assets)
-    static final int SKY_VER = 2;
-    static final String[] SKY_IDS = { "day", "dusk", "night", "aurora", "nebula" };
+    static final int SKY_VER = 3;
+    static boolean dark(String id) { return switch (id) { case "night", "aurora", "nebula", "galaxy", "eclipse", "twilight", "storm", "moonlit", "frost", "borealis", "blood", "emerald", "cosmos", "supernova", "ringed", "void", "silentnight" -> true; default -> false; }; }
+    static final String[] SKY_IDS = { "day", "dusk", "night", "aurora", "nebula", "pastel", "twilight", "arctic", "storm", "galaxy", "eclipse",
+            "rose", "golden", "mint", "desert", "overcast", "sakura", "ember", "lavender", "solstice", "twinsun", "mars",
+            "moonlit", "frost", "borealis", "blood", "emerald", "cosmos", "supernova", "ringed", "void", "silentnight" };
     static String skyName(String id) {
-        return switch (id) { case "day" -> "Clear Day"; case "dusk" -> "Golden Dusk"; case "night" -> "Starry Night"; case "aurora" -> "Aurora"; case "nebula" -> "Nebula"; case "vanilla" -> "Vanilla"; default -> id; };
+        return switch (id) { case "day" -> "Clear Day"; case "dusk" -> "Golden Dusk"; case "night" -> "Starry Night"; case "aurora" -> "Aurora"; case "nebula" -> "Nebula"; case "pastel" -> "Cotton Candy"; case "twilight" -> "Blue Hour"; case "arctic" -> "Arctic"; case "storm" -> "Storm"; case "galaxy" -> "Galaxy"; case "eclipse" -> "Eclipse";
+            case "rose" -> "Rose Dawn"; case "golden" -> "Golden Hour"; case "mint" -> "Mint Morning"; case "desert" -> "Desert Haze"; case "overcast" -> "Soft Overcast";
+            case "sakura" -> "Sakura Dusk"; case "ember" -> "Ember Sky"; case "lavender" -> "Lavender Dusk"; case "solstice" -> "Midnight Sun"; case "twinsun" -> "Twin Suns";
+            case "mars" -> "Martian"; case "moonlit" -> "Moonlit"; case "frost" -> "Frost Night"; case "borealis" -> "Polar Lights"; case "blood" -> "Blood Moon";
+            case "emerald" -> "Emerald Night"; case "cosmos" -> "Cosmic Dust"; case "supernova" -> "Supernova"; case "ringed" -> "Ringed Planet"; case "void" -> "The Void"; case "silentnight" -> "Silent Night";
+            case "vanilla" -> "Vanilla"; default -> id; };
     }
-    /** A Nuit 3x2 cube texture: each face painted from the sky's colour in that direction (Nuit's own face matrices). */
-    static BufferedImage cube(String id, int S) throws Exception {
+    /** The four looks of a sky through the day, in this order (file suffix and Nuit layer order). */
+    static final String[] PHASES = { "day", "sunset", "sunrise", "night" };
+    /** Nuit fade keyframes per phase (world time of day: 0 sunrise, 6000 noon, 12000 sunset, 18000 midnight). Layers stack
+     *  day < sunset < sunrise < night, so each crossfade is a plain alpha blend over an opaque layer below; a layer at
+     *  alpha 0 isn't drawn at all, so most of the day only one or two cubes render. */
+    static final String[] PHASE_KEYS = {
+            "\"13800\": 1.0, \"13801\": 0.0, \"22199\": 0.0, \"22200\": 1.0",   // day: always under the others, off in full night
+            "\"10500\": 0.0, \"12000\": 1.0, \"13900\": 1.0, \"14000\": 0.0",   // sunset: warms in, night covers it
+            "\"1500\": 0.0, \"21900\": 0.0, \"22200\": 1.0, \"23700\": 1.0",    // sunrise: under the night, revealed as night fades, gone by 07:30
+            "\"12400\": 0.0, \"13800\": 1.0, \"22200\": 1.0, \"23500\": 0.0" }; // night
+    /** Nuit 3x2 cube textures, one per phase: each face painted from the sky's colour in that direction (Nuit's own face
+     *  matrices), then graded into day / sunset / sunrise / night from the sky's own palette. */
+    static BufferedImage[] cubes(String id, int S) throws Exception {
         float[][] faces = nuitFaces();
         float[][] uv = nuitUv();
-        BufferedImage o = new BufferedImage(S * 3, S * 2, BufferedImage.TYPE_INT_RGB);
+        BufferedImage[] o = new BufferedImage[4];
+        for (int p = 0; p < 4; p++) o[p] = new BufferedImage(S * 3, S * 2, BufferedImage.TYPE_INT_RGB);
+        boolean dk = dark(id);
         for (int f = 0; f < 6; f++) {
             float[] a = faces[f], r = uv[f];
             int x0 = Math.round(r[0] * 3 * S), y0 = Math.round(r[1] * 2 * S);
@@ -456,10 +502,41 @@ public final class Tweaks {
                 double bx = -1 + 2 * s, by = -1, bz = -1 + 2 * t;
                 double dx = a[0] * bx + a[4] * by + a[8] * bz, dy = a[1] * bx + a[5] * by + a[9] * bz, dz = a[2] * bx + a[6] * by + a[10] * bz;
                 double l = Math.sqrt(dx * dx + dy * dy + dz * dz);
-                o.setRGB(x0 + i, y0 + j, sky(id, dx / l, dy / l, dz / l));
+                dx /= l; dy /= l; dz /= l;
+                int c = sky(id, dx, dy, dz), day = dk ? dayOf(c, dy) : c;
+                o[0].setRGB(x0 + i, y0 + j, day);
+                o[1].setRGB(x0 + i, y0 + j, glowOf(day, dx, dy, dz, false));
+                o[2].setRGB(x0 + i, y0 + j, glowOf(day, dx, dy, dz, true));
+                o[3].setRGB(x0 + i, y0 + j, dk ? c : nightOf(c, dx, dy, dz));
             }
         }
         return o;
+    }
+    private static int mulc(int a, int b) { return ((((a >> 16) & 255) * ((b >> 16) & 255) / 255) << 16) | ((((a >> 8) & 255) * ((b >> 8) & 255) / 255) << 8) | ((a & 255) * (b & 255) / 255); }
+    /** A night sky's daytime: a clear blue lid over it, its own colours still showing faintly through. */
+    static int dayOf(int c, double y) {
+        double up = Math.max(0, y);
+        int blue = y >= 0 ? mixc(0xC4DCF6, 0x3F7ED6, (float) Math.pow(up, 0.5)) : mixc(0xC4DCF6, 0x8BA4BF, (float) Math.min(1, -y * 3));
+        return addc(mixc(blue, c, 0.18f), scalec(c, 0.14));
+    }
+    /** A day sky's night: its palette dimmed and pulled to moonlit navy, brighter bits (clouds) kept as silver, stars above. */
+    static int nightOf(int c, double x, double y, double z) {
+        double up = Math.max(0, y), l = lum(c) / 255.0;
+        int navy = y >= 0 ? mixc(0x1A2440, 0x070B17, (float) Math.pow(up, 0.6)) : mixc(0x1A2440, 0x080A12, (float) Math.min(1, -y * 3));
+        int n = mixc(navy, scalec(c, 0.3), 0.55f);
+        n = addc(n, scalec(0x8C9CC4, Math.max(0, l - 0.62) * 0.55));
+        return addc(n, scalec(stars(x, y, z, 260, 0.986), smooth(0.04, 0.3, y) * (1 - Math.max(0, l - 0.55) * 1.6)));
+    }
+    /** Sunset (west, -x) or sunrise (east, +x): the horizon and the clouds lit warm, the sun's glow low on its side,
+     *  the top of the sky going violet. */
+    static int glowOf(int d, double x, double y, double z, boolean rise) {
+        double up = Math.max(0, y), low = 1 - smooth(0, 0.55, up);
+        double sun = Math.max(0, (rise ? x : -x) * 0.96 + y * 0.15 + z * 0.2), glow = Math.pow(sun, 6) * low;
+        int c = mixc(d, mulc(d, rise ? 0xFFBE94 : 0xFFAA6A), (float) (0.35 + 0.45 * low));
+        c = mixc(c, rise ? 0x5E6AA8 : 0x4A3A7A, (float) (smooth(0.25, 1, up) * 0.5));
+        c = mixc(c, rise ? 0xFF9E80 : 0xFF8452, (float) (Math.pow(low, 3) * (rise ? 0.45 : 0.4)));
+        c = mixc(c, rise ? 0xFFE2AE : 0xFFC27A, (float) (glow * 0.75 + Math.pow(sun, 60) * 0.25));
+        return y < 0 ? mixc(c, rise ? 0x2C2638 : 0x2B1D2E, (float) Math.min(0.6, -y * 2.5)) : c;
     }
     /** Nuit's face matrices (column-major), read from Nuit itself so the cube lines up exactly. */
     private static float[][] nuitFaces() {
@@ -495,7 +572,7 @@ public final class Tweaks {
             double yaw = Math.toRadians(-50 + 100 * (x + 0.5) / w) + Math.PI * 0.85, pit = Math.toRadians(62 - 74 * (y + 0.5) / h);
             double dx = Math.cos(pit) * Math.sin(yaw), dy = Math.sin(pit), dz = Math.cos(pit) * Math.cos(yaw);
             int c = "vanilla".equals(id) ? vanilla(dy) : sky(id, dx, dy, dz);
-            if (dy < -0.02) c = mixc(c, "night".equals(id) || "aurora".equals(id) || "nebula".equals(id) ? 0x0B0E14 : 0x3F5F2E, (float) Math.min(1, (-dy - 0.02) * 30));   // a ground line so it reads as a view
+            if (dy < -0.02) c = mixc(c, dark(id) ? 0x0B0E14 : 0x3F5F2E, (float) Math.min(1, (-dy - 0.02) * 30));   // a ground line so it reads as a view
             o[y * w + x] = 0xFF000000 | c;
         }
         return o;
@@ -568,8 +645,295 @@ public final class Tweaks {
                 c = addc(c, stars(x, y, z, 240, 0.978));
                 return c;
             }
-            default -> { return vanilla(y); }
+            case "pastel" -> {   // cotton candy: peach horizon into pink and lavender, soft pink-lit puffs
+                int c = y < 0 ? mixc(0xFFD9C7, 0xC9A3B8, (float) Math.min(1, -y * 3))
+                        : up < 0.15 ? mixc(0xFFD6C2, 0xF4A9C9, (float) (up / 0.15)) : up < 0.5 ? mixc(0xF4A9C9, 0xB2A6F0, (float) ((up - 0.15) / 0.35)) : mixc(0xB2A6F0, 0x86A8EE, (float) ((up - 0.5) / 0.5));
+                if (y > 0.02) {
+                    double k = 1 / (y + 0.08), px = x * k, pz = z * k;
+                    double n = fbm(px * 0.7, pz * 0.7, 4.1, 5), d = fbm(px * 2.6, pz * 2.6, 8.8, 3);
+                    double cov = smooth(0.52, 0.74, n + (d - 0.5) * 0.2) * smooth(0.02, 0.25, y);
+                    c = mixc(c, mixc(0xFFF4F7, 0xF2B6CF, (float) Math.min(1, Math.max(0, (0.6 - d) * 1.5))), (float) (cov * 0.85));
+                }
+                return c;
+            }
+            case "twilight" -> {   // blue hour: the sun just gone, a rose line on the horizon, deep blue overhead, the first stars
+                int c = y < 0 ? mixc(0x2A2F52, 0x0D1020, (float) Math.min(1, -y * 3))
+                        : up < 0.08 ? mixc(0xE7A7A0, 0x7B79B8, (float) (up / 0.08)) : up < 0.4 ? mixc(0x7B79B8, 0x2C3C7A, (float) ((up - 0.08) / 0.32)) : mixc(0x2C3C7A, 0x0E1636, (float) ((up - 0.4) / 0.6));
+                double glow = Math.max(0, -x * 0.9 + z * 0.3);
+                c = mixc(c, 0xF6C3A5, (float) (Math.pow(glow, 6) * smooth(0.3, 0, up) * 0.6));
+                if (y > 0.2) c = addc(c, scalec(stars(x, y, z, 260, 0.992), smooth(0.2, 0.6, y)));
+                return c;
+            }
+            case "arctic" -> {   // arctic morning: pale ice-blue, high wispy cirrus, a cold white sun
+                int c = y >= 0 ? mixc(0xEAF5FB, 0x6EA6D6, (float) Math.pow(up, 0.55)) : mixc(0xEAF5FB, 0xB9CCD9, (float) Math.min(1, -y * 3));
+                double sun = Math.max(0, x * 0.6 + y * 0.3 + z * 0.74);
+                c = mixc(c, 0xFFFFFF, (float) (Math.pow(sun, 30) * 0.6));
+                if (y > 0.03) {
+                    double k = 1 / (y + 0.1), px = x * k, pz = z * k;
+                    double n = fbm(px * 0.25, pz * 2.8, 6.6, 5);
+                    c = mixc(c, 0xFFFFFF, (float) (smooth(0.56, 0.8, n) * smooth(0.03, 0.3, y) * 0.55));
+                }
+                return c;
+            }
+            case "storm" -> {   // storm: a low, heavy lid of cloud, lighter where it breaks near the horizon
+                int c = y >= 0 ? mixc(0x8D97A2, 0x3A414C, (float) Math.pow(up, 0.5)) : mixc(0x6E7882, 0x2A2F36, (float) Math.min(1, -y * 3));
+                if (y > 0.0) {
+                    double k = 1 / (y + 0.12), px = x * k, pz = z * k;
+                    double n = fbm(px * 0.6, pz * 0.6, 2.4, 6), d = fbm(px * 2.2, pz * 2.2, 7.7, 3);
+                    double cov = smooth(0.35, 0.65, n);
+                    int cloud = mixc(0x9AA3AD, 0x262B33, (float) Math.min(1, Math.max(0, (d - 0.35) * 1.8)));
+                    c = mixc(c, cloud, (float) (cov * 0.9 * smooth(0.0, 0.15, y)));
+                }
+                return c;
+            }
+            case "galaxy" -> {   // galaxy: the milky way's bright core and its dust lanes, thick with stars
+                int c = y >= 0 ? mixc(0x0B0E1C, 0x04050B, (float) Math.pow(up, 0.6)) : mixc(0x0B0E1C, 0x050609, (float) Math.min(1, -y * 3));
+                double nx = 0.15, ny = 0.42, nz = 0.9, d = x * nx + y * ny + z * nz;
+                double along = x * 0.98 - z * 0.17, core = Math.exp(-along * along * 3) * Math.exp(-d * d * 40);
+                double band = Math.exp(-d * d * 14) * (0.5 + 0.8 * fbm(x * 5, y * 5, z * 5, 5));
+                double dust = smooth(0.5, 0.7, fbm(x * 7 + 2, y * 7, z * 7, 5)) * Math.exp(-d * d * 60);
+                c = mixc(c, 0x7D7AB8, (float) Math.min(0.6, band * 0.55));
+                c = addc(c, scalec(0xFFD9A8, core * 0.8));
+                c = mixc(c, 0x07080F, (float) (dust * 0.7));
+                c = addc(c, stars(x, y, z, 300, 0.972 - band * 0.015));
+                return c;
+            }
+            case "eclipse" -> {   // eclipse: a black disc rimmed by a white corona, the sky gone dark around it
+                int c = y >= 0 ? mixc(0x141A2A, 0x05070D, (float) Math.pow(up, 0.6)) : mixc(0x141A2A, 0x07080C, (float) Math.min(1, -y * 3));
+                double ex = 0.42, ey = 0.42, ez = -0.8, el = Math.sqrt(ex * ex + ey * ey + ez * ez);
+                double dot = (x * ex + y * ey + z * ez) / el, a = Math.acos(Math.max(-1, Math.min(1, dot)));
+                c = addc(c, stars(x, y, z, 260, 0.985));
+                double ring = Math.exp(-Math.pow((a - 0.075) / 0.006, 2)), corona = Math.exp(-(a - 0.075) * 18) * (a > 0.075 ? 1 : 0);
+                double rays = 0.6 + 0.4 * fbm(Math.atan2(y - ey, x - ex) * 3, a * 20, 1.3, 3);
+                c = addc(c, scalec(0xFFF6E6, ring * 0.95));
+                c = addc(c, scalec(0xCFD8FF, corona * rays * 0.5));
+                if (a < 0.072) c = 0x020203;   // the moon in front of the sun
+                return c;
+            }
+            default -> { int c = skyMore(id, x, y, z); return c >= 0 ? c : vanilla(y); }
         }
+    }
+    /** Twenty more skies, painted from the view direction (x, y up, z). -1 when the id is not one of them. */
+    static int skyMore(String id, double x, double y, double z) {
+        double up = Math.max(0, y), down = Math.min(1, Math.max(0, -y) * 3);
+        switch (id) {
+            case "rose" -> {   // rose dawn: a pink-gold band low in the east, soft blue above, a few lit wisps
+                int c = y < 0 ? mixc(0xF2C2B8, 0x6F5A6E, (float) down) : up < 0.12 ? mixc(0xFFC6A8, 0xF2A0B4, (float) (up / 0.12)) : up < 0.45 ? mixc(0xF2A0B4, 0x9DB2E0, (float) ((up - 0.12) / 0.33)) : mixc(0x9DB2E0, 0x5C86CF, (float) ((up - 0.45) / 0.55));
+                double sun = Math.max(0, x * 0.95 + y * 0.1 + z * 0.3);
+                c = mixc(c, 0xFFF0D8, (float) (Math.pow(sun, 14) * 0.8));
+                if (y > 0.02) { double k = 1 / (y + 0.05), n = fbm(x * k * 0.4, z * k * 2.4, 2.2, 5); c = mixc(c, mixc(0xFFD2C8, 0xFFB08A, (float) sun), (float) (smooth(0.56, 0.8, n) * smooth(0.02, 0.15, y) * (1 - smooth(0.4, 0.75, y)) * 0.75)); }
+                return c;
+            }
+            case "ember" -> {   // ember sky: a burning horizon, crimson clouds lit from below, dark plum above
+                int c = y < 0 ? mixc(0xC2502E, 0x1E1014, (float) down) : up < 0.1 ? mixc(0xFF8A3A, 0xD6403A, (float) (up / 0.1)) : up < 0.45 ? mixc(0xD6403A, 0x5A1E3A, (float) ((up - 0.1) / 0.35)) : mixc(0x5A1E3A, 0x1A0C1A, (float) ((up - 0.45) / 0.55));
+                double sun = Math.max(0, -x * 0.9 + y * 0.1 + z * 0.4);
+                c = mixc(c, 0xFFD27A, (float) (Math.pow(sun, 18) * 0.9));
+                if (y > 0.01) { double k = 1 / (y + 0.06), px = x * k, pz = z * k, n = fbm(px * 0.6, pz * 0.9, 6.1, 6), d = fbm(px * 2.4, pz * 2.4, 1.9, 3);
+                    c = mixc(c, mixc(0xFF7A4A, 0x3A1420, (float) Math.min(1, Math.max(0, (d - 0.3) * 1.6))), (float) (smooth(0.48, 0.7, n) * smooth(0.01, 0.12, y) * 0.85)); }
+                return c;
+            }
+            case "lavender" -> {   // lavender dusk: violet into lilac, the first stars, a thin silver crescent
+                int c = y < 0 ? mixc(0xB7A2D0, 0x2E2440, (float) down) : up < 0.2 ? mixc(0xE6C4E6, 0xA88CD8, (float) (up / 0.2)) : mixc(0xA88CD8, 0x2E2860, (float) Math.min(1, (up - 0.2) / 0.8));
+                if (y > 0.3) c = addc(c, scalec(stars(x, y, z, 240, 0.99), smooth(0.3, 0.7, y)));
+                double mx = 0.3, my = 0.5, mz = -0.81, dot = x * mx + y * my + z * mz, a = Math.acos(Math.max(-1, Math.min(1, dot)));
+                double cres = smooth(0.05, 0.045, a) * smooth(0.02, 0.04, Math.acos(Math.max(-1, Math.min(1, (x * 0.33 + y * 0.53 + z * -0.78) / Math.sqrt(0.33 * 0.33 + 0.53 * 0.53 + 0.78 * 0.78)))));
+                return mixc(c, 0xF4F0FF, (float) cres);
+            }
+            case "mint" -> {   // mint morning: cool green-blue air, thin high cloud, very clean
+                int c = y >= 0 ? mixc(0xE4F7EE, 0x5AB8B0, (float) Math.pow(up, 0.55)) : mixc(0xE4F7EE, 0xA8C8BC, (float) down);
+                double sun = Math.max(0, x * 0.5 + y * 0.5 + z * 0.7);
+                c = mixc(c, 0xFFFFF4, (float) (Math.pow(sun, 28) * 0.6));
+                if (y > 0.03) { double k = 1 / (y + 0.1), n = fbm(x * k * 1.6, z * k * 0.3, 4.4, 5); c = mixc(c, 0xFFFFFF, (float) (smooth(0.55, 0.78, n) * smooth(0.03, 0.3, y) * 0.5)); }
+                return c;
+            }
+            case "desert" -> {   // desert haze: dusty peach horizon, a pale washed sky, the sun a white blur in the dust
+                int c = y >= 0 ? mixc(0xF0D2B0, 0x8FB0CC, (float) Math.pow(up, 0.7)) : mixc(0xE8C69C, 0xA07A58, (float) down);
+                double sun = Math.max(0, x * 0.42 + y * 0.38 + z * -0.82);
+                c = mixc(c, 0xFFFBF0, (float) (Math.pow(sun, 40) * 0.9 + Math.pow(sun, 6) * 0.2));
+                c = mixc(c, 0xE8C8A0, (float) (smooth(0.18, 0.0, up) * 0.4 * (0.7 + 0.3 * fbm(x * 6, y * 30, z * 6, 3))));
+                if (y > 0.03) { double k = 1 / (y + 0.09), n = fbm(x * k * 0.3, z * k * 1.8, 8.2, 5); c = mixc(c, 0xFFF0DC, (float) (smooth(0.55, 0.8, n) * smooth(0.03, 0.25, y) * 0.45)); }
+                return c;
+            }
+            case "blood" -> {   // blood moon: a near-black night, a big clean dark-red moon with soft crater shading and a dim red halo
+                int c = y >= 0 ? mixc(0x1A0A0C, 0x050203, (float) Math.pow(up, 0.6)) : mixc(0x140708, 0x040202, (float) down);
+                c = addc(c, scalec(stars(x, y, z, 240, 0.988), 0.6));
+                double mx = 0.42, my = 0.4, mz = -0.81, l = Math.sqrt(mx * mx + my * my + mz * mz), a = Math.acos(Math.max(-1, Math.min(1, (x * mx + y * my + z * mz) / l)));
+                c = addc(c, scalec(0x7A1E16, Math.exp(-Math.max(0, a - 0.11) * 14) * 0.45));
+                if (a < 0.112) {
+                    double r = a / 0.11, sh = Math.sqrt(Math.max(0, 1 - r * r)), mare = smooth(0.48, 0.62, fbm(x * 18, y * 18, z * 18, 4)) * 0.25;
+                    int moon = scalec(mixc(0xB4402C, 0x6A1C14, (float) mare), 0.45 + 0.55 * sh);
+                    c = mixc(c, moon, (float) smooth(0.112, 0.105, a));
+                }
+                return c;
+            }
+            case "moonlit" -> {   // moonlit: navy sky, a bright full moon, silver-edged clouds drifting under it
+                int c = y >= 0 ? mixc(0x2A3A5E, 0x0A1024, (float) Math.pow(up, 0.6)) : mixc(0x1E2A44, 0x080C16, (float) down);
+                c = addc(c, scalec(stars(x, y, z, 260, 0.988), 0.8));
+                double mx = 0.38, my = 0.42, mz = -0.82, l = Math.sqrt(mx * mx + my * my + mz * mz), dot = (x * mx + y * my + z * mz) / l, a = Math.acos(Math.max(-1, Math.min(1, dot)));
+                c = addc(c, scalec(0x5A6E9A, Math.exp(-a * 5) * 0.55));
+                if (a < 0.06) c = mixc(0xF4F4EE, 0xC8CCD8, (float) smooth(0.45, 0.6, fbm(x * 40, y * 40, z * 40, 3)));
+                if (y > 0.02) { double k = 1 / (y + 0.08), n = fbm(x * k * 0.7, z * k * 0.7, 3.7, 5);
+                    double cov = smooth(0.52, 0.72, n) * smooth(0.02, 0.2, y);
+                    c = mixc(c, mixc(0x1A2440, 0xB8C4DC, (float) Math.pow(Math.max(0, dot), 6)), (float) (cov * 0.8)); }
+                return c;
+            }
+            case "borealis" -> {   // polar lights: pink and green ribbons stacked high, over a snow-blue night
+                int c = y >= 0 ? mixc(0x14223A, 0x04070F, (float) Math.pow(up, 0.6)) : mixc(0x1A2A40, 0x080C14, (float) down);
+                c = addc(c, stars(x, y, z, 260, 0.989));
+                if (y > 0) for (int b = 0; b < 2; b++) {
+                    double k = 1 / (y + 0.25 + b * 0.2), px = x * k, pz = z * k, warp = fbm(px * 0.3 + b * 9, pz * 0.3, 1.7, 4) * 3;
+                    double line = px * 0.6 + Math.sin(pz * 0.8 + warp) * 0.7 - b * 0.6, curtain = Math.exp(-line * line * 4);
+                    double rays = 0.5 + 0.5 * fbm(pz * 6 + warp, b, 3.3, 3), hgt = smooth(0.02, 0.2, y) * (1 - smooth(0.6, 0.95, y));
+                    c = addc(c, scalec(b == 0 ? 0x3CF0A0 : 0xF05AB0, curtain * rays * hgt * 0.8));
+                }
+                return c;
+            }
+            case "cosmos" -> {   // cosmic dust: a teal and gold nebula with a bright heart, dark dust threading through it, dense stars
+                int c = 0x03060A;
+                double cx = 0.4, cy = 0.35, cz = -0.85, cd = Math.acos(Math.max(-1, Math.min(1, (x * cx + y * cy + z * cz) / Math.sqrt(cx * cx + cy * cy + cz * cz))));
+                double n1 = fbm(x * 1.8 + 4, y * 1.8, z * 1.8, 6), n2 = fbm(x * 3.2, y * 3.2 + 5, z * 3.2, 5), cl = smooth(0.45, 0.75, n1) * (0.35 + 0.9 * Math.exp(-cd * 2.2));
+                c = mixc(c, mixc(0x0E4A5A, 0x3AD8BC, (float) smooth(0.4, 0.75, n2)), (float) Math.min(0.9, cl * 0.85));
+                c = addc(c, scalec(0xF2C46A, Math.exp(-cd * 6) * 0.55 * cl));
+                c = mixc(c, 0x020306, (float) (smooth(0.56, 0.7, fbm(x * 7, y * 7, z * 7 + 3, 4)) * cl * 0.55));
+                return addc(c, stars(x, y, z, 280, 0.977));
+            }
+            case "supernova" -> {   // supernova: a small white-hot star with a soft round glow and a faint expanding shell of gas
+                int c = y >= 0 ? mixc(0x0C1024, 0x030408, (float) Math.pow(up, 0.6)) : mixc(0x0C1024, 0x030408, (float) down);
+                c = addc(c, stars(x, y, z, 260, 0.986));
+                double sx = 0.42, sy = 0.45, sz = -0.79, l = Math.sqrt(sx * sx + sy * sy + sz * sz), a = Math.acos(Math.max(-1, Math.min(1, (x * sx + y * sy + z * sz) / l)));
+                double shell = Math.exp(-Math.pow((a - 0.22) / 0.07, 2)) * (0.45 + 0.55 * fbm(x * 9, y * 9, z * 9, 4));
+                c = addc(c, scalec(mixc(0x4A6ACF, 0xC86A9A, (float) fbm(x * 4 + 1, y * 4, z * 4, 3)), shell * 0.35));
+                c = addc(c, scalec(0xBFD4FF, Math.exp(-a * 14) * 0.7));
+                return addc(c, scalec(0xFFFFFF, smooth(0.012, 0.006, a)));
+            }
+            case "ringed" -> {   // ringed planet: a giant banded planet low over the horizon, its rings cutting across the sky
+                int c = y >= 0 ? mixc(0x1A1E34, 0x05060C, (float) Math.pow(up, 0.6)) : mixc(0x1A1E34, 0x05060C, (float) down);
+                c = addc(c, stars(x, y, z, 260, 0.986));
+                double px = 0.4, py = 0.24, pz = -0.885, rx = -pz, rz = px, rl = Math.hypot(rx, rz); rx /= rl; rz /= rl;   // planet centre and its right
+                double ux = -py * rz, uy = rz * px - rx * pz, uz = py * rx; double ul = Math.sqrt(ux * ux + uy * uy + uz * uz); ux /= ul; uy /= ul; uz /= ul;   // and its up
+                double dot = x * px + y * py + z * pz; if (dot <= 0) return c;
+                double u = (x * rx + z * rz) / dot, v = (x * ux + y * uy + z * uz) / dot;   // flat coordinates on the planet's plane
+                double tl = 0.35, ru = u * Math.cos(tl) + v * Math.sin(tl), rv = -u * Math.sin(tl) + v * Math.cos(tl);   // tilted ring frame
+                double R = 0.22, rr = Math.hypot(u, v), e = Math.hypot(ru, rv / 0.22);
+                double ring = smooth(0.30, 0.32, e) * smooth(0.56, 0.52, e) * (0.6 + 0.4 * Math.sin(e * 70)) * (1 - 0.6 * smooth(0.40, 0.41, e) * smooth(0.43, 0.42, e));
+                boolean front = rv > 0;
+                if (rr < R) {
+                    double nz = Math.sqrt(1 - (rr / R) * (rr / R)), lat = v / R;
+                    int band = mixc(0xE0BE92, 0x8A5E3A, (float) (0.5 + 0.5 * Math.sin(lat * 14 + fbm(u * 20, v * 20, 1.5, 3) * 2.5)));
+                    double lit = Math.max(0, (u / R) * -0.55 + nz * 0.7 + (v / R) * 0.3);
+                    c = mixc(c, scalec(band, 0.15 + 0.85 * lit), (float) smooth(R, R * 0.97, rr));
+                    if (!front) ring = 0;   // the planet hides the far side of its rings
+                }
+                return addc(c, scalec(0xD8C4A6, ring * 0.75));
+            }
+            case "twinsun" -> {   // twin suns: a big gold sun and a small white one setting side by side over a warm alien sky
+                int c = y < 0 ? mixc(0xD89A6A, 0x3A2420, (float) down) : up < 0.2 ? mixc(0xF8C890, 0xC88A7A, (float) (up / 0.2)) : mixc(0xC88A7A, 0x3A3260, (float) Math.min(1, (up - 0.2) / 0.8));
+                double a1 = Math.acos(Math.max(-1, Math.min(1, x * 0.52 + y * 0.09 + z * -0.85))), a2 = Math.acos(Math.max(-1, Math.min(1, (x * 0.2 + y * 0.2 + z * -0.96) / Math.sqrt(0.04 + 0.04 + 0.9216))));
+                c = mixc(c, 0xFFD898, (float) (Math.exp(-a1 * 7) * 0.45 + smooth(0.05, 0.044, a1)));
+                c = mixc(c, 0xFFF6EA, (float) (Math.exp(-a2 * 10) * 0.35 + smooth(0.028, 0.024, a2)));
+                return c;
+            }
+            case "golden" -> {   // golden hour: everything honey-warm, long lit clouds, the sun low and big
+                int c = y >= 0 ? mixc(0xFFD89A, 0x6C9AD0, (float) Math.pow(up, 0.6)) : mixc(0xF2C890, 0x8A6A4A, (float) down);
+                double sun = Math.max(0, x * 0.5 + y * 0.1 + z * -0.86);
+                c = mixc(c, 0xFFF4D8, (float) (Math.pow(sun, 300) + Math.pow(sun, 8) * 0.35));
+                if (y > 0.02) { double k = 1 / (y + 0.06), px = x * k, pz = z * k, n = fbm(px * 0.5, pz * 1.2, 7.3, 5), d = fbm(px * 2.6, pz * 2.6, 2.8, 3);
+                    c = mixc(c, mixc(0xFFF0D0, 0xD8946A, (float) Math.min(1, Math.max(0, (d - 0.35) * 1.8))), (float) (smooth(0.52, 0.74, n) * smooth(0.02, 0.2, y) * 0.85)); }
+                return c;
+            }
+            case "overcast" -> {   // soft overcast: a calm, even pearl-grey lid with gentle shading, easy on the eyes
+                int c = y >= 0 ? mixc(0xD8DCE0, 0x9EA6AE, (float) Math.pow(up, 0.6)) : mixc(0xC4C9CE, 0x6E747A, (float) down);
+                if (y > 0) { double k = 1 / (y + 0.15), n = fbm(x * k * 0.8, z * k * 0.8, 5.5, 5); c = mixc(c, mixc(0xE8EBEE, 0x8A929A, (float) n), (float) (0.6 * smooth(0, 0.15, y))); }
+                return c;
+            }
+            case "void" -> {   // the void: a deep, almost-black space, faint grey-violet dust lanes and a handful of far stars
+                int c = mixc(0x07060B, 0x0E0C16, (float) (0.5 + 0.5 * y));
+                double n = fbm(x * 1.6 + 2, y * 1.6, z * 1.6, 6), lane = smooth(0.52, 0.7, n) * (1 - smooth(0.7, 0.85, n));
+                c = mixc(c, 0x2A2638, (float) (lane * 0.45));
+                c = mixc(c, 0x040306, (float) (smooth(0.55, 0.72, fbm(x * 5, y * 5, z * 5 + 4, 4)) * lane * 0.7));
+                return addc(c, scalec(stars(x, y, z, 240, 0.991), 0.75));
+            }
+            case "emerald" -> {   // emerald night: a green-tinted night, a jade nebula, stars like dew
+                int c = y >= 0 ? mixc(0x0E2A22, 0x030A08, (float) Math.pow(up, 0.6)) : mixc(0x0E2A22, 0x030806, (float) down);
+                double n = fbm(x * 2 + 1, y * 2, z * 2, 6), cl = smooth(0.5, 0.8, n);
+                c = mixc(c, mixc(0x1E6A4A, 0x7AE8B0, (float) smooth(0.6, 0.85, n)), (float) (cl * 0.6));
+                return addc(c, stars(x, y, z, 260, 0.982));
+            }
+            case "mars" -> {   // martian: a butterscotch day sky that turns cold blue around the small sun
+                int c = y >= 0 ? mixc(0xD8A070, 0x8A5A3A, (float) Math.pow(up, 0.7)) : mixc(0xC08A5A, 0x4A2A1A, (float) down);
+                double sun = Math.max(0, x * 0.4 + y * 0.32 + z * -0.86);
+                c = mixc(c, 0x9AB8D8, (float) (Math.pow(sun, 12) * 0.75));
+                c = mixc(c, 0xFFFFFF, (float) Math.pow(sun, 900));
+                c = mixc(c, 0xF0C090, (float) (smooth(0.2, 0.0, up) * 0.45 * (y >= 0 ? 1 : 0)));
+                if (y > 0.02) { double k = 1 / (y + 0.1), n = fbm(x * k * 0.4, z * k * 1.5, 3.9, 5); c = mixc(c, 0xB87A50, (float) (smooth(0.55, 0.78, n) * smooth(0.02, 0.3, y) * 0.4)); }
+                return c;
+            }
+            case "frost" -> {   // frost night: ice-blue starlight, a cold milky way and a pale glow along the horizon
+                int c = y >= 0 ? mixc(0x2A4A6A, 0x081424, (float) Math.pow(up, 0.5)) : mixc(0x2A4058, 0x0A1018, (float) down);
+                c = mixc(c, 0x8AB8D8, (float) (smooth(0.18, 0, up) * 0.4 * (y >= 0 ? 1 : 0)));
+                double d = x * 0.5 + y * 0.62 + z * 0.6, band = Math.exp(-d * d * 18) * (0.4 + 0.8 * fbm(x * 5, y * 5, z * 5, 5));
+                c = mixc(c, 0xA8C8E8, (float) Math.min(0.45, band * 0.5));
+                int st = stars(x, y, z, 240, 0.982 - band * 0.012);
+                return addc(c, addc(st, scalec(st, 0.3)));
+            }
+            case "solstice" -> {   // midnight sun: the sun skimming the horizon at night, pink-gold light under a deep blue
+                int c = y < 0 ? mixc(0xE8A890, 0x2A2440, (float) down) : up < 0.08 ? mixc(0xFFC8A0, 0xE8A0B8, (float) (up / 0.08)) : up < 0.4 ? mixc(0xE8A0B8, 0x4A5A9A, (float) ((up - 0.08) / 0.32)) : mixc(0x4A5A9A, 0x161C3A, (float) ((up - 0.4) / 0.6));
+                double sun = Math.max(0, x * 0.45 + y * 0.03 + z * -0.89);
+                c = mixc(c, 0xFFF0C8, (float) (Math.pow(sun, 500) + Math.pow(sun, 20) * 0.5));
+                if (y > 0.35) c = addc(c, scalec(stars(x, y, z, 240, 0.992), smooth(0.35, 0.8, y)));
+                return c;
+            }
+            case "sakura" -> {   // sakura dusk: soft pink fading to dusky blue, blossom-pink clouds glowing low
+                int c = y < 0 ? mixc(0xF0C8D4, 0x4A3A4E, (float) down) : up < 0.25 ? mixc(0xFFD4E2, 0xD8A8D0, (float) (up / 0.25)) : mixc(0xD8A8D0, 0x4A4E88, (float) Math.min(1, (up - 0.25) / 0.75));
+                if (y > 0.02) { double k = 1 / (y + 0.07), px = x * k, pz = z * k, n = fbm(px * 0.8, pz * 0.8, 9.1, 5), d = fbm(px * 3, pz * 3, 4.6, 3);
+                    c = mixc(c, mixc(0xFFE8F0, 0xF2A0C0, (float) Math.min(1, Math.max(0, (0.62 - d) * 1.5))), (float) (smooth(0.54, 0.76, n) * smooth(0.02, 0.22, y) * (1 - smooth(0.5, 0.85, y)) * 0.85)); }
+                return c;
+            }
+            case "silentnight" -> {   // silent night: deep winter blue, one bright four-pointed star, snow clouds low, a warm glow from far-off homes
+                int c = y < 0 ? mixc(0x2A3550, 0x0A0E18, (float) down) : up < 0.12 ? mixc(0x3A4A72, 0x1E2A4E, (float) (up / 0.12)) : mixc(0x1E2A4E, 0x070B18, (float) Math.min(1, (up - 0.12) / 0.88));
+                c = mixc(c, 0xE8B890, (float) (smooth(0.08, 0, up) * 0.35 * (y >= 0 ? 1 : 0)));
+                c = addc(c, stars(x, y, z, 260, 0.986));
+                double sx = 0.42, sy = 0.5, sz = -0.76, l = Math.sqrt(sx * sx + sy * sy + sz * sz), a = Math.acos(Math.max(-1, Math.min(1, (x * sx + y * sy + z * sz) / l)));
+                double ex = -sz, ez = sx, el = Math.hypot(ex, ez), hx = (x * ex + z * ez) / el, hy = y - sy / l * ((x * sx + y * sy + z * sz) / l);
+                double rays = (Math.exp(-Math.abs(hx) * 220) * Math.exp(-Math.abs(hy) * 14) + Math.exp(-Math.abs(hy) * 220) * Math.exp(-Math.abs(hx) * 14)) * (a < 0.35 ? 1 : 0);
+                c = addc(c, scalec(0xFFF4DC, Math.exp(-a * 40) + rays * 0.9));
+                c = addc(c, scalec(0x8AA8E0, Math.exp(-a * 7) * 0.35));
+                if (y > 0.0) { double k = 1 / (y + 0.1), n = fbm(x * k * 0.6, z * k * 0.6, 12.5, 5);
+                    c = mixc(c, 0x5A6888, (float) (smooth(0.48, 0.7, n) * (1 - smooth(0.05, 0.3, y)) * 0.8)); }
+                return c;
+            }
+            default -> { return -1; }
+        }
+    }
+    /** Orbit's sun: a soft white-gold disc in a warm halo (the game draws it additive, so black is clear). */
+    static BufferedImage sunTex() {
+        int S = 128; BufferedImage o = new BufferedImage(S, S, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
+            double dx = (x + 0.5) / S * 2 - 1, dy = (y + 0.5) / S * 2 - 1, r = Math.hypot(dx, dy);
+            double disc = smooth(0.42, 0.38, r), halo = Math.exp(-Math.max(0, r - 0.38) * 6) * (1 - smooth(0.85, 1.0, r));
+            int col = mixc(scalec(0xFFC877, halo * 0.75), 0xFFF8EC, (float) disc);
+            o.setRGB(x, y, 0xFF000000 | col);
+        }
+        return o;
+    }
+    /** Orbit's moon for one phase (0 full ... 4 new ... 7): a cratered grey sphere lit from the side by the phase. */
+    static BufferedImage moonTex(int phase) {
+        int S = 128; BufferedImage o = new BufferedImage(S, S, BufferedImage.TYPE_INT_ARGB);
+        double ang = phase / 8.0 * Math.PI * 2, lx = -Math.sin(ang), lz = Math.cos(ang);   // waning: lit from the right, waxing: the left
+        for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
+            double dx = (x + 0.5) / S * 2 - 1, dy = (y + 0.5) / S * 2 - 1, r = Math.hypot(dx, dy) / 0.62;
+            int col = 0;
+            if (r < 1.03) {
+                double nz = Math.sqrt(Math.max(0, 1 - Math.min(1, r) * Math.min(1, r))), nx = dx / 0.62, ny = dy / 0.62;
+                double lit = smooth(-0.08, 0.12, nx * lx + nz * lz);
+                double maria = smooth(0.48, 0.62, fbm(nx * 2.2 + 3, ny * 2.2, 1.1, 4)), crater = smooth(0.66, 0.74, fbm(nx * 7, ny * 7, 4.4, 3));
+                double tone = 0.95 - maria * 0.18 - crater * 0.08;
+                double edge = smooth(1.03, 0.97, r);
+                col = scalec(mixc(0xD9DDE6, 0xF4F1EA, (float) nz), (0.06 + lit * tone) * edge);
+            }
+            o.setRGB(x, y, 0xFF000000 | col);
+        }
+        return o;
     }
     /** Pinpoint stars: one candidate per cell of a direction grid, kept when its hash beats the threshold. */
     private static int stars(double x, double y, double z, double scale, double keep) {

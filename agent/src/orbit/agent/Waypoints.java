@@ -16,7 +16,9 @@ import java.util.Map;
  * the screen edge with an arrow when off screen, merge into one "N waypoints" label when they overlap (clumps; look at
  * a clump to fan it out), and grow when you zoom. Waypoints live in groups (folders) you can hide or collapse, can be
  * locked (survive "Delete unlocked"), and can be block waypoints: blocks marked with M, saved and named. A Death
- * waypoint drops where you die. Overworld/Nether waypoints mirror at x/8 or x*8.
+ * waypoint drops where you die (numbered, the last N kept, older ones greyed). Overworld/Nether waypoints mirror at
+ * x/8 or x*8. Block waypoints draw as an outline, a fill or both, optionally through walls (own see-through layers).
+ * Backups (config/orbit/waypoint-backups, 10 kept, one automatic per session) and a Xaero's Minimap import.
  *
  * Also two QoL toggles: Toggle sneak (holds the sneak key until pressed again) and no sign editor popup (traps).
  *
@@ -56,6 +58,7 @@ public final class Waypoints {
     private static Group findGroup(String n) { for (Group g : groups) if (g.name.equals(n)) return g; return null; }
     private static Group group(String n) { Group g = findGroup(n); if (g == null) { g = new Group(n); groups.add(g); } return g; }
     private static boolean visible(Wp w) { Group g = findGroup(w.group); return !w.hidden && (g == null || !g.hidden); }
+    static boolean isDeath(Wp w) { return DEATHS.equals(w.group) && w.name.startsWith("Death") && !w.isBlock(); }
 
     private static Method getX, getY, getZ, eyeY, yaw, pitch, worldKey, keyValue, fov, optValue;
     private static java.lang.reflect.Field optionsField, worldField;
@@ -88,13 +91,42 @@ public final class Waypoints {
         return new double[] { vx.getDouble(p), vy.getDouble(p), vz.getDouble(p), (Float) camYaw.invoke(c), (Float) camPitch.invoke(c) };
     }
 
+    static double[] camera(Object player) throws Exception { init(player); return cam(); }
+    /** A world point on screen: { x, y, pixels per block at that depth }, or null when behind you. */
+    static float[] project(Object player, double x, double y, double z, int W, int H) throws Exception {
+        init(player);
+        double[] cm = cam();
+        double yw = Math.toRadians(cm[3]), pt = Math.toRadians(cm[4]);
+        double fx = -Math.sin(yw) * Math.cos(pt), fy = -Math.sin(pt), fz = Math.cos(yw) * Math.cos(pt);
+        double rx = -fz, rz = fx, rl = Math.hypot(rx, rz); rx /= rl; rz /= rl;
+        double ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;
+        double fovDeg = ((Number) optValue.invoke(fov.invoke(optionsField.get(Hud.client())))).doubleValue(), F = (H / 2.0) / Math.tan(Math.toRadians(fovDeg) / 2);
+        double dx = x - cm[0], dy = y - cm[1], dz = z - cm[2];
+        double cx = dx * rx + dz * rz, cy = dx * ux + dy * uy + dz * uz, cz = dx * fx + dy * fy + dz * fz;
+        if (cz < 0.2) return null;
+        return new float[] { (float) (W / 2.0 + cx / cz * F), (float) (H / 2.0 - cy / cz * F), (float) (F / cz) };
+    }
+
     // ------------------------------------------------------------------ outlines in the 3D world pass
     // Drawn with the game's own line pipeline (the one the block outline uses) from Fabric's world-render event, so the
     // frame is depth-correct and moves with the camera every frame: no tick-rate jitter, no bobbing drift, no HUD cache.
-    private static volatile List<double[]> outlines = new ArrayList<>();
-    private static volatile long outlinesAt;   // HUD hidden (F1, HUD off, module off): the list goes stale and stops drawing   // { bx, by, bz, rgb } from the last HUD frame
+    /** The blocks to draw this frame, flat { bx, by, bz, rgb, mode } per block. Filled by the HUD frame, read by the
+     *  next world pass; both run on the render thread, so one reused buffer (no per-frame lists or arrays). */
+    private static final class Out {
+        double[] d = new double[5 * 64];
+        int n;
+        void add(double x, double y, double z, int rgb, int mode) {
+            if ((n + 1) * 5 > d.length) d = java.util.Arrays.copyOf(d, d.length * 2);
+            int i = n++ * 5;
+            d[i] = x; d[i + 1] = y; d[i + 2] = z; d[i + 3] = rgb; d[i + 4] = mode;
+        }
+    }
+    static final int M_FILL = 1, M_EDGE = 2, M_TOP = 4, M_XRAY = 8;   // block draw modes
+    private static final Out outlines = new Out();
+    private static long outlinesAt;   // HUD hidden (F1, HUD off, module off): the list goes stale and stops drawing
+    private static float fillA = 0.3f, edgeA = 1f;   // block style opacities, read once per HUD frame
     private static boolean worldOk;
-    private static Method wMatrices, wConsumers, wState, linesLayer, getBuffer, drawLayer, cuboid, drawOutline, window, lineScale;
+    private static Method wMatrices, wConsumers, wState, linesLayer, getBuffer, window, lineScale;
     private static java.lang.reflect.Field stateCam, camVec;
     private static void worldHook(ClassLoader cl) {
         try {
@@ -105,10 +137,7 @@ public final class Waypoints {
             Class<?> layer = Class.forName("net.minecraft.class_1921", false, cl), vcp = Class.forName("net.minecraft.class_4597", false, cl);
             linesLayer = Class.forName("net.minecraft.class_12249", false, cl).getMethod("method_76015");
             getBuffer = vcp.getMethod("method_73477", layer);
-            drawLayer = Class.forName("net.minecraft.class_4597$class_4598", false, cl).getMethod("method_22994", layer);
-            cuboid = Class.forName("net.minecraft.class_259", false, cl).getMethod("method_1081", double.class, double.class, double.class, double.class, double.class, double.class);
-            drawOutline = Class.forName("net.minecraft.class_9974", false, cl).getMethod("method_62296", Class.forName("net.minecraft.class_4587", false, cl),
-                    Class.forName("net.minecraft.class_4588", false, cl), Class.forName("net.minecraft.class_265", false, cl), double.class, double.class, double.class, int.class, float.class);
+            // (drawOutline / cuboid lookups removed: the rims are written directly, see box())
             window = Hud.client().getClass().getMethod("method_22683");
             lineScale = Class.forName("net.minecraft.class_1041", false, cl).getMethod("method_75291");
             Class<?> ev = Class.forName("net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents", true, cl);
@@ -127,36 +156,173 @@ public final class Waypoints {
         } catch (Throwable t) { System.out.println("[Orbit] waypoint world outlines off, drawing on the HUD: " + t); }
     }
     private static boolean worldFailed, worldLogged;
+    private static final boolean PROFILE = Boolean.getBoolean("orbit.profile");
+    private static long worldN;
+    private static final java.util.HashMap<Long, Rim> rims = new java.util.HashMap<>();   // render thread only
     private static void world(Object ctx) {
-        List<double[]> list = outlines;
-        if (!worldLogged) { worldLogged = true; System.out.println("[Orbit] waypoint world pass live (" + list.size() + ")"); }
-        if (list.isEmpty() || worldFailed || System.nanoTime() - outlinesAt > 250_000_000L) return;
+        Out list = outlines;
+        if (!worldLogged) { worldLogged = true; System.out.println("[Orbit] waypoint world pass live (" + list.n + ")"); }
+        if (list.n == 0 || worldFailed || System.nanoTime() - outlinesAt > 250_000_000L || Director.lite()) return;   // Competitive fight: no block outlines
         try {
-            Object ms = wMatrices.invoke(ctx), vcp = wConsumers.invoke(ctx), layer = linesLayer.invoke(null);
-            Object c = camVec.get(stateCam.get(wState.invoke(ctx)));
+            if (hCtxMs == null) worldHandles(ctx);
+            Object ms = (Object) hCtxMs.invokeExact(ctx), vcp = (Object) hCtxVcp.invokeExact(ctx);
+            Object c = camVec.get(stateCam.get((Object) hCtxState.invokeExact(ctx)));
             double cx = vx.getDouble(c), cy = vy.getDouble(c), cz = vz.getDouble(c);
             float lw = (Float) lineScale.invoke(window.invoke(Hud.client()));
-            Object buf = getBuffer.invoke(vcp, layer);
-            for (double[] t : list) {
-                double[] o = shape(t[0], t[1], t[2]);
-                if (o == null) o = new double[] { 0, 0, 0, 1, 1, 1 };
-                // A sliver at the top of the block's real shape: its two rims sit a hair apart and read as one frame.
-                Object top = cuboid.invoke(null, o[0], o[4] + 0.002, o[2], o[3], o[4] + 0.004, o[5]);
-                int rgb = bright((int) t[3]);
-                drawOutline.invoke(null, ms, buf, top, t[0] - cx, t[1] - cy, t[2] - cz, 0x40000000 | rgb, lw * 6f);   // soft halo
-                drawOutline.invoke(null, ms, buf, top, t[0] - cx, t[1] - cy, t[2] - cz, 0xFF000000 | rgb, lw * 2.5f);
+            Object entry = (Object) hPeek.invokeExact(ms);
+            if (PROFILE && worldN++ % 20000 == 0) System.out.println("[Orbit] waypoint outlines this frame: " + list.n);
+            int need = 0;   // bits: 1 fill, 2 see-through fill, 4 frame, 8 see-through frame
+            for (int i = 0; i < list.n; i++) {
+                int m = (int) list.d[i * 5 + 4], x = (m & M_XRAY) != 0 ? 1 : 0;
+                if ((m & M_FILL) != 0) need |= 1 << x;
+                if ((m & (M_EDGE | M_TOP)) != 0) need |= 4 << x;
             }
+            // One layer at a time: asking the buffer source for another layer can flush the one before. Fills first
+            // (under the frame), then the frames.
+            if ((need & 1) != 0 && quadsLayer != null) pass(getBuffer.invoke(vcp, quadsLayer), list, entry, cx, cy, cz, lw, true, false);
+            if ((need & 2) != 0 && quadsLayer != null) pass(getBuffer.invoke(vcp, quadsXray != null ? quadsXray : quadsLayer), list, entry, cx, cy, cz, lw, true, true);
+            if ((need & 4) != 0) pass(getBuffer.invoke(vcp, linesLayerObj), list, entry, cx, cy, cz, lw, false, false);
+            if ((need & 8) != 0) pass(getBuffer.invoke(vcp, linesXray != null ? linesXray : linesLayerObj), list, entry, cx, cy, cz, lw, false, true);
         } catch (Throwable t) {
             worldFailed = true; worldOk = false;
             System.out.println("[Orbit] waypoint world outlines error, drawing on the HUD: " + t);
         }
     }
+    /** One layer's worth: fills (quads) or frames (lines), for the see-through blocks or the depth-tested ones. */
+    private static void pass(Object buf, Out list, Object entry, double cx, double cy, double cz, float lw, boolean fills, boolean xray) throws Throwable {
+        long now = System.nanoTime();
+        for (int i = 0; i < list.n; i++) {
+            double[] d = list.d;
+            int b = i * 5, mode = (int) d[b + 4];
+            if (((mode & M_XRAY) != 0) != xray) continue;
+            if (fills ? (mode & M_FILL) == 0 : (mode & (M_EDGE | M_TOP)) == 0) continue;
+            Rim e = rim(d[b], d[b + 1], d[b + 2], (int) d[b + 3], now);
+            float ox = (float) (d[b] - cx), oy = (float) (d[b + 1] - cy), oz = (float) (d[b + 2] - cz);
+            if (fills) { quads(buf, entry, e.box, ox, oy, oz, (Math.round(255 * fillA) << 24) | e.rgb); continue; }
+            float[] bx = (mode & M_TOP) != 0 ? e.top : e.box;
+            float a = (mode & M_TOP) != 0 ? 1 : edgeA;
+            box(buf, entry, bx, ox, oy, oz, (Math.round(0x40 * a) << 24) | e.rgb, lw * 6f);   // soft halo
+            box(buf, entry, bx, ox, oy, oz, (Math.round(0xFF * a) << 24) | e.rgb, lw * 2.5f);
+        }
+    }
+    /** The block's shape, rims and colour only change when the block does: kept 1 s per spot. */
+    private static Rim rim(double x, double y, double z, int color, long now) {
+        long key = posKey((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
+        Rim e = rims.get(key);
+        if (e != null && now - e.at <= 1_000_000_000L && e.color == color) return e;
+        double[] o = shapeC((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
+        if (o == null) o = FULL;
+        float g = 0.002f;   // a hair outside the block so frame and fill never z-fight with its faces
+        // top: a sliver at the top of the real shape; its two rims sit a hair apart and read as one frame
+        e = new Rim(new float[] { (float) o[0] - g, (float) o[1] - g, (float) o[2] - g, (float) o[3] + g, (float) o[4] + g, (float) o[5] + g },
+                new float[] { (float) o[0], (float) (o[4] + 0.002), (float) o[2], (float) o[3], (float) (o[4] + 0.004), (float) o[5] }, bright(color), now, color);
+        if (rims.size() > 256) rims.clear();
+        rims.put(key, e);
+        return e;
+    }
+    private static final double[] FULL = { 0, 0, 0, 1, 1, 1 };
+    static long posKey(int x, int y, int z) { return ((long) x & 0x3FFFFFF) << 38 | ((long) z & 0x3FFFFFF) << 12 | ((long) y & 0xFFF); }
+    private record Rim(float[] box, float[] top, int rgb, long at, int color) {}
+    /** A cuboid's six faces as quads (position + colour), culling off in the layer so winding doesn't matter. */
+    private static void quads(Object buf, Object entry, float[] b, float ox, float oy, float oz, int argb) throws Throwable {
+        float x0 = b[0] + ox, y0 = b[1] + oy, z0 = b[2] + oz, x1 = b[3] + ox, y1 = b[4] + oy, z1 = b[5] + oz;
+        quad(buf, entry, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, argb);   // bottom
+        quad(buf, entry, x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0, argb);   // top
+        quad(buf, entry, x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0, argb);   // north
+        quad(buf, entry, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, argb);   // south
+        quad(buf, entry, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, argb);   // west
+        quad(buf, entry, x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1, argb);   // east
+    }
+    private static void quad(Object buf, Object e, float ax, float ay, float az, float bx, float by, float bz, float cx, float cy, float cz, float dx, float dy, float dz, int argb) throws Throwable {
+        Object v = (Object) hV.invokeExact(buf, e, ax, ay, az); v = (Object) hC.invokeExact(v, argb);
+        v = (Object) hV.invokeExact(buf, e, bx, by, bz); v = (Object) hC.invokeExact(v, argb);
+        v = (Object) hV.invokeExact(buf, e, cx, cy, cz); v = (Object) hC.invokeExact(v, argb);
+        v = (Object) hV.invokeExact(buf, e, dx, dy, dz); v = (Object) hC.invokeExact(v, argb);
+    }
+    // A cuboid's 12 edges written straight into the line buffer, exactly as VertexRendering.drawOutline does
+    // (vertex, colour, normal along the edge, line width). drawOutline walked the VoxelShape's edges through
+    // AxisCycle lambdas on every call, which was most of Orbit's world cost (profile 2026-12-08).
+    private static void box(Object buf, Object entry, float[] b, float ox, float oy, float oz, int argb, float width) throws Throwable {
+        float x0 = b[0] + ox, y0 = b[1] + oy, z0 = b[2] + oz, x1 = b[3] + ox, y1 = b[4] + oy, z1 = b[5] + oz;
+        for (int k = 0; k < 4; k++) {
+            float y = (k & 1) == 0 ? y0 : y1, z = (k & 2) == 0 ? z0 : z1, x = (k & 1) == 0 ? x0 : x1;
+            edge(buf, entry, x0, y, z, x1, y, z, 1, 0, 0, argb, width);   // along x
+            edge(buf, entry, x, y0, z, x, y1, z, 0, 1, 0, argb, width);   // along y
+            float x2 = (k & 2) == 0 ? x0 : x1, y2 = (k & 1) == 0 ? y0 : y1;
+            edge(buf, entry, x2, y2, z0, x2, y2, z1, 0, 0, 1, argb, width);   // along z
+        }
+    }
+    private static void edge(Object buf, Object entry, float ax, float ay, float az, float bx, float by, float bz, float nx, float ny, float nz, int argb, float w) throws Throwable {
+        Object v = (Object) hV.invokeExact(buf, entry, ax, ay, az); v = (Object) hC.invokeExact(v, argb); v = (Object) hN.invokeExact(v, entry, nx, ny, nz); v = (Object) hW.invokeExact(v, w);
+        v = (Object) hV.invokeExact(buf, entry, bx, by, bz); v = (Object) hC.invokeExact(v, argb); v = (Object) hN.invokeExact(v, entry, nx, ny, nz); v = (Object) hW.invokeExact(v, w);
+    }
+    private static java.lang.invoke.MethodHandle hCtxMs, hCtxVcp, hCtxState, hPeek, hV, hC, hN, hW;
+    private static Object linesLayerObj;
+    private static void worldHandles(Object ctx) throws Exception {
+        java.lang.invoke.MethodHandles.Lookup lk = java.lang.invoke.MethodHandles.publicLookup();
+        java.lang.invoke.MethodType oo = java.lang.invoke.MethodType.methodType(Object.class, Object.class);
+        ClassLoader cl = ctx.getClass().getClassLoader();
+        Class<?> vcc = Class.forName("net.minecraft.class_4588", false, cl), ent = Class.forName("net.minecraft.class_4587$class_4665", false, cl);
+        hCtxMs = lk.unreflect(wMatrices).asType(oo); hCtxVcp = lk.unreflect(wConsumers).asType(oo); hCtxState = lk.unreflect(wState).asType(oo);
+        hPeek = lk.unreflect(Class.forName("net.minecraft.class_4587", false, cl).getMethod("method_23760")).asType(oo);
+        hV = lk.unreflect(vcc.getMethod("method_56824", ent, float.class, float.class, float.class)).asType(oo.appendParameterTypes(Object.class, float.class, float.class, float.class));
+        hC = lk.unreflect(vcc.getMethod("method_39415", int.class)).asType(oo.appendParameterTypes(int.class));
+        hN = lk.unreflect(vcc.getMethod("method_60831", ent, float.class, float.class, float.class)).asType(oo.appendParameterTypes(Object.class, float.class, float.class, float.class));   // normal(entry, x, y, z): what normal(entry, Vector3f) calls
+        hW = lk.unreflect(vcc.getMethod("method_75298", float.class)).asType(oo.appendParameterTypes(float.class));
+        linesLayerObj = linesLayer.invoke(null);
+        Class<?> layers = Class.forName("net.minecraft.class_12249", false, cl);
+        try { quadsLayer = layers.getMethod("method_76023").invoke(null); }   // debug_quads: position + colour quads, translucent, no cull
+        catch (Throwable t) { System.out.println("[Orbit] waypoint block fill off: " + t); }
+        // Through walls: the same two pipelines with the depth test off. Built once, the way the game builds its own
+        // (RenderPipeline.builder(snippet) -> RenderSetup -> RenderLayer). If any step fails, blocks stay depth-tested.
+        try {
+            Class<?> rp = Class.forName("com.mojang.blaze3d.pipeline.RenderPipeline", false, cl), sn = Class.forName("com.mojang.blaze3d.pipeline.RenderPipeline$Snippet", false, cl);
+            Class<?> bld = Class.forName("com.mojang.blaze3d.pipeline.RenderPipeline$Builder", false, cl), dtf = Class.forName("com.mojang.blaze3d.platform.DepthTestFunction", false, cl);
+            Class<?> pipes = Class.forName("net.minecraft.class_10799", false, cl), setup = Class.forName("net.minecraft.class_12247", false, cl), sb = Class.forName("net.minecraft.class_12247$class_12248", false, cl);
+            Class<?> layer = Class.forName("net.minecraft.class_1921", false, cl);
+            Object noDepth = dtf.getField("NO_DEPTH_TEST").get(null);
+            Method of = layer.getDeclaredMethod("method_75940", String.class, setup);
+            of.setAccessible(true);
+            Object[] made = new Object[2];
+            String[] snip = { "field_56860", "field_56859" };   // debug (position colour quads), lines
+            for (int k = 0; k < 2; k++) {
+                java.lang.reflect.Field f = pipes.getDeclaredField(snip[k]);
+                f.setAccessible(true);
+                Object arr = java.lang.reflect.Array.newInstance(sn, 1);
+                java.lang.reflect.Array.set(arr, 0, f.get(null));
+                Object b = rp.getMethod("builder", arr.getClass()).invoke(null, arr);
+                b = bld.getMethod("withLocation", String.class).invoke(b, k == 0 ? "pipeline/orbit_waypoint_fill_see_through" : "pipeline/orbit_waypoint_lines_see_through");
+                b = bld.getMethod("withCull", boolean.class).invoke(b, false);
+                b = bld.getMethod("withDepthTestFunction", dtf).invoke(b, noDepth);
+                b = bld.getMethod("withDepthWrite", boolean.class).invoke(b, false);
+                Object pipe = bld.getMethod("build").invoke(b);
+                Object s = setup.getMethod("method_75927", rp).invoke(null, pipe);
+                if (k == 0) s = sb.getMethod("method_75937").invoke(s);   // sorted like debug_quads
+                else {   // the lines layer's own extras (layering + output target), as the game sets them
+                    s = sb.getMethod("method_75930", Class.forName("net.minecraft.class_12245", false, cl)).invoke(s, Class.forName("net.minecraft.class_12245", false, cl).getField("field_63976").get(null));
+                    s = sb.getMethod("method_75931", Class.forName("net.minecraft.class_12246", false, cl)).invoke(s, Class.forName("net.minecraft.class_12246", false, cl).getField("field_63983").get(null));
+                }
+                s = sb.getMethod("method_75938").invoke(s);
+                made[k] = of.invoke(null, k == 0 ? "orbit_waypoint_fill_see_through" : "orbit_waypoint_lines_see_through", s);
+            }
+            quadsXray = made[0]; linesXray = made[1];
+        } catch (Throwable t) { System.out.println("[Orbit] waypoint see-through blocks off: " + t); }
+    }
+    private static Object quadsLayer, quadsXray, linesXray;
     private static double px(Object p) throws Exception { return (Double) getX.invoke(p); }
     private static double py(Object p) throws Exception { return (Double) getY.invoke(p); }
     private static double pz(Object p) throws Exception { return (Double) getZ.invoke(p); }
 
     /** "server|dimension": waypoints only show where they were made. */
-    private static String place(Object player) {
+    private static String placeMemo; private static Object placeWorld; private static long placeAt;
+    private static String place(Object player) {   // asked every frame: the same world gives the same place, re-read twice a second
+        Object w = null; try { w = worldField.get(Hud.client()); } catch (Throwable ignored) {}
+        long now = System.currentTimeMillis();
+        if (placeMemo != null && w == placeWorld && now - placeAt < 500) return placeMemo;
+        placeWorld = w; placeAt = now;
+        return placeMemo = place0(player);
+    }
+    private static String place0(Object player) {
         String dim = "?";
         try { dim = String.valueOf(keyValue.invoke(worldKey.invoke(worldField.get(Hud.client())))); } catch (Throwable ignored) {}
         String server = Fight.ready ? Fight.server() : "";
@@ -172,7 +338,16 @@ public final class Waypoints {
         return new Shown(w, sx / n + 0.5, sy / n, sz / n + 0.5, false);
     }
     /** Waypoints to show here: this place's, plus (when on) the paired Overworld/Nether ones at x/8 or x*8, marked. */
+    // Asked 1-2 times a frame; the answer only changes with the place, the list or a setting: kept 250 ms.
+    private static List<Shown> shownMemo; private static String shownHere; private static int shownSize, shownVer; private static long shownAt;
     private static List<Shown> shownHere(String here) {
+        long now = System.nanoTime();
+        if (shownMemo != null && here.equals(shownHere) && all.size() == shownSize && Hud.version == shownVer && now - shownAt < 250_000_000L) return shownMemo;
+        List<Shown> r = shownHere0(here);
+        shownMemo = r; shownHere = here; shownSize = all.size(); shownVer = Hud.version; shownAt = now;
+        return r;
+    }
+    private static List<Shown> shownHere0(String here) {
         List<Shown> out = new ArrayList<>();
         boolean mirror = opt("mirror", true);
         int bar = here.lastIndexOf('|');
@@ -181,7 +356,7 @@ public final class Waypoints {
         double k = dim.endsWith("the_nether") ? 1 / 8.0 : 8.0;
         for (Wp w : all) {
             if (w.place.equals(here)) out.add(at(w));
-            else if (mirror && pair != null && w.place.equals(pair) && !w.name.equals("Death") && !w.isBlock()) out.add(new Shown(w, Math.floor(w.x * k) + 0.5, w.y, Math.floor(w.z * k) + 0.5, true));
+            else if (mirror && pair != null && w.place.equals(pair) && !isDeath(w) && !w.isBlock()) out.add(new Shown(w, Math.floor(w.x * k) + 0.5, w.y, Math.floor(w.z * k) + 0.5, true));
         }
         return out;
     }
@@ -231,7 +406,16 @@ public final class Waypoints {
     private static boolean loadFailed, groupsFailed;
     private static final List<String> skipped = new ArrayList<>();
     private static String clean(String s) { return s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' '); }
-    private static void save() {
+    private static boolean autoBacked;
+    /** Writes both files (temp file + atomic replace). False when anything wasn't written. */
+    private static boolean save() {
+        // once a session, before the first write; if that backup fails, this save leaves the files alone (retried next save)
+        if (!autoBacked && !loadFailed) {
+            if (!Files.exists(FILE) && !Files.exists(GFILE)) autoBacked = true;
+            else if (backup("auto") != null) autoBacked = true;
+            else { System.out.println("[Orbit] waypoints not saved: the session backup failed, files left untouched"); return false; }
+        }
+        boolean ok = !loadFailed && !groupsFailed;
         if (!loadFailed) try {
             StringBuilder b = new StringBuilder();
             for (String l : skipped) b.append(l).append('\n');
@@ -242,15 +426,306 @@ public final class Waypoints {
                 else b.append('-');
                 b.append('\n');
             }
-            Files.createDirectories(FILE.getParent());
-            Files.writeString(FILE, b, StandardCharsets.UTF_8);
-        } catch (Exception e) { System.out.println("[Orbit] waypoints not saved: " + e); }
+            writeAtomic(FILE, b.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) { ok = false; System.out.println("[Orbit] waypoints not saved: " + e); }
         if (!groupsFailed) try {
             StringBuilder b = new StringBuilder();
             for (Group g : groups) b.append(clean(g.name)).append('\t').append(g.hidden ? 1 : 0).append('\t').append(g.collapsed ? 1 : 0).append('\n');
-            Files.createDirectories(GFILE.getParent());
-            Files.writeString(GFILE, b, StandardCharsets.UTF_8);
-        } catch (Exception e) { System.out.println("[Orbit] waypoint groups not saved: " + e); }
+            writeAtomic(GFILE, b.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) { ok = false; System.out.println("[Orbit] waypoint groups not saved: " + e); }
+        return ok;
+    }
+    /** Writes a sibling temp file, then swaps it in, so a crash mid-write never leaves half a file. */
+    static void writeAtomic(Path target, byte[] data) throws java.io.IOException {
+        if (target.getParent() != null) Files.createDirectories(target.getParent());
+        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.write(tmp, data);
+        try { Files.move(tmp, target, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+        catch (java.nio.file.AtomicMoveNotSupportedException e) { Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+        finally { Files.deleteIfExists(tmp); }
+    }
+
+    // ------------------------------------------------------------------ backups: config/orbit/waypoint-backups/<time>[-kind]/
+    static final Path BACKUPS = Path.of("config", "orbit", "waypoint-backups");
+    static final int KEEP_BACKUPS = 10;
+    /** Lists which files the backup held: "waypoints.txt=1" / "=0". Without it (old backups) a missing file means "unknown". */
+    static final String MANIFEST = "manifest.txt";
+    private static final java.nio.file.LinkOption NOLINK = java.nio.file.LinkOption.NOFOLLOW_LINKS;
+    /** Copies both files into a staging folder, writes the manifest, then renames it into place (so a listed backup is
+     *  always complete) and drops the oldest past 10. Null when there was nothing to copy or anything failed. */
+    static Path backup(String kind) {
+        boolean hw = Files.exists(FILE), hg = Files.exists(GFILE);
+        if (!hw && !hg) return null;
+        Path stage = null;
+        try {
+            String stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")) + (kind == null ? "" : "-" + kind);
+            Path dir = BACKUPS.resolve(stamp);
+            for (int i = 2; Files.exists(dir, NOLINK); i++) dir = BACKUPS.resolve(stamp + "-" + i);
+            Files.createDirectories(BACKUPS);
+            stage = Files.createTempDirectory(BACKUPS, ".staging-");
+            if (hw) Files.copy(FILE, stage.resolve(FILE.getFileName()));
+            if (hg) Files.copy(GFILE, stage.resolve(GFILE.getFileName()));
+            Files.writeString(stage.resolve(MANIFEST), FILE.getFileName() + "=" + (hw ? 1 : 0) + "\n" + GFILE.getFileName() + "=" + (hg ? 1 : 0) + "\n", StandardCharsets.UTF_8);
+            try { Files.move(stage, dir, java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
+            catch (java.nio.file.AtomicMoveNotSupportedException e) { Files.move(stage, dir); }
+            stage = null;
+            List<Path> old = backups();
+            for (int i = KEEP_BACKUPS; i < old.size(); i++) prune(old.get(i));
+            backupRows = null;
+            return dir;
+        } catch (Exception e) {
+            System.out.println("[Orbit] waypoint backup failed: " + e);
+            if (stage != null) prune(stage);
+            return null;
+        }
+    }
+    /** Removes one backup folder: never through a link, only our three files, each checked to sit inside the backup
+     *  root; the folder itself goes only if that left it empty. */
+    static boolean prune(Path dir) {
+        try {
+            if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, NOLINK)) return false;
+            Path root = BACKUPS.toRealPath(), real = dir.toRealPath();   // a junction pointing elsewhere resolves outside root
+            if (!real.getParent().equals(root)) return false;
+            for (String n : new String[] { FILE.getFileName().toString(), GFILE.getFileName().toString(), MANIFEST }) {
+                Path p = real.resolve(n);
+                if (!p.normalize().startsWith(root) || Files.isSymbolicLink(p) || !Files.isRegularFile(p, NOLINK)) continue;
+                Files.delete(p);
+            }
+            try (var s = Files.list(real)) { if (s.findAny().isPresent()) return false; }
+            Files.delete(real);
+            return true;
+        } catch (Exception e) { System.out.println("[Orbit] waypoint backup not pruned: " + dir + " " + e); return false; }
+    }
+    /** Backup folders, newest first (the names sort by time). Staging folders and links are skipped. */
+    static List<Path> backups() {
+        List<Path> r = new ArrayList<>();
+        if (!Files.isDirectory(BACKUPS, NOLINK)) return r;
+        try (var s = Files.list(BACKUPS)) {
+            s.filter(p -> !p.getFileName().toString().startsWith(".") && Files.isDirectory(p, NOLINK) && !Files.isSymbolicLink(p)
+                    && (Files.isRegularFile(p.resolve(MANIFEST), NOLINK) || Files.isRegularFile(p.resolve(FILE.getFileName()), NOLINK) || Files.isRegularFile(p.resolve(GFILE.getFileName()), NOLINK))).forEach(r::add);
+        }
+        catch (Exception e) { System.out.println("[Orbit] waypoint backups not listed: " + e); }
+        // by the time in the name, then (same second) by when the folder was made
+        Map<Path, Long> made = new HashMap<>();
+        for (Path p : r) try { made.put(p, Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes.class).creationTime().toMillis()); } catch (Exception e) { made.put(p, 0L); }
+        r.sort((a, b) -> {
+            String x = a.getFileName().toString(), y = b.getFileName().toString();
+            int c = y.substring(0, Math.min(19, y.length())).compareTo(x.substring(0, Math.min(19, x.length())));
+            return c != 0 ? c : Long.compare(made.get(b), made.get(a));
+        });
+        return r;
+    }
+    /** Puts a backup back: the current files are backed up first (so a restore can be undone), then everything reloads. */
+    static boolean restore(Path dir) {
+        Path[] target = { FILE, GFILE };
+        byte[][] want = new byte[2][], had = new byte[2][];
+        boolean[] remove = new boolean[2];
+        try {
+            if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, NOLINK)) return false;
+            // what the backup held: the manifest says; an old backup without one only restores the files it has
+            java.util.Properties man = null;
+            Path mf = dir.resolve(MANIFEST);
+            if (Files.isRegularFile(mf, NOLINK)) { man = new java.util.Properties(); try (var in = Files.newBufferedReader(mf, StandardCharsets.UTF_8)) { man.load(in); } }
+            // read first: the safety backup below can push this very folder out of the 10 kept
+            for (int i = 0; i < 2; i++) {
+                Path src = dir.resolve(target[i].getFileName());
+                boolean listed = man != null && "1".equals(man.getProperty(target[i].getFileName().toString()));
+                boolean absent = man != null && "0".equals(man.getProperty(target[i].getFileName().toString()));
+                if (Files.isRegularFile(src, NOLINK)) want[i] = Files.readAllBytes(src);
+                else if (listed) { System.out.println("[Orbit] waypoint restore refused: " + src + " is missing from the backup"); return false; }
+                else remove[i] = absent;   // only the manifest may say "there was no such file"
+            }
+            if (want[0] == null && want[1] == null) return false;
+            for (int i = 0; i < 2; i++) if (Files.exists(target[i])) had[i] = Files.readAllBytes(target[i]);
+            if ((had[0] != null || had[1] != null) && backup("before-restore") == null) {
+                System.out.println("[Orbit] waypoint restore refused: the safety backup of the current list failed");
+                return false;
+            }
+        } catch (Exception e) { System.out.println("[Orbit] waypoint restore failed, nothing changed: " + e); return false; }
+        // both files staged next to their targets, then swapped in together; any failure puts the old ones back
+        Path[] tmp = { FILE.resolveSibling(FILE.getFileName() + ".restore"), GFILE.resolveSibling(GFILE.getFileName() + ".restore") };
+        try {
+            Files.createDirectories(FILE.getParent());
+            for (int i = 0; i < 2; i++) if (want[i] != null) Files.write(tmp[i], want[i]);
+            for (int i = 0; i < 2; i++) {
+                if (want[i] != null) {
+                    try { Files.move(tmp[i], target[i], java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+                    catch (java.nio.file.AtomicMoveNotSupportedException e) { Files.move(tmp[i], target[i], java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+                } else if (remove[i]) Files.deleteIfExists(target[i]);
+                if (failNextSwap) { failNextSwap = false; throw new java.io.IOException("test: swap failed after " + target[i].getFileName()); }
+            }
+        } catch (Exception e) {
+            System.out.println("[Orbit] waypoint restore failed, rolling back: " + e);
+            boolean back = true;
+            for (int i = 0; i < 2; i++) try {
+                if (had[i] != null) writeAtomic(target[i], had[i]); else if (want[i] != null) Files.deleteIfExists(target[i]);
+            } catch (Exception r) { back = false; System.out.println("[Orbit] waypoint rollback failed for " + target[i] + ": " + r); }
+            if (!back) reload();   // whatever is on disk now is what the game shows
+            return false;
+        } finally { for (Path t : tmp) try { Files.deleteIfExists(t); } catch (Exception ignored) {} }
+        autoBacked = true;   // the pre-restore backup already covers this session
+        reload();
+        return true;
+    }
+    /** Test hook: fails the next restore swap, to exercise the rollback. */
+    static boolean failNextSwap;
+    private static void reload() {
+        all.clear(); groups.clear(); skipped.clear();
+        loaded = loadFailed = groupsFailed = false;
+        guide = null; aimed = null; edOpen = false; occl.clear(); shownMemo = null; orderSrc = null;
+        load();
+    }
+    /** "2026-12-12_14-03-22-auto" -> "12 Dec 2026, 14:03:22", and its kind. */
+    static String[] backupLabel(Path dir) {
+        String n = dir.getFileName().toString();
+        try {
+            java.time.LocalDateTime t = java.time.LocalDateTime.parse(n.substring(0, 19), java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"));
+            String rest = n.length() > 20 ? n.substring(20) : "";
+            String kind = rest.startsWith("auto") ? "Automatic" : rest.startsWith("before-restore") ? "Before a restore" : rest.startsWith("before-import") ? "Before an import" : "Manual";
+            return new String[] { t.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm:ss", Locale.ENGLISH)), kind };
+        } catch (RuntimeException e) { return new String[] { n, "Backup" }; }
+    }
+
+    // ------------------------------------------------------------------ import from Xaero's Minimap
+    /** Minecraft's 16 text colours, the indices Xaero saves. */
+    private static final int[] XAERO = { 0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA, 0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF };
+    /** Reads every <root>/<world>/<dim>/*.txt (Xaero's minimap waypoint files) into Orbit groups named after the Xaero
+     *  set. Duplicates (same place, block and name) are skipped. Returns { added, skipped }. */
+    static int MAX_FILES = 200, MAX_WAYPOINTS = 5000;   // not final: the offline checks lower them
+    static long MAX_BYTES = 8L << 20;
+    /** What a scan found: new waypoints, how many it already had, and whether a cap stopped it early. */
+    static final class Scan { final List<Wp> found = new ArrayList<>(); int dup; boolean capped; String error; }
+    /** Reads <root>/<world>/<dim>/*.txt (no links followed), up to the file, byte and waypoint caps. Safe off the client
+     *  thread: touches nothing but its arguments. `have` = dupKeys of the waypoints already there (a copy). */
+    static Scan scanXaero(Path root, java.util.Set<String> have) {
+        Scan r = new Scan();
+        try {
+            if (!Files.isDirectory(root, NOLINK)) return r;
+            List<Path> files = new ArrayList<>();
+            try (var s = Files.walk(root, 3)) {
+                s.filter(p -> Files.isRegularFile(p, NOLINK) && p.getFileName().toString().endsWith(".txt") && root.relativize(p).getNameCount() == 3).sorted().forEach(files::add);
+            }
+            if (files.size() > MAX_FILES) { r.capped = true; files = files.subList(0, MAX_FILES); }
+            long bytes = 0;
+            outer:
+            for (Path f : files) {
+                String place = xaeroPlace(f.getParent().getParent().getFileName().toString(), f.getParent().getFileName().toString());
+                if (place == null) continue;
+                long size = Files.size(f);
+                if (bytes + size > MAX_BYTES) { r.capped = true; break; }
+                bytes += size;
+                for (String l : Files.readAllLines(f, StandardCharsets.UTF_8)) {
+                    Wp w = xaeroLine(place, l);
+                    if (w == null) continue;
+                    if (!have.add(dupKey(w))) { r.dup++; continue; }
+                    if (r.found.size() >= MAX_WAYPOINTS) { r.capped = true; break outer; }
+                    r.found.add(w);
+                }
+            }
+        } catch (Exception e) { r.error = String.valueOf(e.getMessage()); }
+        return r;
+    }
+    /** Client thread: adds a scan's waypoints (re-checking duplicates against the list as it is now) after a backup.
+     *  Returns { added, already here }, or null when the backup or the save failed (nothing kept in that case). */
+    static int[] commitImport(Scan s) {
+        load();
+        java.util.Set<String> have = new java.util.HashSet<>();
+        for (Wp w : all) have.add(dupKey(w));
+        List<Wp> add = new ArrayList<>();
+        int dup = s.dup;
+        for (Wp w : s.found) if (have.add(dupKey(w))) add.add(w); else dup++;
+        if (add.isEmpty()) return new int[] { 0, dup };
+        if ((Files.exists(FILE) || Files.exists(GFILE)) && backup("before-import") == null) return null;
+        int before = all.size();
+        List<Group> groupsBefore = new ArrayList<>(groups);
+        for (Wp w : add) { group(w.group); all.add(w); }
+        if (!save()) {   // not on disk: take them back out so the list matches the file
+            while (all.size() > before) all.remove(all.size() - 1);
+            groups.retainAll(groupsBefore);
+            return null;
+        }
+        return new int[] { add.size(), dup };
+    }
+    /** Both steps at once (the offline checks). */
+    static int[] importXaero(Path root) {
+        load();
+        java.util.Set<String> have = new java.util.HashSet<>();
+        for (Wp w : all) have.add(dupKey(w));
+        return commitImport(scanXaero(root, have));
+    }
+    private static String dupKey(Wp w) { return w.place + "|" + (int) Math.floor(w.x) + "," + (int) Math.floor(w.y) + "," + (int) Math.floor(w.z) + "|" + w.name.toLowerCase(Locale.ROOT); }
+    /** Xaero's folders -> Orbit's place: "Multiplayer_host[_port]" -> "host[:port]", any "Singleplayer_*" -> "local";
+     *  "dim%0" overworld, "dim%-1" nether, "dim%1" end, "dim%ns$path" -> "ns:path". */
+    static String xaeroPlace(String world, String dim) {
+        String server;
+        if (world.startsWith("Singleplayer_")) server = "local";
+        else if (world.startsWith("Multiplayer_")) server = world.substring(12).replaceFirst("_(\\d{1,5})$", ":$1");
+        else if (world.startsWith("Realms_")) server = world.substring(7);
+        else return null;
+        if (server.isEmpty() || !dim.startsWith("dim%")) return null;
+        String d = dim.substring(4);
+        String id = switch (d) {
+            case "0" -> "minecraft:overworld";
+            case "-1" -> "minecraft:the_nether";
+            case "1" -> "minecraft:the_end";
+            default -> d.contains("$") ? d.replace('$', ':') : null;
+        };
+        return id == null ? null : server + "|" + id;
+    }
+    /** One "waypoint:name:initials:x:y:z:color:disabled:type:set:..." line, or null for anything else. */
+    static Wp xaeroLine(String place, String line) {
+        if (!line.startsWith("waypoint:")) return null;
+        String[] p = line.split(":", -1);
+        if (p.length < 9) return null;
+        try {
+            int x = Integer.parseInt(p[3].trim()), z = Integer.parseInt(p[5].trim());
+            int y = "~".equals(p[4].trim()) ? 64 : Integer.parseInt(p[4].trim());   // "~": saved without a height
+            String name = p[1].replace("§§", ":").trim();
+            int type = p[8].isBlank() ? 0 : Integer.parseInt(p[8].trim());
+            if (name.startsWith("gui.xaero_deathpoint")) name = name.endsWith("_old") ? "Old death" : "Death";
+            if (name.isEmpty()) name = p[2].trim().isEmpty() ? "Xaero waypoint" : p[2].trim();
+            int ci = p[6].isBlank() ? 0 : Integer.parseInt(p[6].trim());
+            Wp w = new Wp(place, clean(name), x + 0.5, y, z + 0.5, XAERO[Math.floorMod(ci, 16)]);
+            w.hidden = "true".equalsIgnoreCase(p[7].trim());
+            String set = p.length > 9 ? p[9].replace("§§", ":").trim() : "";
+            w.group = set.isEmpty() || set.equals("gui.xaero_default") ? "Xaero" : clean("Xaero " + (set.startsWith("gui.xaero_") ? set.substring(10) : set));
+            if (type == 1 || type == 2) w.icon = I_SKULL;
+            return w;
+        } catch (RuntimeException e) { return null; }
+    }
+    private static volatile boolean importing;
+    private static volatile Scan importDone;   // set by the scan thread, committed by the client thread
+    /** The Import button: scan on a background thread; pollImport() commits on the next client frame. */
+    private static void xaeroImport() {
+        if (importing) { flash("Already importing Xaero waypoints…"); return; }
+        Path r0 = Path.of("xaero", "minimap");
+        Path root = Files.isDirectory(r0, NOLINK) ? r0 : Path.of("XaeroWaypoints");   // Xaero's older folder
+        if (!Files.isDirectory(root, NOLINK)) { flash("No Xaero's Minimap waypoints here (xaero/minimap)"); return; }
+        load();
+        java.util.Set<String> have = new java.util.HashSet<>();
+        for (Wp w : all) have.add(dupKey(w));
+        importing = true;
+        flash("Importing Xaero waypoints…");
+        Thread t = new Thread(() -> {
+            Scan s;
+            try { s = scanXaero(root, have); } catch (Throwable e) { s = new Scan(); s.error = String.valueOf(e); }
+            importDone = s;
+        }, "Orbit Xaero import");
+        t.setDaemon(true);
+        t.start();
+    }
+    /** Client thread, every frame (tick, HUD, screen): commits a finished scan. A volatile read when idle. */
+    static void pollImport() {
+        Scan s = importDone;
+        if (s == null) return;
+        importDone = null;
+        importing = false;
+        if (s.error != null) { flash("Xaero import failed: " + s.error); System.out.println("[Orbit] xaero import: " + s.error); return; }
+        int[] r = commitImport(s);
+        backupRows = null;
+        if (r == null) { flash("Xaero import not saved (backup or save failed)  ·  nothing changed"); return; }
+        flash(r[0] == 0 && r[1] == 0 ? "No Xaero waypoints found"
+                : "Imported " + r[0] + " Xaero waypoint" + (r[0] == 1 ? "" : "s") + (r[1] > 0 ? "  ·  " + r[1] + " already here" : "") + (s.capped ? "  ·  stopped at the size limit" : ""));
     }
 
     // ------------------------------------------------------------------ keys, death, quick add
@@ -285,6 +760,14 @@ public final class Waypoints {
             if (key == markKey()) { mark(player, (mods & 1) != 0); return true; }
             if (key == key()) { open(player); return true; }
             if (key == bind("createKey", 74)) { quickAdd(player); return true; }
+            if (key == bind("removeKey", 261) && aimed != null && System.currentTimeMillis() - aimedAt < 250) {   // only a marker drawn just now
+                Wp w = aimed;
+                if (w.locked) { flash(w.name + " is locked  ·  unlock it in the waypoint menu"); return true; }
+                all.remove(w); aimed = null;
+                if (guide != null && guide.w == w) guide = null;
+                save(); flash("Removed " + w.name);
+                return true;
+            }
             if (key == bind("hideKey", -1)) { boolean v = !opt("hideAll", false); set("hideAll", v); flash(v ? "Waypoints hidden" : "Waypoints shown"); return true; }
             if (key == bind("purgeKey", -1)) {
                 String here = place(player);
@@ -311,18 +794,37 @@ public final class Waypoints {
         flash("Deleted " + n + " unlocked waypoint" + (n == 1 ? "" : "s"));
     }
 
-    /** From Fight when you die: one Death waypoint per place, the newest (a locked one stays). */
+    /** From Fight when you die: a numbered Death waypoint; the last N per place are kept (locked ones always stay). */
     static void death(Object player) {
         try {
             if (!opt("death", true)) return;
             init(player); load();
-            String here = place(player);
-            all.removeIf(w -> w.place.equals(here) && w.name.equals("Death") && !w.locked);
-            Wp w = new Wp(here, "Death", px(player), py(player), pz(player), 0xFF3030);
-            w.icon = I_SKULL; w.group = DEATHS; group(DEATHS);
-            all.add(w);
+            addDeath(place(player), px(player), py(player), pz(player), Math.round(Hud.f("waypoints", "deathKeep", 3)));
             save();
         } catch (Throwable ignored) {}
+    }
+    static final int DEATH_NEW = 0xC9CED6, DEATH_OLD = 0x6F747E;   // soft grey, not red; older ones darker
+    /** "Death #N" (one past the highest here), older deaths greyed, then only the newest `keep` unlocked ones stay. */
+    static Wp addDeath(String here, double x, double y, double z, int keep) {
+        int max = 0;
+        for (Wp w : all) if (w.place.equals(here) && isDeath(w)) max = Math.max(max, deathNo(w.name));
+        for (Wp w : all) if (w.place.equals(here) && isDeath(w) && w.color == DEATH_NEW) w.color = DEATH_OLD;   // a colour you picked stays
+        Wp d = new Wp(here, "Death #" + (max + 1), x, y, z, DEATH_NEW);
+        d.icon = I_SKULL; d.group = DEATHS; group(DEATHS);
+        all.add(d);
+        int n = 0;
+        for (Wp w : all) if (w.place.equals(here) && isDeath(w) && !w.locked) n++;
+        for (int i = 0; i < all.size() && n > Math.max(1, keep); i++) {   // oldest first: the list keeps creation order
+            Wp w = all.get(i);
+            if (w.place.equals(here) && isDeath(w) && !w.locked) { all.remove(i--); n--; if (guide != null && guide.w == w) guide = null; }
+        }
+        return d;
+    }
+    /** "Death #7" -> 7, plain "Death" (older Orbit) -> 1. */
+    static int deathNo(String name) {
+        int h = name.lastIndexOf('#');
+        if (h < 0) return 1;
+        try { return Integer.parseInt(name.substring(h + 1).trim()); } catch (NumberFormatException e) { return 1; }
     }
 
     private static String flash;
@@ -383,18 +885,27 @@ public final class Waypoints {
     private static Object sneakKeyObj, lastSign;
     private static Method setPressedM, setScreenM;
     /** From Hud.render every frame. */
+    private static int tickVer = -1;
+    private static boolean tSneak, tNoSign;
+    private static long tickReadAt, pressedAt;
     static void tick() {
+        if (importDone != null) try { pollImport(); } catch (Throwable t) { System.out.println("[Orbit] xaero import commit: " + t); }
+        long now = System.nanoTime();
+        if (tickVer != Hud.version || now - tickReadAt > 1_000_000_000L) { tickVer = Hud.version; tickReadAt = now; tSneak = opt("sneak", true); tNoSign = opt("noSign", false); }
+        if (!tNoSign && !sneakHeld && !(tSneak && sneakOn)) return;   // the usual frame: nothing toggled, nothing to do
         try {
             Object mc = Hud.client();
             if (mc == null) return;
             Object screen = Refl.field(mc, "field_1755").get(mc);
-            boolean want = sneakOn && opt("sneak", true) && Refl.field(mc, "field_1687").get(mc) != null;
-            if (want || sneakHeld) {
+            boolean want = sneakOn && tSneak && screen == null && Refl.field(mc, "field_1687").get(mc) != null;
+            // Press/release only when the wanted state changes; while held, re-assert 4x a second (tapping the real
+            // sneak key releases the binding).
+            if (want != sneakHeld || want && now - pressedAt > 250_000_000L) {
                 if (sneakKeyObj == null) { Object o = Refl.field(mc, "field_1690").get(mc); sneakKeyObj = Refl.field(o, "field_1832").get(o); setPressedM = Refl.method(sneakKeyObj, "method_23481", boolean.class); }
-                if (want && screen == null) { setPressedM.invoke(sneakKeyObj, true); sneakHeld = true; }
-                else if (!want) { setPressedM.invoke(sneakKeyObj, false); sneakHeld = false; }
+                setPressedM.invoke(sneakKeyObj, want);
+                sneakHeld = want; pressedAt = now;
             }
-            if (screen != null && screen != lastSign && opt("noSign", false) && isSignEditor(screen)) {
+            if (screen != null && screen != lastSign && tNoSign && isSignEditor(screen)) {
                 lastSign = screen;
                 if (setScreenM == null) setScreenM = Refl.method(mc, "method_1507", Class.forName("net.minecraft.class_437", false, mc.getClass().getClassLoader()));
                 setScreenM.invoke(mc, (Object) null);   // closing sends the sign as it is (blank): the sign stays placed
@@ -411,21 +922,30 @@ public final class Waypoints {
     }
 
     // ------------------------------------------------------------------ the world markers
-    private static double[] dir(Object player, double x, double y, double z) throws Exception {
-        double[] c = cam();
-        return new double[] { x - c[0], y + 1 - c[1], z - c[2] };
-    }
     /** Only the top face is outlined (corners with the y bit set), so the marker sits on the block like a bright frame. */
     private static final int[][] EDGES = { {2,3},{3,7},{7,6},{6,2} };
-    private static List<double[]> queue = new ArrayList<>();
-    private static void box(Object player, Shown sh, double[] r, double[] u, double[] f, double F, int W, int H) throws Exception {
-        double bx = Math.floor(sh.x), by = Math.floor(sh.y), bz = Math.floor(sh.z);
-        if (far(player, bx, bz)) return;
-        if (shape(bx, by, bz) == null && shape(bx, by - 1, bz) != null) by--;   // saved at your feet (empty cell): the block you stood on
-        box(player, bx, by, bz, 0xE0000000 | sh.w.color, 1.5f, r, u, f, F, W, H);
+    private static double[] fc = new double[5];   // this HUD frame's camera { x, y, z, yaw, pitch }, sampled once
+    private static double fpx, fpz;               // and the player's feet, for the 64-block cap
+    private static void box(Shown sh, double[] r, double[] u, double[] f, double F, int W, int H) throws Exception {
+        int bx = (int) Math.floor(sh.x), by = (int) Math.floor(sh.y), bz = (int) Math.floor(sh.z);
+        if (far(bx, bz)) return;
+        if (shapeC(bx, by, bz) == null && shapeC(bx, by - 1, bz) != null) by--;   // saved at your feet (empty cell): the block you stood on
+        box(bx, by, bz, 0xE0000000 | sh.w.color, M_TOP, r, u, f, F, W, H);
     }
-    private static boolean far(Object player, double bx, double bz) throws Exception {
-        return Math.abs(bx + 0.5 - px(player)) > 64 || Math.abs(bz + 0.5 - pz(player)) > 64;   // ponytail: 64-block cap, it's a trap/build aid
+    private static boolean far(double bx, double bz) {
+        return Math.abs(bx + 0.5 - fpx) > 64 || Math.abs(bz + 0.5 - fpz) > 64;   // ponytail: 64-block cap, it's a trap/build aid
+    }
+    /** shape(), remembered per block for a second (the HUD asks for the same few cells every frame). */
+    private static final HashMap<Long, double[]> shapes = new HashMap<>();
+    private static final double[] AIR = new double[0];
+    private static long shapesAt;
+    private static double[] shapeC(int x, int y, int z) {
+        long now = System.nanoTime();
+        if (now - shapesAt > 1_000_000_000L || shapes.size() > 4096) { shapes.clear(); shapesAt = now; }
+        Long k = posKey(x, y, z);
+        double[] o = shapes.get(k);
+        if (o == null) { o = shape(x, y, z); shapes.put(k, o == null ? AIR : o); }
+        return o == AIR ? null : o;
     }
     private static java.lang.reflect.Constructor<?> newPos;
     private static Method blockState, outlineShape, shapeEmpty, shapeBox;
@@ -463,12 +983,12 @@ public final class Waypoints {
         float[] h = java.awt.Color.RGBtoHSB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, null);
         return java.awt.Color.HSBtoRGB(h[0], h[1], Math.max(0.92f, h[2])) & 0xFFFFFF;
     }
-    private static void box(Object player, double bx, double by, double bz, int col, float thick, double[] r, double[] u, double[] f, double F, int W, int H) throws Exception {
-        if (far(player, bx, bz)) return;
-        if (worldOk) { queue.add(new double[] { bx, by, bz, col & 0xFFFFFF }); return; }
-        double[] cm = cam();
-        double ex = cm[0], ey = cm[1], ez = cm[2];
-        double[] o = shape(bx, by, bz);
+    private static void box(int bx, int by, int bz, int col, int mode, double[] r, double[] u, double[] f, double F, int W, int H) throws Exception {
+        if (far(bx, bz)) return;
+        if (worldOk) { outlines.add(bx, by, bz, col & 0xFFFFFF, mode); return; }
+        float thick = 1.5f;
+        double ex = fc[0], ey = fc[1], ez = fc[2];
+        double[] o = shapeC(bx, by, bz);
         if (o == null) o = new double[] { 0, 0, 0, 1, 1, 1 };
         double[][] c = new double[8][];   // camera space: right, up, forward
         for (int i = 0; i < 8; i++) {
@@ -509,7 +1029,7 @@ public final class Waypoints {
                 int x = (int) Math.floor(ex + dx * t), y = (int) Math.floor(ey + dy * t), z = (int) Math.floor(ez + dz * t);
                 if (x == lx && y == ly && z == lz || x == gx && y == gy && z == gz) continue;
                 lx = x; ly = y; lz = z;
-                if (shape(x, y, z) != null) hit = true;
+                if (shapeC(x, y, z) != null) hit = true;
             }
         }
         if (occl.size() > 512) occl.clear();
@@ -521,17 +1041,51 @@ public final class Waypoints {
     private static String distText(double d) { return d < 1000 ? Math.round(d) + "m" : String.format(Locale.ROOT, "%.1fkm", d / 1000); }
 
     /** One marker on screen this frame. */
-    private static final class Mk { Shown s; float sx, sy, ex, ey, a, sc; boolean edge; double dist; }
+    private static final class Mk { Shown s; float sx, sy, ex, ey, a, la, sc, k = 1; boolean edge; double dist; }   // a: marker alpha, la: label alpha
     private static double normalFov = 70;
+    // Reused every frame: markers, clumps and the draw order (no per-frame lists).
+    private static final List<Mk> mkPool = new ArrayList<>(), mks = new ArrayList<>();
+    private static final List<List<Mk>> clPool = new ArrayList<>(), cl = new ArrayList<>();
+    private static int mkUsed, clUsed;
+    private static Mk mk() {
+        if (mkUsed == mkPool.size()) mkPool.add(new Mk());
+        Mk m = mkPool.get(mkUsed++);
+        m.edge = false; m.k = 1; m.sx = m.sy = m.ex = m.ey = 0;
+        return m;
+    }
+    private static List<Mk> clump() {
+        if (clUsed == clPool.size()) clPool.add(new ArrayList<>());
+        List<Mk> c = clPool.get(clUsed++);
+        c.clear();
+        return c;
+    }
+    /** Waypoints in last frame's near-to-far order: distances barely change, so the markers usually come out sorted. */
+    private static final List<Shown> order = new ArrayList<>();
+    private static List<Shown> orderSrc;
+    private static double[] od = new double[64];
+    private static final java.util.Comparator<Mk> BY_DIST = (a, b) -> Double.compare(a.dist, b.dist);
+    // label/display options, read once per frame
+    private static boolean oDist, oDistAlways, oNameNear, oClump, oColorNames, oShadow;
+    private static float oFadeNear, oLabelBg, oLabelLift;
+    private static boolean oHideNear;
 
     /** The HUD module: markers for this place's waypoints. */
     static void hud(Object ctx, int W, int H, Object player) {
+        aimed = null;   // set again only by drawMarkers this frame: Delete never removes a marker you can't see
         try {
             if (player == null) return;
             init(player); load();
             Ui.frame(ctx);
             String here = place(player);
-            double[] cm = cam();
+            // nothing to mark here (the usual case): skip the camera maths, option lookups and lists every frame
+            if (marks.isEmpty() && TEST_MARKS == null && (opt("hideAll", false) || shownHere(here).isEmpty())) {
+                outlines.n = 0;
+                outlinesAt = System.nanoTime();
+                tail(W, H, player);
+                return;
+            }
+            double[] cm = fc = cam();
+            fpx = px(player); fpz = pz(player);
             double yw = Math.toRadians(cm[3]), pt = Math.toRadians(cm[4]);
             double fx = -Math.sin(yw) * Math.cos(pt), fy = -Math.sin(pt), fz = Math.cos(yw) * Math.cos(pt);
             double rx = -fz, rz = fx, rl = Math.hypot(rx, rz); rx /= rl; rz /= rl;
@@ -542,23 +1096,36 @@ public final class Waypoints {
             double F = (H / 2.0) / Math.tan(Math.toRadians(fovDeg) / 2);
             float base = Hud.f("waypoints", "scale", 1f), ls = base;
             if (opt("fovZoom", true)) ls *= (float) Math.max(1, Math.min(3.5, normalFov / fovDeg));   // zoomed in: labels grow
-            queue = new ArrayList<>();
+            outlines.n = 0;
             if (!opt("hideAll", false)) {
-                String tm = System.getProperty("orbit.test.marks");   // test only: "x,y,z;x,y,z"
+                String tm = TEST_MARKS;   // test only: "x,y,z;x,y,z"
                 if (tm != null && marks.isEmpty()) for (String s : tm.split(";")) { String[] p = s.split(","); marks.add(new Mark(here, Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]), COLORS[3])); }
-                for (Mark m : marks) if (m.place.equals(here)) box(player, m.x, m.y, m.z, 0xF0000000 | m.color, 1.5f, r, u, f, F, W, H);
+                // block waypoints and marks: outline, fill or both, maybe through walls
+                int style = Math.round(Hud.f("waypoints", "blockStyle", 0));
+                int bmode = (style == 1 ? M_FILL : style == 2 ? M_FILL | M_EDGE : M_EDGE) | (opt("blockXray", false) ? M_XRAY : 0);
+                fillA = Hud.f("waypoints", "fillAlpha", 30) / 100f; edgeA = Hud.f("waypoints", "edgeAlpha", 100) / 100f;
+                for (Mark m : marks) if (m.place.equals(here)) box(m.x, m.y, m.z, 0xF0000000 | m.color, bmode, r, u, f, F, W, H);
                 boolean outline = opt("outline", true), walls = opt("walls", true);
-                List<Mk> mks = new ArrayList<>();
-                for (Shown sh : shownHere(here)) {
+                oDist = opt("dist", true); oDistAlways = opt("distAlways", true); oNameNear = opt("nameNear", true); oClump = opt("clump", true);
+                oColorNames = opt("colorNames", false); oShadow = opt("shadow", false); oHideNear = opt("hideNear", false);
+                oFadeNear = Hud.f("waypoints", "fadeNear", 8); oLabelBg = Hud.f("waypoints", "labelBg", 50) / 100f; oLabelLift = Hud.f("waypoints", "labelLift", 0);
+                mks.clear(); mkUsed = 0;
+                List<Shown> src = shownHere(here);
+                if (src != orderSrc) { orderSrc = src; order.clear(); order.addAll(src); }
+                int n = order.size();
+                if (od.length < n) od = new double[n * 2];
+                for (int i = 0; i < n; i++) {
+                    Shown sh = order.get(i);
                     Wp w = sh.w;
+                    double dx = sh.x - cm[0], dy = sh.y + 1 - cm[1], dz = sh.z - cm[2];
+                    double dist = od[i] = Math.sqrt(dx * dx + dy * dy + dz * dz);
                     if (!visible(w)) continue;
-                    if (w.isBlock()) { for (int i = 0; i + 2 < w.blocks.length; i += 3) box(player, w.blocks[i], w.blocks[i + 1], w.blocks[i + 2], 0xE0000000 | w.color, 1.5f, r, u, f, F, W, H); }
-                    else if (outline) box(player, sh, r, u, f, F, W, H);
-                    double[] d = dir(player, sh.x, sh.y, sh.z);
-                    double cx = d[0] * r[0] + d[1] * r[1] + d[2] * r[2], cy = d[0] * u[0] + d[1] * u[1] + d[2] * u[2], cz = d[0] * f[0] + d[1] * f[1] + d[2] * f[2];
-                    Mk m = new Mk();
+                    if (w.isBlock()) { for (int b = 0; b + 2 < w.blocks.length; b += 3) box(w.blocks[b], w.blocks[b + 1], w.blocks[b + 2], 0xE0000000 | w.color, bmode, r, u, f, F, W, H); }
+                    else if (outline) box(sh, r, u, f, F, W, H);
+                    double cx = dx * r[0] + dy * r[1] + dz * r[2], cy = dx * u[0] + dy * u[1] + dz * u[2], cz = dx * f[0] + dy * f[1] + dz * f[2];
+                    Mk m = mk();
                     m.s = sh;
-                    m.dist = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                    m.dist = dist;
                     if (cz > 0.1) { m.sx = (float) (W / 2.0 + cx / cz * F); m.sy = (float) (H / 2.0 - cy / cz * F); }
                     else { m.sx = (float) (W / 2.0 + Math.signum(cx == 0 ? 1 : cx) * W); m.sy = H / 2f; m.edge = true; }
                     float mg = 14;
@@ -569,65 +1136,121 @@ public final class Waypoints {
                         m.sx = W / 2f + m.ex * Math.min(1, k); m.sy = H / 2f + m.ey * Math.min(1, k);
                     }
                     if (!m.edge && !walls && occluded(player, sh)) continue;
-                    m.a = (m.edge ? 0.75f : 1f) * (float) Math.max(0.15, Math.min(1, (m.dist - 2) / 6));   // close ones fade so they never sit in your face
-                    m.sc = (m.edge ? 0.62f : (float) Math.max(0.5, Math.min(0.68, 0.68 - (m.dist - 20) / 2000))) * ls;
+                    float edgeK = m.edge ? 0.75f : 1f;
+                    m.a = edgeK * nearAlpha(m.dist, oFadeNear, false);   // the marker: close ones dim, never vanish
+                    m.la = oHideNear ? edgeK * nearAlpha(m.dist, oFadeNear, true) : m.a;   // the label: Hide when near can take it away
+                    if (isDeath(w) && w.color == DEATH_OLD) { m.a *= 0.7f; m.la *= 0.7f; }   // older deaths step back
+                    m.k = m.edge ? 0.8f : (float) Math.max(0.45, Math.min(1, 1.1 / (1 + m.dist / 70)));   // farther = smaller
+                    m.sc = (float) Math.max(0.42, 0.62 * m.k) * ls;
                     mks.add(m);
+                }
+                boolean sorted = true;
+                for (int i = 1; i < n && sorted; i++) sorted = od[i - 1] <= od[i];
+                if (!sorted) {   // someone overtook: sort this frame's markers and carry the new order into the next frame
+                    mks.sort(BY_DIST);
+                    Integer[] ix = new Integer[n];
+                    for (int i = 0; i < n; i++) ix[i] = i;
+                    double[] d = od;
+                    java.util.Arrays.sort(ix, (a, b) -> Double.compare(d[a], d[b]));
+                    Shown[] was = order.toArray(new Shown[0]);
+                    for (int i = 0; i < n; i++) order.set(i, was[ix[i]]);
                 }
                 drawMarkers(mks, W, H, ls, base);
             }
-            outlines = queue; outlinesAt = System.nanoTime();
-            drawGuide(W, player);
-            notice(W);
-            if (flashing()) {
-                float fw = Ui.width(flash, 0.7f) + 16;
-                Ui.rrect(W / 2f - fw / 2, H - 70, W / 2f + fw / 2, H - 57, 5, 0xE0101114);
-                Ui.text(flash, W / 2f - fw / 2 + 8, H - 66.5f, 0xFFF4F5F8, 0.7f);
-            }
+            outlinesAt = System.nanoTime();
+            tail(W, H, player);
         } catch (Throwable t) { /* no world yet */ }
     }
+    private static final String TEST_MARKS = System.getProperty("orbit.test.marks");
+    /** The parts drawn even with no markers: the guide, notices and the flash line. */
+    private static void tail(int W, int H, Object player) throws Exception {
+        drawGuide(W, player);
+        notice(W);
+        if (flashing()) {
+            float fw = Ui.width(flash, 0.7f) + 16;
+            Ui.rrect(W / 2f - fw / 2, H - 70, W / 2f + fw / 2, H - 57, 5, 0xE0101114);
+            Ui.text(flash, W / 2f - fw / 2 + 8, H - 66.5f, 0xFFF4F5F8, 0.7f);
+        }
+    }
 
-    /** Clumps: overlapping labels merge into one "N waypoints" label (nearest name). Looking at a clump fans it out. */
+    /** The marker you're aiming at (Delete removes it); null when none. */
+    private static volatile Wp aimed;
+    private static volatile long aimedAt;
+    /** Clumps: overlapping markers merge into one "N waypoints" marker (nearest name). Looking at a clump fans it out. */
+    /** Labels fade inside the fade range (gone at a quarter of it); "Hide when near" lets them vanish instead of dimming. */
+    static float nearAlpha(double dist, float fade, boolean hide) {
+        if (fade <= 0) return 1;
+        float lo = fade * 0.25f, t = (float) Math.max(0, Math.min(1, (dist - lo) / (fade - lo)));
+        return hide ? t : Math.max(0.15f, t);
+    }
     private static void drawMarkers(List<Mk> mks, int W, int H, float ls, float base) throws Exception {
-        mks.sort((a, b) -> Double.compare(a.dist, b.dist));
-        boolean clump = opt("clump", true), dist = opt("dist", true);
+        boolean clump = oClump, nameNear = oNameNear;
         float R = Hud.f("waypoints", "clumpPx", 22) * base;
-        List<List<Mk>> cl = new ArrayList<>();
+        // Collapse distance: waypoints within N blocks of each other (in the world, not on screen) become one marker
+        // with a count, whichever way you look, even off screen. 0 = off.
+        float C = Hud.f("waypoints", "collapseBlocks", 0);
+        double C2 = (double) C * C;
+        cl.clear(); clUsed = 0;
         for (Mk m : mks) {
             List<Mk> into = null;
-            if (clump && !m.edge) for (List<Mk> c : cl) { Mk a = c.get(0); if (!a.edge && Math.hypot(a.sx - m.sx, a.sy - m.sy) < R) { into = c; break; } }
-            if (into != null) into.add(m); else { List<Mk> c = new ArrayList<>(); c.add(m); cl.add(c); }
+            for (List<Mk> c : cl) {
+                Mk a = c.get(0);
+                boolean near = C > 0 && a.edge == m.edge && sq(a.s.x() - m.s.x()) + sq(a.s.y() - m.s.y()) + sq(a.s.z() - m.s.z()) <= C2;
+                boolean overlap = clump && !m.edge && !a.edge && sq(a.sx - m.sx) + sq(a.sy - m.sy) < R * R;
+                if (near || overlap) { into = c; break; }
+            }
+            if (into != null) into.add(m); else { List<Mk> c = clump(); c.add(m); cl.add(c); }
         }
+        // the one under the crosshair: full label + the remove hint
+        Mk aim = null; float best = 16 * ls;
+        for (List<Mk> c : cl) { Mk a = c.get(0); if (c.size() == 1 && !a.edge) { float d = (float) Math.hypot(a.sx - W / 2f, a.sy - H / 2f); if (d < best) { best = d; aim = a; } } }
+        aimed = aim == null || aim.s.mirrored ? null : aim.s.w; aimedAt = System.currentTimeMillis();
         for (int i = cl.size() - 1; i >= 0; i--) {   // far first: near ones draw on top
             List<Mk> c = cl.get(i);
             Mk a = c.get(0);
-            if (c.size() == 1) { point(a, ls); label(a, text(a, dist), a.sx, a.sy < 22 * ls ? a.sy + 7 * ls : a.sy - 17 * ls, ls, W, true); continue; }
+            float s = ls * a.k, top = a.sy - 5.2f * s - 3 * s - oLabelLift * s;
+            boolean dist = oDist && (oDistAlways || a == aim);
+            if (c.size() == 1) {
+                point(a, s);
+                boolean named = a == aim || a.edge || Hud.zooming || !nameNear || a.dist < 48;
+                String d = dist || oDist && a.edge ? distText(a.dist) : "";   // off screen the distance is the point
+                label(a, named ? a.s.w.name : "", d, a.sx, top, s, W, true);
+                if (a == aim && aimed != null) hint(a, a.sx, a.sy + 5.2f * s + 3 * s, s, W);
+                continue;
+            }
             boolean fan = Hud.zooming || Math.hypot(a.sx - W / 2f, a.sy - H / 2f) < Math.max(R * 1.6f, 20);
+            if (fan) dist = oDist;   // looking right at a clump: every row says how far
             if (fan) {
-                for (int k = c.size() - 1; k >= 0; k--) point(c.get(k), ls * 0.85f);
-                float row = 12.5f * ls;
-                boolean down = a.sy - 17 * ls - row * (c.size() - 1) < 4;
-                for (int k = 0; k < c.size(); k++) label(c.get(k), text(c.get(k), dist), a.sx, down ? a.sy + 7 * ls + k * row : a.sy - 17 * ls - k * row, ls, W, k == 0);
+                for (int k = c.size() - 1; k >= 0; k--) point(c.get(k), s * 0.85f);
+                float row = 11 * s;
+                boolean down = top - row * c.size() < 4;
+                for (int k = 0; k < c.size(); k++) { Mk m = c.get(k); label(m, m.s.w.name, dist ? distText(m.dist) : "", a.sx, down ? a.sy + 8 * s + k * row : top - k * row, s, W, k == 0); }
             } else {
-                point(a, ls);
-                float r = 4.5f * ls, bxx = a.sx + r * 0.7f, byy = a.sy - r * 1.3f, br = 3.6f * ls;   // count badge
+                point(a, s);
+                float bxx = a.sx + 4 * s, byy = a.sy - 4 * s, br = 3.4f * s;   // count badge
                 Ui.rrect(bxx - br, byy - br, bxx + br, byy + br, br, (Math.round(a.a * 255) << 24) | 0x101114);
                 String n = String.valueOf(c.size());
-                Ui.text(n, bxx - Ui.width(n, 0.45f * ls) / 2, byy - 1.8f * ls, (Math.round(a.a * 255) << 24) | 0xF4F5F8, 0.45f * ls);
-                label(a, c.size() + " waypoints  ·  " + text(a, dist), a.sx, a.sy < 22 * ls ? a.sy + 7 * ls : a.sy - 17 * ls, ls, W, true);
+                Ui.text(n, bxx - Ui.width(n, 0.42f * s) / 2, byy - 1.6f * s, (Math.round(a.a * 255) << 24) | 0xF4F5F8, 0.42f * s);
+                label(a, c.size() + " waypoints", dist ? distText(a.dist) : "", a.sx, top, s, W, true);
             }
         }
     }
-    private static String text(Mk m, boolean dist) { return m.s.w.name + (dist ? "  " + distText(m.dist) : ""); }
+    private static double sq(double v) { return v * v; }
+    /** A filled diamond: a square line turned 45 degrees (Ui.line draws a rectangle, no caps). */
+    private static void diamond(float cx, float cy, float r, int col) {
+        Ui.line(cx - r / 2, cy - r / 2, cx + r / 2, cy + r / 2, r * 1.4142f, col);
+    }
     private static void point(Mk m, float s) throws Exception {
         int al = Math.round(m.a * 255);
         Wp w = m.s.w;
-        float r = 4.5f * s;
-        Ui.rrect(m.sx - r, m.sy - r, m.sx + r, m.sy + r, r * 0.55f, (al << 24) | w.color);
+        float r = 5.2f * s;
+        diamond(m.sx, m.sy + 0.8f * s, r + 1.6f * s, (Math.round(al * 0.35f) << 24));          // soft shadow
+        diamond(m.sx, m.sy, r + 1f * s, (Math.round(al * 0.9f) << 24) | 0x0E0F12);             // dark rim
+        diamond(m.sx, m.sy, r, (al << 24) | w.color);
+        diamond(m.sx, m.sy - r * 0.32f, r * 0.42f, (Math.round(al * 0.22f) << 24) | 0xFFFFFF);  // a little sheen on top
         int ink = (al << 24) | (luma(w.color) > 150 ? 0x101114 : 0xFFFFFF);
-        if (w.icon == 0) {
-            String ini = w.name.isEmpty() ? "?" : w.name.substring(0, 1).toUpperCase(Locale.ROOT);
-            Ui.text(ini, m.sx - Ui.width(ini, 0.55f * s) / 2, m.sy - 2.4f * s, ink, 0.55f * s);
-        } else icon(w.icon, m.sx - r * 0.62f, m.sy - r * 0.62f, r * 1.24f, ink, (al << 24) | w.color);
+        if (w.icon == 0) diamond(m.sx, m.sy, r * 0.36f, ink);
+        else icon(w.icon, m.sx - r * 0.5f, m.sy - r * 0.5f, r, ink, (al << 24) | w.color);
         if (m.edge) {   // a chevron pointing the way
             float len = (float) Math.hypot(m.ex, m.ey);
             if (len > 0.01f) {
@@ -635,15 +1258,36 @@ public final class Waypoints {
                 Ui.line(bxx - dy * 2.6f * s, byy + dx * 2.6f * s, tipX, tipY, 1.1f * s, (al << 24) | w.color);
                 Ui.line(bxx + dy * 2.6f * s, byy - dx * 2.6f * s, tipX, tipY, 1.1f * s, (al << 24) | w.color);
             }
-        } else Ui.rrect(m.sx - 0.5f, m.sy - r - 1.5f * s, m.sx + 0.5f, m.sy - r, 0, (Math.round(al * 0.7f) << 24) | w.color);
+        }
     }
-    private static void label(Mk m, String t, float cx, float ly, float ls, int W, boolean full) throws Exception {
-        int al = Math.round(m.a * (full ? 255 : 230));
-        float lw = Ui.width(t, m.sc) + 14 * ls, lh = 11 * ls;
+    /** Name in white, distance dimmer, on a slim glass pill sitting above the marker (ly = its bottom). */
+    private static void label(Mk m, String name, String d, float cx, float ly, float s, int W, boolean full) throws Exception {
+        if (name.isEmpty() && d.isEmpty() || m.la <= 0.01f) return;
+        int al = Math.round(m.la * (full ? 255 : 230));
+        float sc = Math.max(0.42f, 0.6f * s), gap = name.isEmpty() || d.isEmpty() ? 0 : 4 * s;
+        float nw = name.isEmpty() ? 0 : Ui.width(name, sc), dw = d.isEmpty() ? 0 : Ui.width(d, sc * 0.9f);
+        float lw = nw + gap + dw + 8 * s, lh = Math.max(7.5f, 9 * s), y1 = ly - lh;
         float lx = Math.max(2, Math.min(W - lw - 2, cx - lw / 2));
-        Ui.rrect(lx, ly, lx + lw, ly + lh, 4 * ls, (Math.round(al * 0.85f) << 24) | 0x101114);
-        Ui.rrect(lx + 4 * ls, ly + 3.5f * ls, lx + 6 * ls, ly + 7.5f * ls, ls, (al << 24) | m.s.w.color);
-        Ui.text(t, lx + 9 * ls, ly + (lh - 8 * m.sc) / 2 + 0.5f, (al << 24) | 0xF4F5F8, m.sc);
+        if (oLabelBg > 0.01f) Ui.rrect(lx, y1, lx + lw, ly, lh / 2, (Math.round(al * oLabelBg) << 24) | 0x0E0F12);
+        float ty = y1 + (lh - 7 * sc) / 2 + 0.3f;
+        int nameRgb = oColorNames ? bright(m.s.w.color) : 0xF4F5F8;
+        if (!name.isEmpty()) shadowed(name, lx + 4 * s, ty, al, nameRgb, sc);
+        if (!d.isEmpty()) shadowed(d, lx + 4 * s + nw + gap, ty + 0.35f * sc, Math.round(al * 0.62f), 0xF4F5F8, sc * 0.9f);
+    }
+    /** Label text, with a soft drop shadow when Text shadow is on (one text-pixel down-right, dark). */
+    private static void shadowed(String t, float x, float y, int al, int rgb, float sc) throws Exception {
+        if (oShadow) Ui.text(t, x + sc, y + sc, (Math.round(al * 0.75f) << 24) | 0x0A0B0D, sc);
+        Ui.text(t, x, y, (al << 24) | rgb, sc);
+    }
+    /** Under the aimed marker: how to remove it. */
+    private static void hint(Mk m, float cx, float y, float s, int W) throws Exception {
+        int k = bind("removeKey", 261);
+        if (k <= 0) return;
+        String t = (m.s.w.locked ? "Locked" : keyLabel(k) + "  remove");
+        float sc = Math.max(0.4f, 0.5f * s), w = Ui.width(t, sc) + 7 * s, h = Math.max(7, 8 * s);
+        float x = Math.max(2, Math.min(W - w - 2, cx - w / 2));
+        Ui.rrect(x, y, x + w, y + h, h / 2, 0x990E0F12);
+        Ui.text(t, x + 3.5f * s, y + (h - 7 * sc) / 2 + 0.3f, 0xB3F4F5F8, sc);
     }
     /** The small status pill: what's hidden or held right now. */
     private static void notice(int W) throws Exception {
@@ -790,6 +1434,7 @@ public final class Waypoints {
         openedAt = System.currentTimeMillis(); closingAt = 0; lastFrame = 0; viewAt = openedAt;
         anim.clear(); edOpen = false; edAnim = 0; renamingGroup = null; bindingKey = null; searchFocus = false;
         scroll = scrollTo = 0;
+        backupRows = null; restoreArmed = null;   // the Restore list is re-read each time the screen opens
         setScreen.invoke(mc, make.newInstance(literal.invoke(null, "Orbit Waypoints")));
     }
     private static void requestClose() { if (closingAt == 0) closingAt = System.currentTimeMillis(); }
@@ -838,6 +1483,7 @@ public final class Waypoints {
     public static void render(Object ctx, int mx, int my, float delta) {
         try {
             Ui.frame(ctx);
+            if (importDone != null) pollImport();   // the HUD is hidden behind this screen: commit the import here too
             HudEditor.hideHud(true);   // the HUD would show through the panel
             Ui.coveredAt = System.currentTimeMillis();
             layout();
@@ -980,7 +1626,7 @@ public final class Waypoints {
     }
     private static List<Shown> rowsFor(String here) throws Exception {
         List<Shown> src = new ArrayList<>();
-        if (view == V_HERE) src = shownHere(here);
+        if (view == V_HERE) src = new ArrayList<>(shownHere(here));   // a copy: the memo is shared and this list gets filtered and sorted
         else for (Wp w : all) if (view == V_ALL || w.group.equals(viewGroup)) src.add(at(w));
         src.removeIf(s -> !matches(s.w));
         double ppx = px(owner), ppz = pz(owner);
@@ -1344,40 +1990,79 @@ public final class Waypoints {
         { "s", "Label size", "Markers and labels over the world", "scale", 1f, new float[] { 0.6f, 0.75f, 0.9f, 1f, 1.15f, 1.3f, 1.5f, 1.75f, 2f }, "x" },
         { "b", "Labels grow when zooming", "Bigger labels at a lower FOV (Zoom key)", "fovZoom", true },
         { "b", "Show distance", "Metres to each waypoint on its label", "dist", true },
+        { "b", "Names only up close", "Far markers show just distance  ·  aim to see the name", "nameNear", true },
         { "b", "Show through walls", "Off: only waypoints you can see", "walls", true },
         { "b", "Block outline", "Outline the waypoint's block within 64 blocks", "outline", true },
         { "b", "Clump nearby labels", "Overlapping labels merge into one", "clump", true },
         { "s", "Clump radius", "How close labels must be to merge", "clumpPx", 22f, new float[] { 10, 14, 18, 22, 28, 36, 48, 64 }, " px" },
+        { "s", "Collapse distance", "Waypoints this many blocks apart show as one  ·  0 = off", "collapseBlocks", 0f, new float[] { 0, 1, 2, 3, 5, 8, 10, 16, 25, 32, 50, 64, 100, 128, 200, 256, 500, 1000 }, " blocks" },
+        { "h", "Labels" },
+        { "s", "Fade when closer than", "Labels fade as you walk up to them  ·  0 = off", "fadeNear", 8f, new float[] { 0, 2, 4, 6, 8, 12, 16, 24, 32 }, " blocks" },
+        { "b", "Hide when near", "Inside the fade range labels disappear  ·  the marker stays", "hideNear", false },
+        { "b", "Always show distance", "Off: only the one you aim at (and off-screen arrows)", "distAlways", true },
+        { "s", "Label background", "Opacity of the pill behind each label", "labelBg", 50f, new float[] { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 }, "%" },
+        { "b", "Colour names", "Tint each name with its waypoint colour", "colorNames", false },
+        { "b", "Text shadow", "A soft shadow under label text", "shadow", false },
+        { "s", "Label height", "Lift labels further above the marker", "labelLift", 0f, new float[] { -4, -2, 0, 2, 4, 6, 8, 12, 16, 24 }, " px" },
+        { "h", "Block waypoints" },
+        { "c", "Block style", "How marked and saved blocks are drawn", "blockStyle", 0f, new String[] { "Outline", "Fill", "Both" } },
+        { "s", "Fill opacity", "For Fill and Both", "fillAlpha", 30f, new float[] { 10, 15, 20, 25, 30, 40, 50, 60, 75, 90 }, "%" },
+        { "s", "Edge opacity", "For Outline and Both", "edgeAlpha", 100f, new float[] { 20, 30, 40, 50, 60, 70, 80, 90, 100 }, "%" },
+        { "b", "Blocks through walls", "See marked blocks behind other blocks", "blockXray", false },
         { "h", "Behaviour" },
-        { "b", "Death waypoints", "Drop a waypoint where you die", "death", true },
+        { "b", "Death waypoints", "Drop a numbered waypoint where you die", "death", true },
+        { "s", "Deaths kept", "Per world, oldest removed first  ·  locked ones stay", "deathKeep", 3f, new float[] { 1, 2, 3, 5, 10, 20, 50 }, "" },
         { "b", "Overworld ↔ Nether", "Show the other dimension's waypoints at x/8 or x*8", "mirror", true },
         { "b", "Hide all waypoints", "Every marker off until you show them again", "hideAll", false },
         { "h", "Quality of life" },
         { "b", "Toggle sneak", "Its key holds sneak until you press it again", "sneak", true },
         { "b", "No sign editor popup", "Place signs without the edit screen (traps)", "noSign", false },
+        { "h", "Backup & import" },
+        { "a", "Back up now", "Copies waypoints and groups to config/orbit/waypoint-backups  ·  10 kept", "backup", "Back up" },
+        { "a", "Import from Xaero's Minimap", "Reads xaero/minimap into groups named after each set  ·  skips ones you have", "xaero", "Import" },
         { "h", "Keybinds" },
         { "k", "Open waypoint menu", "This screen", "key", KEY },
         { "k", "Create waypoint", "Drop one where you stand", "createKey", 74 },
+        { "k", "Remove waypoint", "Aim at a marker and press it", "removeKey", 261 },
         { "k", "Mark block", "Mark the block you look at  ·  Shift clears", "markKey", 77 },
         { "k", "Hide all waypoints", "Toggle every marker", "hideKey", -1 },
         { "k", "Delete unlocked", "Press twice: deletes this world's unlocked waypoints", "purgeKey", -1 },
         { "k", "Toggle sneak", "Needs Toggle sneak on", "sneakKey", -1 },
         { "k", "Sign editor popup", "Toggle No sign editor popup", "signKey", -1 },
     };
+    /** OPTS plus one Restore row per backup (after the import row); rebuilt when the backups change. */
+    private static List<Object[]> backupRows;
+    private static Object[] restoreArmed;
+    private static long restoreArmedAt;
+    private static List<Object[]> rows() {
+        if (backupRows != null) return backupRows;
+        List<Object[]> r = new ArrayList<>();
+        for (Object[] o : OPTS) {
+            r.add(o);
+            if ("xaero".equals(o[3])) for (Path p : backups()) {
+                String[] l = backupLabel(p);
+                long n = 0;
+                try (var s = Files.lines(p.resolve(FILE.getFileName()), StandardCharsets.UTF_8)) { n = s.filter(x -> !x.isBlank()).count(); } catch (Exception ignored) {}
+                r.add(new Object[] { "r", l[0], l[1] + "  ·  " + n + " waypoint" + (n == 1 ? "" : "s"), p });
+            }
+        }
+        return backupRows = r;
+    }
     private static void settingsPage(float dt, float slide) throws Exception {
         float x1 = X1 + SB + 12, x2 = X2 - 12;
         Ui.text("Settings", x1, Y1 + 10, 0xFFFFFFFF, 0.85f);
         Ui.text("Waypoints", x1 + Ui.width("Settings", 0.85f) + 6, Y1 + 11.6f, 0x59FFFFFF, 0.56f);
         closeX(x2 - 15, Y1 + 7);
         float top = Y1 + 30, bot = Y2 - 18, rowH = 26, headH = 20, total = 0;
-        for (Object[] o : OPTS) total += "h".equals(o[0]) ? headH : rowH;
+        List<Object[]> rows = rows();
+        for (Object[] o : rows) total += "h".equals(o[0]) ? headH : rowH;
         maxScroll = Math.max(0, total - (bot - top));
         scrollTo = Math.max(0, Math.min(maxScroll, scrollTo));
         scroll = approach(scroll, scrollTo, dt, 0.06f);
         Ui.clip(x1 - 2, top, x2 + 2, bot);
         try {
             float y = top - scroll;
-            for (Object[] o : OPTS) {
+            for (Object[] o : rows) {
                 String kind = (String) o[0];
                 float h = "h".equals(kind) ? headH : rowH;
                 if (y + h < top || y > bot) { y += h; continue; }
@@ -1386,7 +2071,7 @@ public final class Waypoints {
                     Ui.text(((String) o[1]).toUpperCase(Locale.ROOT), x, y + 9, 0x59FFFFFF, 0.54f);
                     y += h; continue;
                 }
-                String key = (String) o[3];
+                String key = o[3] instanceof String k ? k : "";
                 boolean ov = hoverRef == o;
                 float a = anim(o, ov, dt, 0.05f);
                 Ui.rrect(x, y, xr, y + rowH - 3, 5, mix(0x08FFFFFF, 0x12FFFFFF, a));
@@ -1400,9 +2085,19 @@ public final class Waypoints {
                         sw(xr - 23, cy - 4, opt(key, (Boolean) o[4]), "sw:" + key, dt);
                         if (hv) hit(x, hy1, xr, hy2, "opt", o);
                     }
-                    case "s" -> {
+                    case "a", "r" -> {
+                        boolean armed = "r".equals(kind) && restoreArmed == o && System.currentTimeMillis() - restoreArmedAt < 3000;
+                        String bl = "r".equals(kind) ? (armed ? "Click again" : "Restore") : (String) o[4];
+                        float bw = Ui.width(bl, 0.6f) + 12, bx = xr - 8 - bw;
+                        Ui.rrect(bx, cy - 6, bx + bw, cy + 6, 4, ov || armed ? 0xFF2C2F37 : 0xFF1E2026);
+                        Ui.rrect(bx, cy + 5, bx + bw, cy + 6, 1, 0x50000000);
+                        Ui.text(bl, bx + 6, cy - 2.6f, armed ? 0xFFFFFFFF : 0xFFE8EAF0, 0.6f);
+                        if (hv) hit(x, hy1, xr, hy2, "act", o);
+                    }
+                    case "s", "c" -> {
                         float v = Hud.f("waypoints", key, (Float) o[4]);
-                        String vs = ("x".equals(o[6]) ? String.format(Locale.ROOT, "%.2f", v).replaceAll("0$", "") : String.valueOf(Math.round(v))) + o[6];
+                        String vs = "c".equals(kind) ? ((String[]) o[5])[Math.max(0, Math.min(((String[]) o[5]).length - 1, Math.round(v)))]
+                                : ("x".equals(o[6]) ? String.format(Locale.ROOT, "%.2f", v).replaceAll("0$", "") : String.valueOf(Math.round(v))) + o[6];
                         float vw = Ui.width(vs, 0.6f), r = xr - 8, vx = r - vw - 9;
                         boolean l = over("dec", o), rr = over("inc", o);
                         Ui.rrect(vx - 11, cy - 6, r, cy + 6, 4, 0xFF15171B);
@@ -1524,8 +2219,26 @@ public final class Waypoints {
                     } else edDelArmed = now;
                 }
                 case "opt" -> { Object[] o = (Object[]) ref; String k = (String) o[3]; set(k, !opt(k, (Boolean) o[4])); }
+                case "act" -> {
+                    Object[] o = (Object[]) ref;
+                    if ("r".equals(o[0])) {
+                        if (restoreArmed == o && now - restoreArmedAt < 3000) {
+                            restoreArmed = null;
+                            flash(restore((Path) o[3]) ? "Restored the backup from " + o[1] + "  ·  the old list was backed up first" : "Restore failed, nothing changed");
+                            backupRows = null;
+                        } else { restoreArmed = o; restoreArmedAt = now; }
+                    } else if ("backup".equals(o[3])) {
+                        Path p = backup(null);
+                        flash(p == null ? "Nothing to back up yet" : "Backed up  ·  config/orbit/waypoint-backups/" + p.getFileName());
+                    } else if ("xaero".equals(o[3])) xaeroImport();
+                }
                 case "dec", "inc" -> {
                     Object[] o = (Object[]) ref;
+                    if ("c".equals(o[0])) {   // a choice: steps round
+                        int len = ((String[]) o[5]).length, cur = Math.round(Hud.f("waypoints", (String) o[3], (Float) o[4]));
+                        set((String) o[3], (float) Math.floorMod(cur + (act.equals("inc") ? 1 : -1), len));
+                        break;
+                    }
                     float[] st = (float[]) o[5];
                     float cur = Hud.f("waypoints", (String) o[3], (Float) o[4]);
                     int i = 0;

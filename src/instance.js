@@ -133,6 +133,12 @@ const needs = (m, lib) => (m.depends || []).some(d => d === lib.id || (lib.provi
 function applyRenderer(renderer, overrides = {}) {
   const list = [];
   if (!fs.existsSync(MODS)) return list;
+  // Gnetum caches only the HUD elements it knew at startup; Orbit's agent registers its HUD later, so "unknown" elements
+  // must be cached too, or Orbit's HUD redraws every frame (bench 2026-12-06: ~1680 -> ~1900 FPS, 58 redraws/s).
+  try {
+    const g = path.join(P.INSTANCE, 'config', 'gnetum.json'), j = JSON.parse(fs.readFileSync(g, 'utf8'));
+    if (j.map && ((j.map._unknown_ || {}).enabled || {}).value !== 'ON') { j.map._unknown_ = { enabled: { value: 'ON' } }; fs.writeFileSync(g, JSON.stringify(j, null, 2)); }
+  } catch {}
   // Iris with shaders off still wraps the whole world render: bench 2026-12-05 (redstone world) +9% avg, +11% p10 FPS
   // without it. So Iris only loads while a shader pack is switched on (or the player turned it on in Mods).
   let shadersOn = false;

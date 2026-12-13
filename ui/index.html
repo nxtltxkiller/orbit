@@ -17,8 +17,11 @@
     <button class="tab active" data-tab="games">Games</button>
     <button class="tab" data-tab="play">Play</button>
     <button class="tab" data-tab="mods">Mods</button>
+    <button class="tab" data-tab="packs">Modpacks</button>
+    <button class="tab" data-tab="speedrun">Speedrun</button>
     <button class="tab" data-tab="hud">HUD</button>
     <button class="tab" data-tab="skins">Skins</button>
+    <button class="tab" data-tab="winter">Winter</button>
     <button class="tab" data-tab="ranked">Ranked</button>
     <button class="tab" data-tab="ai">AI</button>
     <button class="tab" data-tab="history">Stats</button>
@@ -242,6 +245,99 @@
   </section>
 
 
+  <!-- MODPACKS: your instances + Modrinth modpacks -->
+  <section id="page-packs" class="page">
+    <div class="page-head">
+      <h2>Modpacks</h2>
+      <div class="subtabs" id="packTabs">
+        <button class="active" data-ptab="library">My instances</button>
+        <button data-ptab="browse">Browse modpacks</button>
+      </div>
+    </div>
+    <div class="ptab active" id="ptab-library">
+      <div class="filterbar">
+        <button class="btn primary" id="newInstBtn">New instance</button>
+        <span class="inst-busy hidden" id="instBusy"></span>
+      </div>
+      <div class="filterbar hidden" id="newInstForm">
+        <input type="text" id="newInstName" placeholder="Name, e.g. Survival with friends" maxlength="60">
+        <select id="newInstMc" aria-label="Minecraft version"></select>
+        <button class="btn primary" id="newInstGo">Create</button>
+      </div>
+      <p class="note">Every instance has its own Minecraft version, mods, settings and worlds. Orbit stays your main game; modpacks and speedrun setups run clean, without Orbit's HUD.</p>
+      <div class="inst-grid" id="instGrid"></div>
+      <p class="note hidden" id="instEmpty">No other instances yet: install a modpack from Browse, make a speedrun setup, or create an empty one.</p>
+    </div>
+    <div class="ptab" id="ptab-browse">
+      <div class="filterbar">
+        <input type="search" id="packQuery" placeholder="Search Modrinth modpacks: Fabulously Optimized, Cobblemon, Create, skyblock...">
+        <select id="packSort" aria-label="Sort">
+          <option value="relevance">Relevance</option>
+          <option value="downloads">Most downloaded</option>
+          <option value="follows">Most followed</option>
+          <option value="updated">Recently updated</option>
+        </select>
+      </div>
+      <p class="note">Fabric modpacks from Modrinth. Each installs as its own instance with the exact Minecraft and Fabric versions it needs; every file is checked against Modrinth's checksum.</p>
+      <div class="mr-grid" id="packGrid"></div>
+      <div class="mr-more"><button class="btn hidden" id="packMore">Load more</button></div>
+    </div>
+  </section>
+
+  <!-- SPEEDRUN: one-click legal setup + a starter guide -->
+  <section id="page-speedrun" class="page">
+    <div class="page-head"><h2>Speedrun</h2></div>
+    <div class="sr-hero">
+      <div>
+        <h3>Get into Minecraft speedrunning</h3>
+        <p>Beat the game as fast as you can. The classic category is <b>Any% RSG</b>: a random seed, kill the Ender Dragon, timer stops. Only mods the speedrun community has verified are allowed, so Orbit builds the setup straight from their official legal-mods list and keeps Orbit's own HUD out of it.</p>
+      </div>
+      <div class="sr-pick">
+        <div class="sr-label">Version</div>
+        <div class="subtabs small" id="srVersions">
+          <button class="active" data-mc="1.16.1">1.16.1 (most popular)</button>
+          <button data-mc="1.16.5">1.16.5</button>
+          <button data-mc="1.15.2">1.15.2</button>
+          <button data-mc="1.20.1">1.20.1</button>
+        </div>
+        <div class="sr-label">Category</div>
+        <div class="subtabs small" id="srCats">
+          <button class="active" data-cat="rsg">Random seed (RSG)</button>
+          <button data-cat="ssg">Set seed (SSG)</button>
+        </div>
+        <button class="btn primary sr-create" id="srCreate">Create instance</button>
+        <span class="inst-busy hidden" id="srBusy"></span>
+      </div>
+    </div>
+    <div class="sr-cols">
+      <div>
+        <h4 id="srCount">Legal mods</h4>
+        <div class="sr-mods" id="srMods"></div>
+      </div>
+      <div>
+        <h4>Your first runs</h4>
+        <ol class="sr-steps">
+          <li><b>Play</b> the speedrun instance. SpeedRunIGT shows the timer; it starts when you first move.</li>
+          <li><b>Reset</b> with Atum's key (F6 by default) whenever a seed looks bad: resetting a lot is normal.</li>
+          <li>Learn the route: wood, iron and a bucket, find lava for a portal, Nether bastion or fortress for blaze rods, pearls by trading, then the stronghold and the dragon.</li>
+          <li>Record your run (OBS) and submit it on speedrun.com with the timer visible.</li>
+          <li>Ready for 1v1 races? MCSR Ranked pairs you with players at your level (1.16.1).</li>
+        </ol>
+        <div class="sr-links">
+          <a href="#" class="btn small" data-srlink="https://www.speedrun.com/mc">speedrun.com/mc</a>
+          <a href="#" class="btn small" data-srlink="https://www.speedrun.com/mc/guides">Guides</a>
+          <a href="#" class="btn small" data-srlink="https://mcsrranked.com">MCSR Ranked</a>
+          <a href="#" class="btn small" data-srlink="https://github.com/DuncanRuns/Jingle">Jingle (reset tool)</a>
+        </div>
+      </div>
+    </div>
+    <div class="hidden" id="srLibraryWrap">
+      <h4>Your speedrun instances</h4>
+      <div class="inst-grid" id="srLibrary"></div>
+    </div>
+  </section>
+
+
   <!-- HUD -->
   <section id="page-hud" class="page">
     <div class="hud-hero">
@@ -403,6 +499,21 @@
       <div class="rk-section-head"><h3>Recent rounds</h3><span>Max 6 counted rounds against the same player per day · needs 4 s and 2 hits · singleplayer never counts</span></div>
       <div class="rk-matches" id="rkMatches"></div>
       <p class="rk-foot">SR works like Elo: 1000 SR is LT5 and every 100 SR is one tier up, to HT1 at 1900. Beating someone stronger gains more, and a clean win gains more than a close one. How strong a non-Orbit opponent is comes from their best tier on PvPTiers, SubTiers, PvPHQ and MCPVP. Orbit players see your SR and tier next to your name in game.</p>
+    </div>
+  </section>
+
+  <section id="page-winter" class="page">
+    <div class="wt">
+      <div class="wt-hero">
+        <div class="wt-who"><span class="wt-kicker">Orbit Winter</span><b>Play every day to New Year</b><span id="wtSub">A day counts after 15 minutes in any world. Every 3 days played unlock a cape, and day 27 gives the Job cape and the Tryhard rank.</span></div>
+        <div class="wt-points"><b id="wtPoints">0</b><span>points</span></div>
+        <div class="wt-track" id="wtTrack"></div>
+        <div class="wt-meta"><span id="wtDays"></span><span id="wtToday"></span><span id="wtNext"></span></div>
+      </div>
+      <div class="rk-section-head"><h3>Calendar capes</h3><span>Missed a day? Buy it with points · 1 point a minute played, +50 every winter day</span></div>
+      <div class="wt-grid" id="wtGrid"></div>
+      <div class="wt-rank" id="wtRank"><span class="wt-tag">[Tryhard]</span><div><b>Tryhard rank</b><span id="wtRankState"></span></div><span class="wt-rank-day">Day 27</span></div>
+      <p class="rk-foot">Owned capes go on from the Skins page or in game: Esc, Wardrobe, Winter. The Christmas Star needs a game on 25 December, and New Year needs every day to 1 January. Neither can be bought.</p>
     </div>
   </section>
 
@@ -723,6 +834,9 @@
 <script src="nitro.js"></script>
 <script src="rebounce.js"></script>
 <script src="games.js"></script>
+<script src="instances.js"></script>
+<script src="xmas.js"></script>
+<script src="winter.js"></script>
 <script src="scroll-fx.js"></script>
 <script src="rail.js"></script>
 <script src="page-fx.js"></script>

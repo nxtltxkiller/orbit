@@ -24,3 +24,13 @@ pack-reaper-crimson 12 Crimson Reaper
 pack-reaper-emerald 12 Emerald Reaper
 pack-reaper-royal 12 Royal Reaper
 pack-reaper-ice 12 Ice Reaper
+pack-xmas-tree 12 Christmas Tree
+pack-xmas-candycane 12 Candy Cane
+pack-xmas-gingerbread 12 Gingerbread
+pack-xmas-sleigh 12 Sleigh Ride
+pack-xmas-snowflake 12 Snowflake
+pack-xmas-ornament 12 Ornament
+pack-xmas-wreath 12 Wreath
+pack-xmas-village 12 Snowy Village
+pack-xmas-northstar 12 Christmas Star
+pack-xmas-newyear 12 New Year

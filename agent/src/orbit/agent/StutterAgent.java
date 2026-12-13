@@ -70,6 +70,8 @@ public final class StutterAgent {
     static final String ELYTRA_FEATURE = "net/minecraft/class_979", ELYTRA_RENDER = "method_17161";
     // ChatHud.addMessage(text, signature, indicator): troll-week whispers (Troll).
     static final String CHAT_HUD = "net/minecraft/class_338", CHAT_ADD = "method_44811";
+    // MessageHandler.onChatMessage(SignedMessage, GameProfile, Parameters): the verified signed sender for troll week (Troll).
+    static final String MESSAGE_HANDLER = "net/minecraft/class_7594", ON_SIGNED_CHAT = "method_45748";
     // Screen.render(ctx, mouseX, mouseY, delta): the party lineup on the title, multiplayer and world screens (Party).
     static final String SCREEN = "net/minecraft/class_437", SCREEN_RENDER = "method_25394";
 
@@ -82,6 +84,7 @@ public final class StutterAgent {
     static final String SET_SCREEN = "method_1507", SPLASH = "net/minecraft/class_425", FPS_LIMITER = "net/minecraft/class_9919", LIMITER_UPDATE = "method_61937";
 
     public static void premain(String args, Instrumentation inst) {
+        Warm.inst = inst;   // warm start records/preloads Knot classes (Warm)
         final boolean meter = !"off".equals(System.getProperty("orbit.meter"));
         Perf.loadBoot();
         Perf.applyModConfigs();
@@ -104,11 +107,12 @@ public final class StutterAgent {
                 final boolean skins = SKIN_DOWNLOADER.equals(name), tab = PLAYER_LIST_ENTRY.equals(name);
                 final boolean ticks = MINECRAFT_CLIENT.equals(name), attacks = INTERACTION_MANAGER.equals(name), net = NET_HANDLER.equals(name);
                 final boolean conn = CONNECTION.equals(name);
-                final boolean shoulder = SHOULDER.equals(name), living = LIVING_RENDERER.equals(name), capeFeature = CAPE_FEATURE.equals(name), playerModel = PLAYER_MODEL.equals(name), held = HELD_ITEM.equals(name), nametag = PLAYER_RENDERER.equals(name), elytra = ELYTRA_FEATURE.equals(name), tabHud = PLAYER_LIST_HUD.equals(name), chatHud = CHAT_HUD.equals(name);
+                final boolean shoulder = SHOULDER.equals(name), living = LIVING_RENDERER.equals(name), capeFeature = CAPE_FEATURE.equals(name), playerModel = PLAYER_MODEL.equals(name), held = HELD_ITEM.equals(name), nametag = PLAYER_RENDERER.equals(name), elytra = ELYTRA_FEATURE.equals(name), tabHud = PLAYER_LIST_HUD.equals(name), chatHud = CHAT_HUD.equals(name), msgHandler = MESSAGE_HANDLER.equals(name);
                 final boolean screen = SCREEN.equals(name);
+                final boolean entityRm = "net/minecraft/class_898".equals(name);   // EntityRenderManager.shouldRender: lobby player hiding (Director)
                 final boolean overlay = OVERLAY.equals(name), ctxBar = CONTEXT_BAR.equals(name);
                 final boolean worldR = "net/minecraft/class_761".equals(name), stack = "net/minecraft/class_1799".equals(name), boss = "net/minecraft/class_337".equals(name), chatScreen = "net/minecraft/class_408".equals(name), itemR = "net/minecraft/class_916".equals(name), drawCtx = "net/minecraft/class_332".equals(name), label = "net/minecraft/class_11689$class_12050".equals(name);
-                if (!label && !drawCtx && !itemR && !worldR && !stack && !boss && !chatScreen && !overlay && !ctxBar && !splash && !levelLoad && !connectS && !messageS && !hitboxR && !cubeMap && !limiter && !screen && !glfw && !render && !saves && !widget && !hud && !mouse && !keyboard && !skins && !tab && !ticks && !attacks && !net && !conn && !shoulder && !living && !capeFeature && !playerModel && !held && !nametag && !elytra && !tabHud && !chatHud) return null;
+                if (!entityRm && !label && !drawCtx && !itemR && !worldR && !stack && !boss && !chatScreen && !overlay && !ctxBar && !splash && !levelLoad && !connectS && !messageS && !hitboxR && !cubeMap && !limiter && !screen && !glfw && !render && !saves && !widget && !hud && !mouse && !keyboard && !skins && !tab && !ticks && !attacks && !net && !conn && !shoulder && !living && !capeFeature && !playerModel && !held && !nametag && !elytra && !tabHud && !chatHud && !msgHandler) return null;
                 try {
                     ClassReader reader = new ClassReader(bytes);
                     ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
@@ -283,6 +287,10 @@ public final class StutterAgent {
                                     protected void onMethodEnter() {
                                         mv.visitMethodInsn(INVOKESTATIC, "orbit/agent/Meter", "frame", "()V", false);
                                     }
+                                    @Override
+                                    protected void onMethodExit(int opcode) {   // flipFrame = buffer swap + event poll: its length is the present time
+                                        if (opcode != ATHROW) mv.visitMethodInsn(INVOKESTATIC, "orbit/agent/Meter", "flipped", "()V", false);
+                                    }
                                 };
                             }
                             // LevelStorage(Path saves, Path backups, ...): swap both before anything
@@ -320,6 +328,22 @@ public final class StutterAgent {
                                         super.visitVarInsn(Opcodes.ALOAD, 3);   // the long window takes slots 1-2
                                         super.visitVarInsn(Opcodes.ILOAD, 4);
                                         super.visitMethodInsn(Opcodes.INVOKESTATIC, "orbit/agent/Hud", "click", "(Ljava/lang/Object;I)V", false);
+                                    }
+                                };
+                            }
+                            if (entityRm && "method_3950".equals(method) && "(Lnet/minecraft/class_1297;Lnet/minecraft/class_4604;DDD)Z".equals(desc)) {
+                                return new AdviceAdapter(Opcodes.ASM9, mv, access, method, desc) {
+                                    @Override
+                                    protected void onMethodEnter() {
+                                        // if (Director.hide(entity)) return false;   (render only: the entity, its hitbox and its updates stay)
+                                        mv.visitVarInsn(ALOAD, 1);
+                                        mv.visitMethodInsn(INVOKESTATIC, "orbit/agent/Director", "hide", "(Ljava/lang/Object;)Z", false);
+                                        Label go = new Label();
+                                        mv.visitJumpInsn(IFEQ, go);
+                                        mv.visitInsn(ICONST_0);
+                                        mv.visitInsn(IRETURN);
+                                        mv.visitLabel(go);
+                                        mv.visitFrame(Opcodes.F_NEW, 6, new Object[] { "net/minecraft/class_898", "net/minecraft/class_1297", "net/minecraft/class_4604", Opcodes.DOUBLE, Opcodes.DOUBLE, Opcodes.DOUBLE }, 0, new Object[0]);
                                     }
                                 };
                             }
@@ -561,12 +585,27 @@ public final class StutterAgent {
                                 return new AdviceAdapter(Opcodes.ASM9, mv, access, method, desc) {
                                     @Override
                                     protected void onMethodEnter() {
-                                        // text = Fx.chat(this, text);   (Troll.onChat runs inside)
+                                        // Troll.onChat(text, signature, indicator); text = Fx.chat(this, text);
+                                        mv.visitVarInsn(ALOAD, 1);
+                                        mv.visitVarInsn(ALOAD, 2);
+                                        mv.visitVarInsn(ALOAD, 3);
+                                        mv.visitMethodInsn(INVOKESTATIC, "orbit/agent/Troll", "onChat", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", false);
                                         mv.visitVarInsn(ALOAD, 0);
                                         mv.visitVarInsn(ALOAD, 1);
                                         mv.visitMethodInsn(INVOKESTATIC, "orbit/agent/Fx", "chat", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
                                         mv.visitTypeInsn(CHECKCAST, "net/minecraft/class_2561");
                                         mv.visitVarInsn(ASTORE, 1);
+                                    }
+                                };
+                            }
+                            if (msgHandler && ON_SIGNED_CHAT.equals(method) && "(Lnet/minecraft/class_7471;Lcom/mojang/authlib/GameProfile;Lnet/minecraft/class_2556$class_7602;)V".equals(desc)) {
+                                return new AdviceAdapter(Opcodes.ASM9, mv, access, method, desc) {
+                                    @Override
+                                    protected void onMethodEnter() {
+                                        // Troll.signed(message, params);
+                                        mv.visitVarInsn(ALOAD, 1);
+                                        mv.visitVarInsn(ALOAD, 3);
+                                        mv.visitMethodInsn(INVOKESTATIC, "orbit/agent/Troll", "signed", "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
                                     }
                                 };
                             }
@@ -787,6 +826,7 @@ public final class StutterAgent {
                             : elytra ? "[Orbit] wings hooked into ElytraFeatureRenderer"
                             : tabHud ? "[Orbit] Orbit marks hooked into the tab list"
                             : chatHud ? "[Orbit] troll week hooked into chat"
+                            : msgHandler ? "[Orbit] troll week hooked into signed chat"
                             : screen ? "[Orbit] party lineup hooked into Screen.render"
                             : "[Orbit] stutter meter attached to " + (glfw ? "glfwPollEvents" : "RenderSystem.flipFrame"));
                     return writer.toByteArray();

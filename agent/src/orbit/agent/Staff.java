@@ -12,25 +12,28 @@ import java.security.spec.X509EncodedKeySpec;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Orbit staff roles ("CEO", "Mod"...) the owner hands out in the launcher's Admin page. The list is a small text
- * file on the orbit-releases "staff" release, signed with the owner's cape key: lines "name<TAB>role", then
- * "sig<TAB><base64 Ed25519 over everything before that line>". Only a list the owner signed is ever shown, so
- * nobody can make themselves CEO. Refreshed every 15 minutes in the background; shown in the tab list and name tags.
+ * file on the orbit-releases "staff" release, signed with the owner's cape key: lines "uuid<TAB>name<TAB>role", then
+ * "sig<TAB><base64 Ed25519 over everything before that line>". Only a list the owner signed is ever shown, and roles
+ * go by Mojang UUID (offline v3 UUIDs never match), so nobody can make themselves CEO by taking a name. Old
+ * "name<TAB>role" rows are for older Orbits and ignored here. Refreshed every 15 minutes in the background; shown in the tab list and name tags.
  */
 final class Staff {
     private Staff() {}
     private static final String URL = "https://github.com/nxtltxkiller/orbit-releases/releases/download/staff/staff.txt";
-    private static volatile Map<String, String> roles = new ConcurrentHashMap<>();   // lower-case name -> role
+    private static volatile Map<UUID, String> roles = new ConcurrentHashMap<>();   // Mojang UUID -> role
+    private static final int MAX = 64 * 1024;   // a staff list is a few hundred bytes; never read more than this
     private static volatile long nextFetch;
 
     /** This player's staff role, or null. Never blocks: the first calls just start the download. */
-    static String role(String name) {
+    static String role(UUID id) {
         long now = System.currentTimeMillis();
         if (now >= nextFetch) { nextFetch = now + 15 * 60_000; fetch(); }
-        return name == null ? null : roles.get(name.toLowerCase());
+        return id == null || id.version() != 4 ? null : roles.get(id);
     }
     static boolean any() { role(null); return !roles.isEmpty(); }
 
@@ -72,7 +75,12 @@ final class Staff {
         int code;
         try { code = c.getResponseCode(); } catch (java.io.IOException x) { throw new java.io.IOException(x + " for " + url + " (" + c.getURL().getHost() + ", " + (System.currentTimeMillis() - t0) + " ms, proxy " + System.getProperty("https.proxyHost") + ", v6 " + System.getProperty("java.net.preferIPv6Addresses") + ")"); }
         if (code != 200) throw new java.io.IOException("HTTP " + code + " for " + url);
-        try (java.io.InputStream in = c.getInputStream()) { return new String(in.readAllBytes(), StandardCharsets.UTF_8); }
+        if (c.getContentLengthLong() > MAX) throw new java.io.IOException("staff list too big: " + url);
+        try (java.io.InputStream in = c.getInputStream()) {
+            byte[] b = in.readNBytes(MAX + 1);
+            if (b.length > MAX) throw new java.io.IOException("staff list too big: " + url);
+            return new String(b, StandardCharsets.UTF_8);
+        }
     }
 
     /** Parses and verifies a staff file; on a bad signature nothing changes. Package-visible for the self-check. */
@@ -86,10 +94,13 @@ final class Staff {
             s.initVerify(key());
             s.update(body);
             if (!s.verify(sig)) { System.out.println("[Orbit] staff list: bad signature, ignored"); return false; }
-            Map<String, String> next = new java.util.HashMap<>();
+            Map<UUID, String> next = new java.util.HashMap<>();
             for (String line : text.substring(0, at).split("\n")) {
                 String[] p = line.split("\t");
-                if (p.length == 2 && p[0].matches("[A-Za-z0-9_]{1,16}") && p[1].matches("[A-Za-z0-9 +&.-]{1,16}")) next.put(p[0].toLowerCase(), p[1]);
+                if (p.length == 3 && p[0].matches("[0-9a-fA-F]{32}|[0-9a-fA-F-]{36}") && p[1].matches("[A-Za-z0-9_]{1,16}") && p[2].matches("[A-Za-z0-9 +&.-]{1,16}")) {
+                    UUID u = UUID.fromString(p[0].replace("-", "").replaceFirst("(\\w{8})(\\w{4})(\\w{4})(\\w{4})(\\w{12})", "$1-$2-$3-$4-$5"));
+                    if (u.version() == 4) next.put(u, p[2]);   // name (p[1]) is only for people reading the file
+                }
             }
             roles = new ConcurrentHashMap<>(next);   // swap, so readers never see an empty map mid-refresh
             System.out.println("[Orbit] staff list: " + next.size() + " role(s)");

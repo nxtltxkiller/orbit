@@ -83,16 +83,19 @@ public final class Perf {
     /** True when it paced the frame (Minecraft's limiter is skipped). */
     public static boolean limit(int fps) {
         if (broken || !precise || fps <= 0) return false;
-        try {
-            if (waitEvents == null) waitEvents = MethodHandles.lookup().findStatic(Class.forName("org.lwjgl.glfw.GLFW"), "glfwWaitEventsTimeout", MethodType.methodType(void.class, double.class));
-            long period = 1_000_000_000L / fps, now = System.nanoTime(), target = next;
-            if (target == 0 || now - target > period) target = now;   // more than a frame late (loading, a hitch): start over
-            long rem;
-            while ((rem = target - System.nanoTime()) > 1_500_000L) waitEvents.invokeExact((rem - 1_000_000L) / 1e9);
-            while (System.nanoTime() < target) Thread.onSpinWait();
-            next = target + period;
-            return true;
-        } catch (Throwable t) { broken = true; System.out.println("[Orbit] precise limiter off: " + t); return false; }
+        try { next = pace(fps, next); return true; }
+        catch (Throwable t) { broken = true; System.out.println("[Orbit] precise limiter off: " + t); return false; }
+    }
+    /** Waits until the frame due at `due` (0 = now), handling input while more than 1.5 ms are left, spinning the rest.
+     *  Returns when the next frame is due. Also used by Director's caps. */
+    static long pace(int fps, long due) throws Throwable {
+        if (waitEvents == null) waitEvents = MethodHandles.lookup().findStatic(Class.forName("org.lwjgl.glfw.GLFW"), "glfwWaitEventsTimeout", MethodType.methodType(void.class, double.class));
+        long period = 1_000_000_000L / fps, now = System.nanoTime(), target = due;
+        if (target == 0 || now - target > period) target = now;   // more than a frame late (loading, a hitch): start over
+        long rem;
+        while ((rem = target - System.nanoTime()) > 1_500_000L) waitEvents.invokeExact((rem - 1_000_000L) / 1e9);
+        while (System.nanoTime() < target) Thread.onSpinWait();
+        return target + period;
     }
 
     // ------------------------------------------------------------------ FPS guard (perf.guard, off by default)
@@ -134,6 +137,7 @@ public final class Perf {
         if (vd > 5) { set(vo, vd - 1); return "render distance " + vd + " -> " + (vd - 1); }
         return null;
     }
+    static int refreshHz() { return refreshRate(); }
     private static int refreshRate() {
         try {
             Class<?> g = Class.forName("org.lwjgl.glfw.GLFW");
@@ -187,6 +191,17 @@ public final class Perf {
             Enum<?> v = (Enum<?>) get(opt);
             Object[] all = v.getDeclaringClass().getEnumConstants();
             set(opt, all[Math.floorMod(v.ordinal() + dir, all.length)]);
+        } catch (Throwable t) { System.out.println("[Orbit] option " + getter + ": " + t); }
+    }
+    /** An enum option's ordinal, or -1. */
+    static int enumOrdinal(String getter) { try { return ((Enum<?>) get(option(getter))).ordinal(); } catch (Throwable t) { System.out.println("[Orbit] option " + getter + ": " + t); return -1; } }
+    /** Sets an enum option by ordinal; write=false leaves options.txt alone (a temporary change). */
+    static void setEnum(String getter, int ordinal, boolean write) {
+        try {
+            Object opt = option(getter);
+            Object[] all = ((Enum<?>) get(opt)).getDeclaringClass().getEnumConstants();
+            if (ordinal < 0 || ordinal >= all.length) return;
+            if (write) set(opt, all[ordinal]); else Refl.method(opt, "method_41748", Object.class).invoke(opt, all[ordinal]);
         } catch (Throwable t) { System.out.println("[Orbit] option " + getter + ": " + t); }
     }
     static boolean bool(String getter) { try { return (Boolean) get(option(getter)); } catch (Throwable t) { return false; } }

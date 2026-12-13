@@ -41,7 +41,7 @@ public final class Pets {
     private Pets() {}
 
     // The bunny's looks, in marker order: only ever append. Must match PET_VARIANTS in src/capes.js.
-    static final String[] VARIANTS = { "snow", "storm", "trapper", "midnight", "skin", "chick", "wolf_pvp", "wolf_trapper", "totem", "crystal", "pearl", "spider", "anchor", "reaper" };
+    static final String[] VARIANTS = { "snow", "storm", "trapper", "midnight", "skin", "chick", "wolf_pvp", "wolf_trapper", "totem", "crystal", "pearl", "spider", "anchor", "reaper", "ghost", "wolf_spirit" };
     static final int WOLF = 6;   // 6, 7: mini wolves that walk after you (box models, drawn only: nothing can hit them)   // "chick": the new yellow baby chicken, Orbit's own box model
     static final int DUCKS = 5;   // "skin": dressed in its owner's skin
     static final int SKIN = 4;
@@ -200,6 +200,7 @@ public final class Pets {
     private static final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
     private static final Pattern COS = Pattern.compile("\"message\":\"([0-9a-f]{32}) cos (-?\\d{1,3}(?:,-?\\d{1,3}){3,15})\"");
     private static final Pattern TIME = Pattern.compile("\"time\":(\\d+)");
+    private static final Pattern CAPESIG = Pattern.compile("\"message\":\"([0-9a-f]{32}) capesig ([a-z0-9-]{1,40}) ([A-Za-z0-9+/]{86}==)\"");
     private static final Pattern RAW = Pattern.compile("\"message\":\"([^\"\\\\]*)\"");
     private static final Pattern MSG = Pattern.compile("\"event\":\"message\".*?\"message\":\"([0-9a-f]{32}) ([a-z]+)\"");
 
@@ -222,10 +223,12 @@ public final class Pets {
                         if (payload == null) return;
                         String line = raw.substring(0, rm.start(1)) + payload + raw.substring(rm.end(1));
                         if (Ranked.relayLine(line)) return;   // someone's SR (Orbit Ranked)
+                        Matcher cs = CAPESIG.matcher(line);
+                        if (cs.find()) { Capes.relaySig(uuid(cs.group(1)), cs.group(2), cs.group(3)); return; }   // the owner's signature for someone's rare cape
                         Matcher c = COS.matcher(line);
                         if (c.find()) {   // someone's clothes: pet, seat, aura, hands (the newest message wins)
                             String[] f = c.group(2).split(",");
-                            int[] v = { -1, 0, 0, 0, 0, 0, 100, 0, 0, -1, 0, 0, 0, 0 };   // pet, seat, aura, hands, hat, wings, wing size %, wing height, wing distance, cape, back, trail, kill fx, name glow
+                            int[] v = { -1, 0, 0, 0, 0, 0, 100, 0, 0, -1, 0, 0, 0, 0, 0 };   // pet, seat, aura, hands, hat, wings, wing size %, wing height, wing distance, cape, back, trail, kill fx, name glow, title (1 Tryhard)
                             for (int i = 0; i < Math.min(f.length, v.length); i++) v[i] = Integer.parseInt(f[i]);
                             v[6] = Math.max(40, Math.min(180, v[6])); v[7] = Math.max(-8, Math.min(8, v[7])); v[8] = Math.max(-2, Math.min(6, v[8]));   // same limits as the Wardrobe sliders: no giant wings from a forged message
                             cos.put(uuid(c.group(1)), v);
@@ -268,15 +271,60 @@ public final class Pets {
     // value = { time ms, kind } (kind 0 = old relay message: use that player's own kill effect)
     private static final Map<UUID, long[]> killFx = new ConcurrentHashMap<>();
     /** You won a round against victim (null = unknown): your kill effect plays on them, for everyone on Orbit. */
-    static void killed(Object victim) {
+    static void killed(Object victim) { killed(victim, null); }
+    static void killed(Object victim, double[] pos) {
         UUID me = self();
         int kind = myCos()[12];
         if (me == null || kind <= 0) return;
         UUID at = victim instanceof UUID v ? v : me;
         killFx.put(at, new long[] { System.currentTimeMillis(), kind });
+        if (pos != null) killAt = new double[] { pos[0], pos[1], pos[2], System.currentTimeMillis(), kind, at.hashCode() };
         // "<uuid> kfx<a..>": the letter carries the kind (old Orbits ignore the word; they only knew "killfx")
         String body = Relay.sign(at.toString().replace("-", "") + " kfx" + (char) ('a' + Math.min(25, kind)));
         http.sendAsync(HttpRequest.newBuilder(URI.create("https://ntfy.sh/" + TOPIC)).header("User-Agent", "Orbit").POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.discarding()).exceptionally(e -> null);
+    }
+    // Most servers remove or respawn the victim the moment it dies, so the effect drawn on its body never shows. When the
+    // body isn't drawing, the same effect plays on the HUD at the spot it died, projected from the world (still in 3D).
+    private static volatile double[] killAt;   // { x, y, z, time ms, kind, victim hash }
+    private static volatile long killSeenAt; private static volatile int killSeenWho;
+    static void killHud(Object ctx, int W, int H, Object player) {
+        double[] k = killAt;
+        if (k == null) return;
+        long age = System.currentTimeMillis() - (long) k[3];
+        if (age > 1400) { killAt = null; return; }
+        if (killSeenWho == (int) k[5] && System.currentTimeMillis() - killSeenAt < 120) return;   // the body is drawing it
+        try {
+            float[] p = Waypoints.project(player, k[0], k[1] + 0.9, k[2], W, H);
+            if (p == null) return;
+            Ui.frame(ctx);
+            float t = age / 1000f, fade = Math.max(0, 1 - t / 1.4f), s = Math.max(0.4f, Math.min(40, p[2])), cx = p[0], cy = p[1];
+            int kind = (int) k[4];
+            if (kind == 3) {   // lightning: a jagged white-blue bolt down onto the spot, flashing
+                if ((age / 70) % 3 == 2 && t < 0.6f) return;
+                float x = cx, y = 0;
+                java.util.Random r = new java.util.Random((long) k[3]);
+                while (y < cy) { float nx = cx + (r.nextFloat() - 0.5f) * s * 0.8f, ny = Math.min(cy, y + s * (0.3f + r.nextFloat() * 0.4f)); Ui.line(x, y, nx, ny, Math.max(1, s * 0.06f), ((int) (255 * fade) << 24) | 0xE8F2FF); x = nx; y = ny; }
+                Ui.rrect(cx - s * 0.6f, cy - s * 0.15f, cx + s * 0.6f, cy + s * 0.15f, s * 0.15f, ((int) (120 * fade) << 24) | 0xB8D4FF);
+                return;
+            }
+            if (kind == 4) {   // web snare: spokes and rings flick open
+                float open = 1 - (float) Math.pow(1 - Math.min(1, t / 0.35f), 3), R = s * (0.3f + 1.4f * open);
+                int col = ((int) (220 * fade) << 24) | 0xF0F4FA;
+                for (int i = 0; i < 8; i++) { double a = i * Math.PI / 4 + 0.2; Ui.line(cx, cy, cx + (float) Math.cos(a) * R, cy + (float) Math.sin(a) * R * 0.55f, Math.max(0.8f, s * 0.025f), col); }
+                for (int ring = 1; ring <= 4; ring++) { float rr = R * ring / 4f; for (int i = 0; i < 8; i++) { double a = i * Math.PI / 4 + 0.2, b = a + Math.PI / 4; Ui.line(cx + (float) Math.cos(a) * rr, cy + (float) Math.sin(a) * rr * 0.55f, cx + (float) Math.cos(b) * rr, cy + (float) Math.sin(b) * rr * 0.55f, Math.max(0.6f, s * 0.018f), col); } }
+                return;
+            }
+            boolean soul = kind == 2;
+            for (int i = 0; i < 34; i++) {   // gold burst flies out; soul flames rise
+                float a = (float) (i * 2.39996), sp = 0.6f + hashF(i, kind, 9) * 0.9f, life = Math.min(1, t / 1.2f);
+                float dx = soul ? (float) Math.cos(a) * s * 0.35f * (0.4f + life) : (float) Math.cos(a) * s * sp * 1.3f * (1 - (float) Math.pow(1 - life, 2.2));
+                float dy = soul ? -s * (0.2f + sp * 1.4f * life) : (float) Math.sin(a) * s * sp * 0.9f * (1 - (float) Math.pow(1 - life, 2.2)) + s * 0.6f * life * life;
+                float sz = Math.max(0.8f, s * (soul ? 0.09f : 0.07f) * (1 - life * 0.6f));
+                int col = soul ? (i % 3 == 0 ? 0xE8FFFF : 0x5FE0F0) : (i % 4 == 0 ? 0xFFF6C8 : i % 4 == 1 ? 0xFFD24A : 0xF5A623);
+                Ui.rrect(cx + dx - sz, cy + dy - sz, cx + dx + sz, cy + dy + sz, sz, ((int) (255 * fade) << 24) | col);
+            }
+            if (!soul && t < 0.45f) { float rr = s * (0.2f + t * 3.2f); Ui.rrect(cx - rr, cy - rr * 0.6f, cx + rr, cy + rr * 0.6f, rr * 0.6f, ((int) (90 * (1 - t / 0.45f)) << 24) | 0xFFE7A0); }
+        } catch (Throwable ignored) {}
     }
     /** Particles streaming off your feet and drifting behind you (more when you move). */
     private static void drawTrail(Object entry, Object vc, int kind, float age, float amp, float[] right) throws Exception {
@@ -365,11 +413,23 @@ public final class Pets {
     // What you wear on top of your skin's pet: which pet, where it sits, an aura, flaming hands. Yours is kept in
     // hud.properties (cos.*) and sent over the relay; others' arrive the same way. Only players whose skin
     // carries a signed pet marker are drawn with any of it.
-    static final String[] AURAS = { "None", "Ultra Instinct", "Super Saiyan", "Blue", "Rose", "Kaioken", "Broly", "Void", "Ice", "Rainbow", "Lightning", "Dragons", "Water", "Lava" };
+    static final String[] AURAS = auras();
+    private static String[] auras() {
+        String[] base = { "None", "Ultra Instinct", "Super Saiyan", "Blue", "Rose", "Kaioken", "Broly", "Void", "Ice", "Rainbow", "Lightning", "Dragons", "Water", "Lava" };
+        String[] all = java.util.Arrays.copyOf(base, base.length + Auras.NAMES.length);
+        System.arraycopy(Auras.NAMES, 0, all, base.length, Auras.NAMES.length);
+        return all;
+    }
     // -1 rainbow, -2 lightning, -3 three dragons circling you, -4 a water pool at your feet, -5 a lava pool
-    static final int[] AURA_RGB = { 0, 0xB8C8D8, 0xD8B868, 0x5A7EA0, 0xB07A88, 0xA8443C, 0x6E9A6E, 0x6A5A8A, 0xC8D8E4, -1, -2, -3, -4, -5 };   // sleek, muted tones
+    static final int[] AURA_RGB = auraRgb();   // -10 - i: Auras style i
+    private static int[] auraRgb() {
+        int[] base = { 0, 0xB8C8D8, 0xD8B868, 0x5A7EA0, 0xB07A88, 0xA8443C, 0x6E9A6E, 0x6A5A8A, 0xC8D8E4, -1, -2, -3, -4, -5 };
+        int[] all = java.util.Arrays.copyOf(base, base.length + Auras.NAMES.length);
+        for (int i = 0; i < Auras.NAMES.length; i++) all[base.length + i] = -10 - i;
+        return all;
+    }   // sleek, muted tones
     /** A plain colour for an aura (the special ones get their own). */
-    static int auraBase(int code, float t) { return code == -2 ? 0x8CCBFF : code == -3 ? 0xFF6A2A : code == -4 ? 0x3CA8FF : code == -5 ? 0xFF5A10 : tint(code, t); }
+    static int auraBase(int code, float t) { return code <= -10 ? Auras.COL[-10 - code] : code == -2 ? 0x8CCBFF : code == -3 ? 0xFF6A2A : code == -4 ? 0x3CA8FF : code == -5 ? 0xFF5A10 : tint(code, t); }
     static final String[] HANDS = { "None", "Fire", "Blue", "Green", "Purple", "Gold", "White", "Pink", "Red", "Rainbow", "Cyan", "Lime", "Orange", "Ice", "Magenta", "Shadow", "Multicolor" };
     static final int[] HAND_RGB = { 0, 0xFF7A1A, 0x3CA8FF, 0x5CFF4A, 0xB45CFF, 0xFFD23C, 0xFFFFFF, 0xFF5CA8, 0xFF2020, -1, 0x22F0FF, 0xB8FF2A, 0xFF9A10, 0xA8E8FF, 0xFF2AE0, 0x6A3AA8, -6 };   // -6: every flame its own colour
     private static final Map<UUID, int[]> cos = new ConcurrentHashMap<>();
@@ -381,10 +441,18 @@ public final class Pets {
         if (!trapper()) { if (c[4] >= TRAPPER_HAT) c[4] = 0; if (c[11] >= TRAPPER_FX) c[11] = 0; if (c[12] >= TRAPPER_FX) c[12] = 0; }   // the Trapper catalog is inwardo's
         return c;
     }
+    // cached per layout version: capeOverride / glowOf ask for this per player per frame (14 lookups each)
+    private static int[] cosMemo; private static int cosMemoV = -1; private static long cosMemoAt;
     private static int[] myCos0() {
-        return new int[] { (int) Hud.f("cos", "pet", -1), (int) Hud.f("cos", "seat", 0), (int) Hud.f("cos", "aura", 0), (int) Hud.f("cos", "hands", 0), (int) Hud.f("cos", "hat", 0), (int) Hud.f("cos", "wings", 0),
+        long now = System.currentTimeMillis();
+        if (cosMemo != null && cosMemoV == Hud.version && now - cosMemoAt < 1000) return cosMemo.clone();
+        cosMemoV = Hud.version; cosMemoAt = now; cosMemo = myCos1();
+        return cosMemo.clone();
+    }
+    private static int[] myCos1() {
+        return new int[] { (int) Hud.f("cos", "pet", -1), (int) Hud.f("cos", "seat", 0), TEST_AURA >= 0 ? Math.min(AURAS.length - 1, TEST_AURA + testShotsDone) : (int) Hud.f("cos", "aura", 0), (int) Hud.f("cos", "hands", 0), (int) Hud.f("cos", "hat", 0), (int) Hud.f("cos", "wings", 0),
             (int) Hud.f("cos", "wingSize", 100), (int) Hud.f("cos", "wingY", 0), (int) Hud.f("cos", "wingZ", 0), myCape(), (int) Hud.f("cos", "back", 0),
-            unlockedOr0(0, (int) Hud.f("cos", "trail", 0)), unlockedOr0(1, (int) Hud.f("cos", "killfx", 0)), unlockedOr0(2, (int) Hud.f("cos", "glow", 0)) };
+            unlockedOr0(0, (int) Hud.f("cos", "trail", 0)), unlockedOr0(1, (int) Hud.f("cos", "killfx", 0)), unlockedOr0(2, (int) Hud.f("cos", "glow", 0)), Winter.tryhard() ? 1 : 0 };
     }
     /** The label of one Clothes cell in the HUD editor. */
     static String cosLabel(int i) {
@@ -413,6 +481,8 @@ public final class Pets {
     }
     static UUID me() { return self(); }
     /** This player's name glow (0 none, 1 gold, 2 rainbow). */
+    /** 1 = the Tryhard rank (every winter day played), 0 = none. */
+    static int titleOf(UUID u) { if (u == null) return 0; int[] w = u.equals(self()) ? myCos() : cos.get(u); return w != null && w.length > 14 ? w[14] : 0; }
     static int glowOf(UUID u) { if (u == null) return 0; int[] w = u.equals(self()) ? myCos() : cos.get(u); return w != null && w.length > 13 ? w[13] : 0; }
     /** Sets one clothes field (0 pet, 1 seat, 2 aura, 3 hands) from the wardrobe. Saved and sent to everyone at once. */
     static void cosSet(int i, int v) {
@@ -450,11 +520,16 @@ public final class Pets {
         UUID me = self();
         if (me == null) return;
         int[] c = myCos();
-        String body = me.toString().replace("-", "") + " cos " + c[0] + "," + c[1] + "," + c[2] + "," + c[3] + "," + c[4] + "," + c[5] + "," + c[6] + "," + c[7] + "," + c[8] + "," + c[9] + "," + c[10] + "," + c[11] + "," + c[12] + "," + c[13];
+        String body = me.toString().replace("-", "") + " cos " + c[0] + "," + c[1] + "," + c[2] + "," + c[3] + "," + c[4] + "," + c[5] + "," + c[6] + "," + c[7] + "," + c[8] + "," + c[9] + "," + c[10] + "," + c[11] + "," + c[12] + "," + c[13] + "," + c[14];
         body = Relay.sign(body);
         HttpRequest req = HttpRequest.newBuilder(URI.create("https://ntfy.sh/" + TOPIC)).header("User-Agent", "Orbit")
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build();
         http.sendAsync(req, HttpResponse.BodyHandlers.discarding()).exceptionally(e -> null);
+        String sig = c[9] >= 0 && c[9] < Capes.CAPES.length ? Capes.sigFor(me, Capes.CAPES[c[9]]) : null;
+        if (sig != null) {   // a rare cape: others only draw it with the owner's signature for our UUID
+            String m = Relay.sign(me.toString().replace("-", "") + " capesig " + Capes.CAPES[c[9]] + " " + sig);
+            http.sendAsync(HttpRequest.newBuilder(URI.create("https://ntfy.sh/" + TOPIC)).header("User-Agent", "Orbit").POST(HttpRequest.BodyPublishers.ofString(m)).build(), HttpResponse.BodyHandlers.discarding()).exceptionally(e -> null);
+        }
         cosSent = true;
     }
     // Your aura also shows at the edges of your screen: a soft glow in its colour, pulsing; with the Lightning aura,
@@ -624,7 +699,7 @@ public final class Pets {
         } catch (Throwable t) { return new float[] { 1, 0 }; }
     }
     /** A small glowing cube (blocks), slightly turned so it reads as a particle. */
-    private static void sprite(Object vc, Object entry, Object m, float[] right, float x, float y, float z, float size, int argb) throws Exception {
+    static void sprite(Object vc, Object entry, Object m, float[] right, float x, float y, float z, float size, int argb) throws Exception {
         if (right != null) {   // a camera-facing square (both sides): 8 vertices instead of a 24-vertex cube, same look from the viewer
             float s = size * 0.9f, rx = right[0] * s, rz = right[1] * s;
             float ax = x - rx, az = z - rz, bx = x + rx, bz = z + rz, y0 = y - s, y1 = y + s;
@@ -648,7 +723,7 @@ public final class Pets {
         cface(vc, entry, m, 0xF000F0, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, side, 0, 1, 0);
     }
     /** A flat disc that fades from its centre colour to its rim colour (both sides), at height y. */
-    private static void disc(Object vc, Object entry, Object m, float cx, float y, float cz, float r, int center, int rim, int segs) throws Exception {
+    static void disc(Object vc, Object entry, Object m, float cx, float y, float cz, float r, int center, int rim, int segs) throws Exception {
         for (int i = 0; i < segs; i++) {
             double a0 = i * Math.PI * 2 / segs, a1 = (i + 1) * Math.PI * 2 / segs;
             float x0 = cx + (float) Math.cos(a0) * r, z0 = cz + (float) Math.sin(a0) * r, x1 = cx + (float) Math.cos(a1) * r, z1 = cz + (float) Math.sin(a1) * r;
@@ -1227,10 +1302,14 @@ public final class Pets {
     private static final Map<UUID, double[]> follows = new ConcurrentHashMap<>();
     // per pet: 0-2 x y z, 3 nanos, 4 walk phase, 5 facing, 6 speed, 7-8 spot (model lx, lz), 9 next spot time (s),
     // 10-11 owner's last x z, 12 owner speed, 13 seconds idle at its spot (sits after a while), 14 side (+1 / -1)
+    private static Class<?> followCls; private static java.lang.reflect.Field fFx, fFy, fFz, fFyaw;
     private static float[] follow(UUID who, Object state) throws Exception {
         Class<?> c = state.getClass();
-        double px = c.getField("field_53325").getDouble(state), py = c.getField("field_53326").getDouble(state), pz = c.getField("field_53327").getDouble(state);
-        double b = Math.toRadians(c.getField("field_53446").getFloat(state)), cb = Math.cos(b), sb = Math.sin(b);
+        if (c != followCls) {   // was four Class.getField searches per pet per frame
+            fFx = c.getField("field_53325"); fFy = c.getField("field_53326"); fFz = c.getField("field_53327"); fFyaw = c.getField("field_53446"); followCls = c;   // last: a failed lookup is retried
+        }
+        double px = fFx.getDouble(state), py = fFy.getDouble(state), pz = fFz.getDouble(state);
+        double b = Math.toRadians(fFyaw.getFloat(state)), cb = Math.cos(b), sb = Math.sin(b);
         long now = System.nanoTime();
         double sec = now / 1e9;
         double[] f = follows.get(who);
@@ -1281,7 +1360,8 @@ public final class Pets {
     }
 
     // theme 0 PvP: black fur, red collar and eyes. theme 1 Trapper: purple fur with lime stripes, lime collar and eyes.
-    private static final int[][] WOLF_LOOK = { { 0x24242A, 0x34343C, 0x46464F, 0xD01828, 0xFF3048, 0xE8E8EE }, { 0x45266A, 0x34195A, 0x6FC856, 0x5DAE48, 0x8CFF5A, 0xF0E070 } };
+    private static final int[][] WOLF_LOOK = { { 0x24242A, 0x34343C, 0x46464F, 0xD01828, 0xFF3048, 0xE8E8EE }, { 0x45266A, 0x34195A, 0x6FC856, 0x5DAE48, 0x8CFF5A, 0xF0E070 },
+            { 0xBFE6FF, 0x9FD2FF, 0xE8F7FF, 0x5AB8FF, 0x7FF0FF, 0xFFFFFF } };   // 2 spirit: icy see-through blue, drawn full-bright
     // A puppy: big round head, short body and legs, big shiny eyes, pink cheeks, tongue out when it runs, little hops,
     // sits when it has been still a moment and sends up a heart now and then.
     private static void drawWolf(Object entry, Object vc, int light, int theme, float[] w, float age) throws Exception {
@@ -1376,7 +1456,7 @@ public final class Pets {
     // ------------------------------------------------------------------ PvP and trapping buddies (follow like the wolves)
     // 8 totem, 9 end crystal (floats), 10 ender pearl (floats), 11 mini spider, 12 respawn anchor.
     private static void drawBuddy(Object entry, Object vc, int light, int kind, float[] w, float age) throws Exception {
-        boolean floats = kind == 9 || kind == 10 || kind == 13, moving = w[5] > 0.08f;
+        boolean floats = kind == 9 || kind == 10 || kind == 13 || kind == 14, moving = w[5] > 0.08f;
         Object m = copy(posMatrix.invoke(entry));
         float hover = floats ? -16 - (float) Math.sin(age * 0.09f) * 1.5f : 0;   // floaters bob at shoulder height
         call(m, "translate", w[0], w[1] + hover / 16f, w[2]);
@@ -1448,6 +1528,38 @@ public final class Pets {
                 call(rm, "translate", 0f, 2f / 16f, 0f);
                 drawModel(vc, entry, rm, light, ModelData.REAPER_PET, 1, (float) Math.sin(age * 0.15f) * 0.35f);
             }
+            case 14 -> {   // ghost buddy: a round sheet ghost, glowing, wavy hem, waving nubs, wisps trailing behind
+                Object g = copy(m);
+                call(g, "rotateX", moving ? 0.25f * w[5] : 0f);   // leans into the float when you move
+                int wh = 0xEEF4FF, sh = 0xD2DEF2, F = 0xF000F0;
+                cbox(vc, entry, g, F, -3, -12, -3, 6, 1, 6, wh);           // dome, rounded in steps
+                cbox(vc, entry, g, F, -4, -11, -4, 8, 1, 8, wh);
+                cbox(vc, entry, g, F, -4.5f, -10, -4.5f, 9, 8, 9, wh);      // body
+                cbox(vc, entry, g, F, -4.6f, -4, -4.6f, 9.2f, 1, 9.2f, sh);  // soft shade near the hem
+                for (int i = 0; i < 4; i++) {   // hem: four tabs rippling one after another
+                    float d = (float) Math.sin(age * 0.18f + i * 1.4f) * 0.9f + 1.4f;
+                    cbox(vc, entry, g, F, -4.5f + i * 2.25f, -3, -4.5f, 2.25f, d, 9, i % 2 == 0 ? wh : sh);
+                }
+                float wave = (float) Math.sin(age * (moving ? 0.35f : 0.15f)) * 0.6f;
+                for (int sd = -1; sd <= 1; sd += 2) {   // little arms
+                    Object a = copy(g);
+                    call(a, "translate", sd * 4.5f / 16f, -6.5f / 16f, 0f);
+                    call(a, "rotateZ", sd * (0.5f + (sd > 0 ? wave : -wave * 0.4f)));
+                    cbox(vc, entry, a, F, sd > 0 ? 0 : -2.2f, -1, -1, 2.2f, 2, 2, wh);
+                }
+                if (blink) { cbox(vc, entry, g, light, -3, -7.6f, -4.65f, 2, 0.4f, 0.2f, 0x10131C); cbox(vc, entry, g, light, 1, -7.6f, -4.65f, 2, 0.4f, 0.2f, 0x10131C); }
+                else for (int sd = -1; sd <= 1; sd += 2) {
+                    float ex = sd < 0 ? -3 : 1;
+                    cbox(vc, entry, g, light, ex, -9, -4.65f, 2, 2.8f, 0.2f, 0x10131C);           // big eyes
+                    cbox(vc, entry, g, F, ex + 0.3f, -8.6f, -4.75f, 0.7f, 0.7f, 0.12f, 0xFFFFFF);  // shine
+                }
+                cbox(vc, entry, g, light, -0.7f, -5.6f, -4.65f, 1.4f, 1.4f, 0.2f, 0x10131C);       // little "o" mouth
+                for (int sd = -1; sd <= 1; sd += 2) cbox(vc, entry, g, F, sd < 0 ? -4.2f : 2.6f, -6.4f, -4.65f, 1.6f, 0.8f, 0.15f, 0xFFB0C8);   // cheeks
+                for (int i = 1; i <= 4; i++) {   // wisps drifting off its back
+                    float tt = (age * 0.05f + i * 0.25f) % 1f, sz = 1.8f - tt * 1.4f;
+                    cbox(vc, entry, g, F, (float) Math.sin(i * 2.3f + age * 0.08f) * 2 - sz / 2, -5 - tt * 3 - sz / 2, 4.5f + tt * 5, sz, sz, sz, 0xCFE4FF);
+                }
+            }
             default -> {   // respawn anchor, waddling on two legs, charge glowing
                 for (int s = -1; s <= 1; s += 2) cbox(vc, entry, m, light, s * 1.6f - 0.9f, -2.5f + (s > 0 ? Math.max(0, swing) : Math.max(0, -swing)) * -1.2f, -0.9f, 1.8f, 2.5f, 1.8f, 0x1A1424);
                 float y = -2.5f - bob, glow = 0.6f + 0.4f * (float) Math.sin(age * 0.12f);
@@ -1466,6 +1578,7 @@ public final class Pets {
 
     // ------------------------------------------------------------------ the wheel (hold B, scroll, release)
     private static volatile boolean wheel;
+    static boolean wheelOpen() { return wheel; }
     private static volatile int pick;
     private static long lastPlay, demoAt;
     private static int demoNext;
@@ -1480,8 +1593,8 @@ public final class Pets {
             if (!ready) init(keyInput.getClass().getClassLoader());
             int k = (Integer) keyCode.invoke(keyInput);
             if (k != (int) Hud.f("pets", "key", KEY_B)) return;
-            if (action == 1 && !wheel && fScreen.get(client) == null && self() != null && Hud.b("pets", "emotes", true)) wheel = true;
-            else if (action == 0 && wheel) { wheel = false; play(pick); }
+            if (action == 1 && !wheel && fScreen.get(client) == null && self() != null && Hud.b("pets", "emotes", true)) { wheel = true; wheelAt = 0; wheelSel = -1; }
+            else if (action == 0 && wheel) { wheel = false; play(slots()[pick]); }
         } catch (Throwable t) { off(t); }
     }
 
@@ -1489,7 +1602,7 @@ public final class Pets {
     public static boolean scroll(double v) {
         if (orbit.agent.Fx.tipScroll(v)) return true;   // Scrollable Tooltips
         if (!wheel || v == 0) return false;
-        pick = Math.floorMod(pick + (v > 0 ? -1 : 1), EMOTES.length);
+        pick = Math.floorMod(pick + (v > 0 ? -1 : 1), 4);
         return true;
     }
 
@@ -1545,6 +1658,11 @@ public final class Pets {
     // the HUD first draws. Taken at the frame flip, so the world and HUD are both in it; works with the display asleep.
     private static final long TEST_SHOT_MS = Long.getLong("orbit.test.shot", -1) * 1000;
     private static long testShotAt;
+    // Test only: -Dorbit.test.aura=<first index> wears that aura; with -Dorbit.test.shots=N the game takes N shots
+    // -Dorbit.test.every=<ms> apart, moving to the next aura after each (a contact sheet of auras in one run).
+    private static final int TEST_AURA = Integer.getInteger("orbit.test.aura", -1), TEST_SHOTS = Integer.getInteger("orbit.test.shots", 1);
+    private static final long TEST_EVERY = Long.getLong("orbit.test.every", 2500);
+    private static int testShotsDone;
     private static boolean testKillDone;
     static void testShot() {
         if (TEST_SHOT_MS < 0 || testShotAt < 0 || !ready || fPlayer == null) return;
@@ -1558,7 +1676,8 @@ public final class Pets {
         }
         if (Boolean.getBoolean("orbit.test.killfx") && !testKillDone && now >= testShotAt - 500) { testKillDone = true; killed(null); }   // test: your kill effect, half a second before the shot
         if (now < testShotAt) return;
-        testShotAt = -1;
+        testShotAt = ++testShotsDone < TEST_SHOTS ? now + TEST_EVERY : -1;
+        cosMemo = null;
         try {
             Object fb = Refl.method(client, "method_1522").invoke(client);
             java.io.File dir = (java.io.File) Refl.field(client, "field_1697").get(client);
@@ -1571,7 +1690,7 @@ public final class Pets {
     public static void hud(Object ctx, int w, int h) {
         if (TEST_SCREEN != null && testAt >= 0) {
             if (testAt == 0) testAt = System.currentTimeMillis();
-            else if (System.currentTimeMillis() - testAt > 8000) { testAt = -1; if ("ranked".equals(TEST_SCREEN)) RankedView.open(); else if ("wardrobe".equals(TEST_SCREEN)) Wardrobe.open(); else if (TEST_SCREEN.startsWith("looks")) Looks.open(TEST_SCREEN.length() > 5 ? TEST_SCREEN.charAt(5) - '0' : 0); else if ("waypoints".equals(TEST_SCREEN)) { try { Waypoints.key(fPlayer.get(client)); } catch (Throwable ignored) {} } else HudEditor.testOpen(); }
+            else if (System.currentTimeMillis() - testAt > 8000) { testAt = -1; if ("ranked".equals(TEST_SCREEN)) RankedView.open(); else if ("wardrobe".equals(TEST_SCREEN)) Wardrobe.open(); else if ("pause".equals(TEST_SCREEN)) PauseMenu.testOpen(); else if (TEST_SCREEN.startsWith("looks")) Looks.open(TEST_SCREEN.length() > 5 ? TEST_SCREEN.charAt(5) - '0' : 0); else if ("waypoints".equals(TEST_SCREEN)) { try { Waypoints.key(fPlayer.get(client)); } catch (Throwable ignored) {} } else HudEditor.testOpen(); }
         }
         if (TEST_CMD != null && testCmdAt >= 0) {   // test only: run one command 5 s in (e.g. put on an elytra)
             if (testCmdAt == 0) testCmdAt = System.currentTimeMillis();
@@ -1601,32 +1720,74 @@ public final class Pets {
             int myAura = Math.min(myCos()[2], AURAS.length - 1);
             if (Ui.covered()) return;   // a full-screen Orbit menu hides the screen effects: don't draw them under it
             long e0 = Cost.start();
-            if (myAura > 0 && Hud.b("pets", "emotes", true) && Hud.b("cos", "edges", true)) edges(ctx, w, h, myAura, now);
+            if (myAura > 0 && !Hud.lite() && Hud.b("pets", "emotes", true) && Hud.b("cos", "edges", true)) edges(ctx, w, h, myAura, now);   // Lite / Competitive fight: no screen-edge aura
             Cost.end("aura screen", e0); e0 = Cost.start();
-            if (myAura > 0 && AURA_RGB[myAura] == -3 && Hud.b("cos", "edges", true)) dragonGlow(ctx, w, h, now);
+            if (myAura > 0 && !Hud.lite() && AURA_RGB[myAura] == -3 && Hud.b("cos", "edges", true)) dragonGlow(ctx, w, h, now);
             int myHands = Math.min(myCos()[3], HANDS.length - 1);
             if (myHands > 0 && !Hud.lite() && Hud.b("pets", "emotes", true) && Hud.b("cos", "handsScreen", true)) handEdges(ctx, w, h, myHands, now);
             Cost.end("hands screen", e0);
+            if (WHEEL_TEST && !wheel && now - wheelAt > 4000) { wheel = true; wheelAt = 0; pick = (pick + 1) % 4; }   // test only: open, pick moves
             if (!wheel) return;
-            int cx = w / 2, cy = h / 2, r = Math.max(62, Math.min(EMOTES.length * 6, h / 2 - 24));   // grows with the emote count so the boxes never overlap
-            Hud.fillOn(ctx, 0, 0, w, h, 0x50000000);
-            for (int i = 0; i < EMOTES.length; i++) {
-                double a = -Math.PI / 2 + i * Math.PI * 2 / EMOTES.length;
-                int x = cx + (int) Math.round(Math.cos(a) * r), y = cy + (int) Math.round(Math.sin(a) * r);
-                boolean sel = i == pick;
-                int s = sel ? 17 : 13;
-                if (sel) Hud.fillOn(ctx, x - s - 3, y - s - 3, x + s + 3, y + s + 3, 0x55FF2742);
-                Hud.fillOn(ctx, x - s, y - s, x + s, y + s, sel ? 0xF0C20C26 : 0xD0141418);
-                Hud.fillOn(ctx, x - s, y - s, x + s, y - s + (sel ? 12 : 9), sel ? 0x55FFFFFF : 0x22FFFFFF);   // gloss
-                Hud.fillOn(ctx, x - s, y + s - 1, x + s, y + s, sel ? 0xFFFF7083 : 0xFF2A2A30);
-                String tag = String.valueOf(i + 1);
-                Hud.textOn(ctx, tag, x - Hud.textWidth(tag) / 2, y - 4, sel ? 0xFFFFFFFF : 0xFFB0B4C0, true);
-            }
-            String name = NAMES[pick], hint = "scroll to pick, let go of " + HudEditor.keyName((int) Hud.f("pets", "key", KEY_B)) + " to play";
-            Hud.fillOn(ctx, cx - 44, cy - 11, cx + 44, cy + 11, 0xE0000000);
-            Hud.textOn(ctx, name, cx - Hud.textWidth(name) / 2, cy - 4, 0xFFFFFFFF, true);
-            Hud.textOn(ctx, hint, cx - Hud.textWidth(hint) / 2, Math.min(h - 12, cy + r + 26), 0xFFC8CCD8, true);
+            wheelDraw(ctx, w, h, now);
         } catch (Throwable t) { off(t); }
+    }
+
+    // The wheel: dark glass discs on a ring, a soft white highlight that glides to your pick, the name in the middle.
+    private static long wheelAt; private static float wheelSel = -1;
+    static final String[] EMOTE_ICONS = { "bell", "jukebox", "rabbit_foot", "rabbit_hide", "blaze_powder", "lightning_rod", "feather", "compass",
+        "turtle_helmet", "string", "emerald", "iron_sword", "note_block", "leather", "glow_ink_sac", "armor_stand", "music_disc_cat", "skeleton_skull", "book", "white_banner" };
+    private static final boolean WHEEL_TEST = Boolean.getBoolean("orbit.test.wheel");
+    /** The 4 emotes on the wheel (Wardrobe > Emotes picks them): pets.slot0..3, emote indexes. */
+    static final int[] SLOT_DEF = { 0, 6, 16, 14 };   // Say hi, Backflip, Griddy, Dab
+    static int[] slots() {
+        int[] o = new int[4];
+        for (int k = 0; k < 4; k++) { int v = (int) Hud.f("pets", "slot" + k, SLOT_DEF[k]); o[k] = v >= 0 && v < EMOTES.length ? v : SLOT_DEF[k]; }
+        return o;
+    }
+    // The wheel: four glass cards (top, right, bottom, left) around a small hub; a soft white card glides to your pick.
+    private static void wheelDraw(Object ctx, int w, int h, long now) throws Exception {
+        if (wheelAt == 0) wheelAt = now;
+        Ui.frame(ctx);
+        int[] sl = slots();
+        float in = Modules.ease(Math.min(1, (now - wheelAt) / 180f));
+        float cx = w / 2f, cy = h / 2f, rx = 72 * (0.9f + 0.1f * in), ry = 42 * (0.9f + 0.1f * in), cw = 78, ch = 24;
+        if (wheelSel < 0) wheelSel = pick;
+        float d = pick - wheelSel; if (d > 2) d -= 4; if (d < -2) d += 4;   // the short way round
+        wheelSel = (wheelSel + d * 0.3f + 4) % 4;
+        float prev = Ui.alpha; Ui.alpha = in;
+        try {
+            Ui.rrect(0, 0, w, h, 0, 0x5C000000);
+            float hub = 18;
+            Ui.rrect(cx - hub, cy - hub, cx + hub, cy + hub, hub, 0xE015171B);
+            Ui.rrect(cx - 2.5f, cy - 2.5f, cx + 2.5f, cy + 2.5f, 2.5f, 0x80FFFFFF);
+            double sa = -Math.PI / 2 + wheelSel * Math.PI / 2;
+            float hx = cx + (float) Math.cos(sa) * rx, hy = cy + (float) Math.sin(sa) * ry;
+            Ui.line(cx + (float) Math.cos(sa) * (hub + 3), cy + (float) Math.sin(sa) * (hub + 3), cx + (float) Math.cos(sa) * (hub + 9), cy + (float) Math.sin(sa) * (hub + 9), 1.5f, 0xCCFFFFFF);
+            for (int k = 0; k < 4; k++) {
+                double a = -Math.PI / 2 + k * Math.PI / 2;
+                float x = cx + (float) Math.cos(a) * rx, y = cy + (float) Math.sin(a) * ry;
+                Ui.rrect(x - cw / 2, y - ch / 2 + 2, x + cw / 2, y + ch / 2 + 2, 8, 0x40000000);
+                Ui.rrect(x - cw / 2, y - ch / 2, x + cw / 2, y + ch / 2, 8, 0xE615171B);
+            }
+            Ui.rrect(hx - cw / 2 - 1, hy - ch / 2 - 1, hx + cw / 2 + 1, hy + ch / 2 + 1, 9, 0xFFE8EAED);
+            for (int k = 0; k < 4; k++) {
+                double a = -Math.PI / 2 + k * Math.PI / 2;
+                float x = cx + (float) Math.cos(a) * rx, y = cy + (float) Math.sin(a) * ry;
+                boolean on = Math.abs(hx - x) < cw / 2 && Math.abs(hy - y) < ch / 2;
+                int e = sl[k];
+                Object st = in > 0.6f && e < EMOTE_ICONS.length ? Modules.stackOf(EMOTE_ICONS[e]) : null;
+                float tx = x - cw / 2 + 7;
+                if (st != null && Hud.item(st, Math.round(tx), Math.round(y - 8))) tx += 20;
+                String nm = Modules.fit(NAMES[e], x + cw / 2 - 6 - tx, 0.64f);
+                Ui.text(nm, tx, y - 2.4f, on ? 0xFF121317 : 0xE6FFFFFF, 0.64f);
+                String num = String.valueOf(k + 1);
+                Ui.text(num, x + cw / 2 - 7 - Ui.width(num, 0.45f), y - ch / 2 + 4, on ? 0x66121317 : 0x33FFFFFF, 0.45f);
+            }
+            String hint = "Scroll to pick   ·   let go of " + HudEditor.keyName((int) Hud.f("pets", "key", KEY_B)) + "   ·   Wardrobe › Emotes to change";
+            float hw = Ui.width(hint, 0.52f) + 18, hy2 = cy + ry + ch / 2 + 16;
+            Ui.rrect(cx - hw / 2, hy2, cx + hw / 2, hy2 + 12, 6, 0x9015171B);
+            Ui.text(hint, cx - Ui.width(hint, 0.52f) / 2, hy2 + 3.8f, 0x8CFFFFFF, 0.52f);
+        } finally { Ui.alpha = prev; }
     }
 
     // ------------------------------------------------------------------ drawing
@@ -1639,10 +1800,15 @@ public final class Pets {
         if (failed || state == null) return;
         try {
             if (!ready) init(state.getClass().getClassLoader());
+            // far players: past the LOD distance (default 64 blocks) a player is a few pixels tall, so none of the
+            // cosmetics (pets, hats, wings, backpacks, effects) are drawn at all: big crowded lobbies stay smooth
+            float lod = Hud.f("pets", "lod", 64);
+            if (lod > 0 && distSq(state) > lod * lod) return;
             Object skin = body.invoke(fSkin.get(state));
             Object tex = skin == null ? null : texturePath.invoke(skin);
             int packed = tex == null ? -1 : variantOf(tex);
             UUID who = whoOf(state, tex);
+            if (Director.trimOthers() && who != null && !who.equals(self())) return;   // combat (Competitive) or lobby: only your own
             final int[] wear = who == null ? null : who.equals(self()) ? myCos() : cos.get(who);
             // No signed pet code in the skin: still draw what this Orbit player wears (always for yourself, and for
             // anyone who sent their clothes on the relay). The code only sets a default pet now.
@@ -1656,25 +1822,27 @@ public final class Pets {
             final int emote = fx == null ? -1 : fx.emote;
             final float time = t, age = (Float) Refl.field(state, "field_53328").get(state);
             final boolean sneak = fSneak.getBoolean(state);
-            Object bunny = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> drawBunny(entry, vc, light, variant, onHead, emote, time, age, sneak, headYaw, pitch)));
             if (Hud.b("pets", "bunny", true) && variant >= WOLF && variant < VARIANTS.length && who != null) {   // follow-pets stay with you while flying too (the old glide check dropped them into the bunny path, which drew nothing)
                 final float[] w = follow(who, state);
-                Object wolf = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> { if (variant < WOLF + 2) drawWolf(entry, vc, light, variant - WOLF, w, age); else drawBuddy(entry, vc, light, variant, w, age); }));
+                Object wolf = pooled(((entry, vc) -> { if (variant < WOLF + 2) drawWolf(entry, vc, light, variant - WOLF, w, age); else if (variant == 15) drawWolf(entry, vc, 0xF000F0, 2, w, age); else drawBuddy(entry, vc, light, variant, w, age); }));
                 submitCustom.invoke(queue, matrices, whiteLayer(), wolf);
-            } else if (Hud.b("pets", "bunny", true) && variant < WOLF) submitCustom.invoke(queue, matrices, variant == SKIN ? skinLayer(tex) : layer(variant), bunny);   // only bunny variants have a bunny texture (a follow-pet with no player id used to throw here every frame until pets switched off)
+            } else if (Hud.b("pets", "bunny", true) && variant < WOLF) {   // the proxy is only made when the bunny really draws
+                Object bunny = pooled(((entry, vc) -> drawBunny(entry, vc, light, variant, onHead, emote, time, age, sneak, headYaw, pitch)));
+                submitCustom.invoke(queue, matrices, variant == SKIN ? skinLayer(tex) : layer(variant), bunny);
+            }   // only bunny variants have a bunny texture (a follow-pet with no player id used to throw here every frame until pets switched off)
             if (emote == 4 || emote == 5) {
-                Object glow = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> {
+                Object glow = pooled(((entry, vc) -> {
                     float in = Math.min(1, time * 2.5f), out = Math.max(0, Math.min(1, (LENGTH[emote] - time) * 2));
                     if (emote == 4) drawKamehameha(entry, vc, time, headYaw, pitch); else drawAura(entry, vc, time, age);
                 }));
                 submitCustom.invoke(queue, matrices, lightningLayer, glow);
                 final float strength = Math.min(1, time * 2.5f) * Math.max(0, Math.min(1, (LENGTH[emote] - time) * 2)) * (emote == 4 && time >= KAME_FIRE ? 1.3f : 1);
-                Object mantle = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> drawFlameAura(entry, vc, time, strength, 0xB8E0FF)));
+                Object mantle = pooled(((entry, vc) -> drawFlameAura(entry, vc, time, strength, 0xB8E0FF)));
                 submitCustom.invoke(queue, matrices, flames(), mantle);   // Ultra Instinct: silver-blue flames
             }
             final int hat = wear != null && wear.length > 4 ? Math.min(wear[4], HATS.length - 1) : 0;
             if (hat > 0) {
-                Object hatDraw = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> drawHat(entry, vc, light, hat, headYaw, pitch, sneak, age)));
+                Object hatDraw = pooled(((entry, vc) -> drawHat(entry, vc, light, hat, headYaw, pitch, sneak, age)));
                 submitCustom.invoke(queue, matrices, hat == 2 ? whiteGlow() : whiteLayer(), hatDraw);
             }
             // far players (32+ blocks): skip the particle-heavy effects you couldn't see anyway (big FPS win in crowded lobbies)
@@ -1683,20 +1851,21 @@ public final class Pets {
             if (trail > 0 && !Hud.lite()) {
                 final float ampT = Refl.field(state, "field_53451").getFloat(state);
                 final float[] rT = cameraRight(state);
-                Object tr = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> drawTrail(entry, vc, trail, age, ampT, rT)));
+                Object tr = pooled(((entry, vc) -> drawTrail(entry, vc, trail, age, ampT, rT)));
                 submitCustom.invoke(queue, matrices, glowLayer(), tr);
             }
             final long[] kEv = who == null ? null : killFx.get(who);
             final int kfx = kEv == null ? 0 : (int) Math.min(kEv[1] > 0 ? kEv[1] : wear != null && wear.length > 12 ? wear[12] : 0, KILLFX.length - 1);
             if (kfx > 0 && System.currentTimeMillis() - kEv[0] < 1400) {
+                killSeenAt = System.currentTimeMillis(); killSeenWho = who.hashCode();
                 final float kt = (System.currentTimeMillis() - kEv[0]) / 1000f;
                 final float[] rK = cameraRight(state);
-                Object kd = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> drawKill(entry, vc, kfx, kt, rK)));
+                Object kd = pooled(((entry, vc) -> drawKill(entry, vc, kfx, kt, rK)));
                 submitCustom.invoke(queue, matrices, glowLayer(), kd);
             }
             final int back = wear != null && wear.length > 10 ? Math.min(wear[10], BACKS.length - 1) : 0;
             if (back > 0) {
-                Object pack = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> drawBack(entry, vc, light, back, age, sneak)));
+                Object pack = pooled(((entry, vc) -> drawBack(entry, vc, light, back, age, sneak)));
                 submitCustom.invoke(queue, matrices, whiteLayer(), pack);
             }
             final int wings = wear != null && wear.length > 5 ? Math.min(wear[5], WINGS.length - 1) : 0;
@@ -1704,13 +1873,13 @@ public final class Pets {
                 final float amp = Refl.field(state, "field_53451").getFloat(state);
                 final boolean glide = wearsElytra(state) && (ELYTRA_TEST ? System.currentTimeMillis() / 4000 % 2 == 1 : Refl.field(state, "field_53411").getBoolean(state));
                 final int wSize = wear.length > 6 ? wear[6] : 100, wY = wear.length > 7 ? wear[7] : 0, wZ = wear.length > 8 ? wear[8] : 0;
-                Object wingDraw = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> { drawWings(entry, vc, light, wings, age, sneak, amp, wSize, wY, wZ, glide); if (who != null) wingsSeen.put(who, System.currentTimeMillis()); }));
+                Object wingDraw = pooled(((entry, vc) -> { drawWings(entry, vc, light, wings, age, sneak, amp, wSize, wY, wZ, glide); if (who != null) wingsSeen.put(who, System.currentTimeMillis()); }));
                 submitCustom.invoke(queue, matrices, whiteLayer(), wingDraw);   // solid layer: glowing ones are drawn full-bright instead (see-through flickered)
             }
             if (near && wear != null && (wear[2] > 0 || wear[3] > 0) && Hud.b("pets", "emotes", true)) {   // aura and flaming hands (not for far players)
                 final float now = (System.nanoTime() / 1e9f) % 3600, swing = Refl.field(state, "field_53450").getFloat(state), amp = Refl.field(state, "field_53451").getFloat(state);
                 final int aura = Math.min(wear[2], AURAS.length - 1), hands = Math.min(wear[3], HANDS.length - 1);
-                Object fxs = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> {
+                Object fxs = pooled(((entry, vc) -> {
                     if (aura > 0 && emote != 4 && emote != 5) {
                         if (AURA_RGB[aura] == -2) drawAura(entry, vc, 1 + (now * 0.8f) % 2, age);
                     }
@@ -1720,17 +1889,17 @@ public final class Pets {
                     final float[] right = cameraRight(state);
                     final int argb = AURA_RGB[aura];
                     if (argb == -3) {   // three dragons circling
-                        Object d = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> drawDragons(entry, vc, light, now)));
+                        Object d = pooled(((entry, vc) -> drawDragons(entry, vc, light, now)));
                         submitCustom.invoke(queue, matrices, whiteLayer(), d);
                     } else {
-                        Object glowFx = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> { if (argb == -4 || argb == -5) drawPool(entry, vc, now, argb == -5, right); else drawGlowAura(entry, vc, now, argb, right); }));
+                        Object glowFx = pooled(((entry, vc) -> { if (argb <= -10) Auras.draw(-10 - argb, vc, entry, posMatrix.invoke(entry), now, right); else if (argb == -4 || argb == -5) drawPool(entry, vc, now, argb == -5, right); else drawGlowAura(entry, vc, now, argb, right); }));
                         submitCustom.invoke(queue, matrices, glowLayer(), glowFx);
                     }
                 }
                 if (hands > 0) {
                     final float[] arms = armAngles.get(state);
                     final float[] rH = cameraRight(state);
-                    Object fire = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> drawHands(entry, vc, now, tint(HAND_RGB[hands], now), swing, amp, arms, rH)));
+                    Object fire = pooled(((entry, vc) -> drawHands(entry, vc, now, tint(HAND_RGB[hands], now), swing, amp, arms, rH)));
                     submitCustom.invoke(queue, matrices, glowLayer(), fire);   // full-bright glow sprites
                 }
             }
@@ -1774,6 +1943,49 @@ public final class Pets {
     private static float ease(float t) { return t < 0.5f ? 4 * t * t * t : 1 - (float) Math.pow(-2 * t + 2, 3) / 2; }
 
     private interface Draw { void run(Object entry, Object vc) throws Exception; }
+    // One proxy class serves every cosmetic draw: its constructor is looked up once instead of going through
+    // Proxy.newProxyInstance's class cache and permission checks for each feature of each player every frame.
+    private static java.lang.reflect.Constructor<?> proxyCtor;
+    private static Object mk(InvocationHandler h) throws Exception {
+        java.lang.reflect.Constructor<?> c = proxyCtor;
+        if (c == null) { Object first = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, h); proxyCtor = first.getClass().getConstructor(InvocationHandler.class); return first; }
+        if (c != NO_CTOR) try { return c.newInstance(h); } catch (IllegalAccessException e) { proxyCtor = NO_CTOR; }   // a module rule: fall back for good
+        return Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, h);
+    }
+    private static final java.lang.reflect.Constructor<?> NO_CTOR = Object.class.getConstructors()[0];
+    // Reused cosmetic proxies: a proxy goes back to the pool once the queue has drawn it, so a player's features reuse the
+    // same few proxies every frame instead of a proxy + handler each. A proxy still waiting in the queue is never handed
+    // out again, so two submits before one flush can't share one. Render thread only; -Dorbit.pets.pool=off = old path.
+    private static final boolean POOL = !"off".equals(System.getProperty("orbit.pets.pool"));
+    private static final java.util.ArrayDeque<Pooled> pool = new java.util.ArrayDeque<>();
+    private static Thread poolThread;
+    private static final class Pooled implements InvocationHandler {
+        Draw d; Object proxy; boolean free;
+        @Override public Object invoke(Object p, java.lang.reflect.Method m, Object[] args) {
+            switch (m.getName()) {
+                case "render" -> {
+                    long c0 = Cost.start();
+                    try { d.run(args[0], args[1]); } catch (Throwable t) { off(t); }
+                    finally { Cost.end("cosmetic draw", c0); if (!free && Thread.currentThread() == poolThread && pool.size() < 256) { free = true; pool.push(this); } }
+                    return null;
+                }
+                case "hashCode" -> { return System.identityHashCode(p); }
+                case "equals" -> { return p == args[0]; }
+                case "toString" -> { return "OrbitPetDraw"; }
+                default -> { return null; }
+            }
+        }
+    }
+    private static Object pooled(Draw d) throws Exception {
+        if (!POOL) return mk(handler(d));
+        Thread t = Thread.currentThread();
+        if (poolThread == null) poolThread = t;
+        if (t != poolThread) return mk(handler(d));
+        Pooled s = pool.poll();
+        if (s == null) { s = new Pooled(); s.proxy = mk(s); }
+        s.free = false; s.d = d;
+        return s.proxy;
+    }
     private static InvocationHandler handler(Draw d) {
         return (proxy, m, args) -> {
             switch (m.getName()) {

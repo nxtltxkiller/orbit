@@ -1,0 +1,27 @@
+[package]
+name = "orbit"
+version = "2.0.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+egui_extras = { version = "0.38.0", features = ["image"] }
+flate2 = "1.1.11"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+md5 = "0.8.1"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+ureq = { version = "2", default-features = false, features = ["json", "native-tls", "gzip"] }
+native-tls = "0.2"
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+base64 = "0.23.1"
+regex = "1.13.2"
+ed25519-dalek = "2"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+aes-gcm = "0.10"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

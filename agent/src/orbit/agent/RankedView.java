@@ -57,10 +57,9 @@ public final class RankedView {
             Ui.glow(x1, y1, x2, y2, 9, 0x000000, 90);
             Ui.rrect(x1 - 0.5f, y1 - 0.5f, x2 + 0.5f, y2 + 0.5f, 9.5f, 0x26FFFFFF, 0x10FFFFFF);
             Ui.rrect(x1, y1, x2, y2, 9, 0xF8131519, 0xF80D0E11);
-            Ui.rrect(x1, y1, x1 + (x2 - x1) * 0.6f, y1 + 40, 9, 0x26FF2742, 0x00FF2742);   // the launcher's red light
             float p = 12;
             // header
-            Ui.rrect(x1 + p, y1 + 10, x1 + p + 7, y1 + 17, 2, 0xFFFF3A52, 0xFFC8102E);
+            Ui.rrect(x1 + p, y1 + 10, x1 + p + 7, y1 + 17, 2, 0xFFF4F5F8, 0xFFC9CED6);
             Ui.text("Orbit", x1 + p + 11, y1 + 9.5f, 0xFFF4F5F8, 0.85f);
             Ui.text("Ranked & Coach", x1 + p + 11 + Ui.width("Orbit ", 0.85f), y1 + 9.5f, 0xFF8A8F9C, 0.85f);
             String close = "close";
@@ -84,7 +83,7 @@ public final class RankedView {
             Ui.text(rec[0] + "W  ·  " + rec[1] + "L  ·  " + (played == 0 ? 0 : Math.round(rec[0] * 100f / played)) + "% wins", cx1, top + 33, 0xFFA8ADBB, S);
             float into = sr < 1000 ? sr / 1000f : sr >= 1900 ? 1 : ((sr - 1000) % 100) / 100f;
             Ui.rrect(cx1, top + 44, cx1 + colW, top + 47, 1.5f, 0x14FFFFFF);
-            Ui.rrect(cx1, top + 44, cx1 + Math.max(3, colW * into), top + 47, 1.5f, 0xFFFF4A60, 0xFFFF2742);
+            Ui.rrect(cx1, top + 44, cx1 + Math.max(3, colW * into), top + 47, 1.5f, 0xFFF4F5F8, 0xFFC9CED6);
             String next = sr >= 1900 ? "Top tier" : sr < 1000 ? (1000 - sr) + " SR to LT5" : (100 - (sr - 1000) % 100) + " SR to " + Ranked.TIERS[Math.min(9, (sr - 1000) / 100 + 1)];
             Ui.text(next, cx1, top + 51, 0xFF6E7383, T);
             // tiers per kit (only kits you have played)
@@ -111,12 +110,12 @@ public final class RankedView {
             for (int i = 0; i < Math.min(here.size(), 6); i++, ly += 12) {
                 String name = (String) here.get(i)[0];
                 int s = (Integer) here.get(i)[1];
-                Ui.rrect(cx1, ly + 1.5f, cx1 + 4, ly + 5.5f, 1, 0xFFFF2742);
+                Ui.rrect(cx1, ly + 1.5f, cx1 + 4, ly + 5.5f, 2, 0xFFE8EAED);
                 Ui.text(fit(name, colW - 60, S), cx1 + 8, ly, 0xFFE9ECF2, S);
                 String t = s + " · " + Ranked.tierOf(s);
                 Ui.text(t, cx1 + colW - Ui.width(t, S), ly, 0xFF000000 | Ranked.tierColor(s), S);
             }
-            Ui.text("Singleplayer never counts · max 6 a day vs one player", cx1, y2 - 14, 0xFF5E6372, T);
+            Ui.text(fit("Singleplayer never counts · max 6 a day vs one player", colW, T), cx1, y2 - 14, 0xFF5E6372, T);
 
             // column 2: coach
             Coach.Report r = Coach.report();
@@ -125,25 +124,26 @@ public final class RankedView {
             int[] focus = r.focus();
             float fy = top + 10;
             if (r.fights() == 0) wrap("No fights recorded yet. Fight a few players and the coach reads them here.", cx2, fy, colW, 0xFF8A8F9C);
-            for (int k = 0; k < focus.length; k++) {
+            int fit = (int) ((y2 - 20 - fy + 4) / 62);   // only whole cards: the third used to run under the footer
+            for (int k = 0; k < Math.min(focus.length, fit); k++) {
                 int i = focus[k];
                 float h = 62;
                 Ui.rrect(cx2, fy, cx2 + colW, fy + h - 4, 5, 0x0DFFFFFF);
                 Ui.text(Coach.SKILLS[i].name(), cx2 + 6, fy + 5, 0xFFF4F5F8, S);
                 String v = Coach.fmt(i, r.value()[i]), goal = "goal " + Coach.fmt(i, Coach.SKILLS[i].target());
-                Ui.text(v, cx2 + colW - 6 - Ui.width(v, S), fy + 5, 0xFFFF7083, S);
+                Ui.text(v, cx2 + colW - 6 - Ui.width(v, S), fy + 5, 0xFFE8C38A, S);
                 Ui.text(goal, cx2 + colW - 6 - Ui.width(goal, T), fy + 14, 0xFF6E7383, T);
                 wrap(Coach.SKILLS[i].tip(), cx2 + 6, fy + 23, colW - 12, 0xFFC8CCD6);
                 float wx = cx2 + 6, wy = fy + h - 16, ww = Ui.width("Watch tutorial", T) + 18;
                 boolean over = mx >= wx && mx < wx + ww && my >= wy && my < wy + 10;
-                Ui.rrect(wx, wy, wx + ww, wy + 10, 3, over ? 0x33FF2742 : 0x1AFFFFFF);
-                Ui.rrect(wx + 4, wy + 3, wx + 9, wy + 7, 1, 0xFFFF0033);
+                Ui.rrect(wx, wy, wx + ww, wy + 10, 3, over ? 0x30FFFFFF : 0x14FFFFFF);
+                for (int q = 0; q < 4; q++) Ui.rrect(wx + 5 + q, wy + 2.8f + q * 0.55f, wx + 6 + q, wy + 7.2f - q * 0.55f, 0, 0xFFE8EAED);   // a play triangle
                 Ui.text("Watch tutorial", wx + 12, wy + 2.2f, 0xFFFFFFFF, T);
                 watch.add(new float[] { wx, wy, ww, 10, i });
                 fy += h;
             }
-            if (r.fights() > 0 && focus.length == 0) Ui.text("Every skill is at its goal. Nice.", cx2, fy, 0xFF5CFF7A, S);
-            if (r.fights() > 0) Ui.text("From " + r.fights() + " fights · " + r.hits() + " hits, " + r.taken() + " taken", cx2, y2 - 14, 0xFF5E6372, T);
+            if (r.fights() > 0 && focus.length == 0) Ui.text("Every skill is at its goal. Nice.", cx2, fy, 0xFF7FD6A0, S);
+            if (r.fights() > 0) Ui.text(fit("From " + r.fights() + " fights · " + r.hits() + " hits, " + r.taken() + " taken", colW, T), cx2, y2 - 14, 0xFF5E6372, T);
 
             // column 3: recent rounds, then every skill as a bar
             label("RECENT ROUNDS", cx3, top);
@@ -151,22 +151,22 @@ public final class RankedView {
             List<Ranked.Match> ms = Ranked.recent(5);
             if (ms.isEmpty()) Ui.text("No rounds yet", cx3, ry, 0xFF5E6372, S);
             for (Ranked.Match m : ms) {
-                Ui.rrect(cx3, ry, cx3 + 22, ry + 9, 2.5f, m.won() ? 0x2E5CFF7A : 0x2EFF2742);
-                Ui.text(m.won() ? "WIN" : "LOSS", cx3 + 11 - Ui.width(m.won() ? "WIN" : "LOSS", T) / 2, ry + 2, m.won() ? 0xFF5CFF7A : 0xFFFF5468, T);
+                Ui.rrect(cx3, ry, cx3 + 22, ry + 9, 2.5f, m.won() ? 0x2E7FD6A0 : 0x18FFFFFF);
+                Ui.text(m.won() ? "WIN" : "LOSS", cx3 + 11 - Ui.width(m.won() ? "WIN" : "LOSS", T) / 2, ry + 2, m.won() ? 0xFF7FD6A0 : 0xFF9AA0AA, T);
                 Ui.text(fit(m.opp(), colW - 56, S), cx3 + 26, ry + 1, 0xFFE9ECF2, S);
                 String d = m.counted() ? (m.delta() >= 0 ? "+" : "") + m.delta() : "–";
-                Ui.text(d, cx3 + colW - Ui.width(d, S), ry + 1, m.counted() ? (m.won() ? 0xFF5CFF7A : 0xFFFF5468) : 0xFF6E7383, S);
+                Ui.text(d, cx3 + colW - Ui.width(d, S), ry + 1, m.counted() ? (m.won() ? 0xFF7FD6A0 : 0xFF9AA0AA) : 0xFF6E7383, S);
                 ry += 13;
             }
             label("ALL SKILLS", cx3, top + 80);
             for (int i = 0; i < Coach.SKILLS.length; i++) {
-                float yy = top + 91 + i * 11;
+                float yy = top + 91 + i * Math.min(11, (y2 - 10 - (top + 91)) / Coach.SKILLS.length);   // short windows: rows tighten instead of spilling out
                 double sc = r.score()[i];
                 Ui.text(fit(Coach.SKILLS[i].name(), 54, T), cx3, yy, 0xFFA8ADBB, T);
                 float bx1 = cx3 + 58, bx2 = cx3 + colW - 30;
                 Ui.rrect(bx1, yy + 1.5f, bx2, yy + 4.5f, 1.5f, 0x14FFFFFF);
                 if (!Double.isNaN(sc)) {
-                    int col = sc >= 1 ? 0xFF5CFF7A : sc >= 0.75 ? 0xFFFFD23C : 0xFFFF5468;
+                    int col = sc >= 1 ? 0xFF7FD6A0 : sc >= 0.75 ? 0xFFE8C38A : 0xFFB8BEC8;
                     Ui.rrect(bx1, yy + 1.5f, bx1 + (float) Math.max(2, (bx2 - bx1) * Math.min(1, sc * 0.8)), yy + 4.5f, 1.5f, col);
                 }
                 Ui.rrect(bx1 + (bx2 - bx1) * 0.8f, yy, bx1 + (bx2 - bx1) * 0.8f + 0.7f, yy + 6, 0, 0x99FFFFFF);

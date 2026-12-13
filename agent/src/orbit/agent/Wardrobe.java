@@ -27,8 +27,8 @@ public final class Wardrobe {
     private static Constructor<?> make;
     private static Method setScreen, literal, clickX, clickY, clickButton, keyCode, codepoint, drawEntity, rootLayer;
     private static Field player;
-    private static final String[] TABS = { "Pets", "Hats", "Wings", "Auras", "Hands", "Emotes", "Capes", "Back", "Effects", "Trapper" };
-    private static final int[] ORDER = { 0, 6, 1, 7, 2, 3, 4, 8, 5, 9 };   // the order tabs are listed in
+    private static final String[] TABS = { "Pets", "Hats", "Wings", "Auras", "Hands", "Emotes", "Capes", "Back", "Effects", "Trapper", "Winter" };
+    private static final int[] ORDER = { 0, 6, 10, 1, 7, 2, 3, 4, 8, 5, 9 };   // the order tabs are listed in
     private static int tab;
     private static float spinYaw = 25, spinTilt = 8, lastDragX, lastDragY;   // the preview's turn (degrees, any amount) and tilt
     private static double dragStart = Double.NaN;
@@ -68,7 +68,8 @@ public final class Wardrobe {
                 new Item("PvP wolf", 6, new int[] { 0x1C1C21, 0x9C3B43 }), new Item("Trapper wolf", 7, new int[] { 0x3B1F5C, 0x567F66 }),
                 new Item("Totem buddy", 8, new int[] { 0xC6A86A, 0x567F66 }), new Item("Crystal buddy", 9, new int[] { 0xC9C2D6, 0xA1707C }),
                 new Item("Pearl buddy", 10, new int[] { 0x0F5A55, 0x776491 }), new Item("Mini spider", 11, new int[] { 0x2A2124, 0x8E2F36 }),
-                new Item("Anchor buddy", 12, new int[] { 0x2A1645, 0xA8653F }), new Item("Grim Reaper", 13, new int[] { 0x23212A, 0xEDE5D0, 0x8E1E2A }) };
+                new Item("Anchor buddy", 12, new int[] { 0x2A1645, 0xA8653F }), new Item("Grim Reaper", 13, new int[] { 0x23212A, 0xEDE5D0, 0x8E1E2A }),
+                new Item("Ghost buddy", 14, new int[] { 0xEEF4FF, 0x10131C }), new Item("Spirit wolf", 15, new int[] { 0xBFE6FF, 0x5AB8FF }) };
             case 1 -> {   // everyone's hats: 0-10 and 13 on (11-12 are the Trapper catalog's)
                 java.util.List<Item> a = new java.util.ArrayList<>();
                 for (int i = 0; i < Pets.HATS.length; i++) if (i < Pets.TRAPPER_HAT || (i > 12 && HAT_READY.contains(i))) a.add(new Item(Pets.HATS[i], i, Pets.HAT_SWATCH[i]));
@@ -111,11 +112,22 @@ public final class Wardrobe {
                     String c = Capes.CAPES[i];
                     // every cape the Skins page has; ones you don't own yet show locked (value -100 - i: not equippable)
                     if (Capes.owns(Pets.me(), c)) l.add(new Item(Capes.pretty(c), i, new int[] { 0x2A2C32 }));
-                    else l.add(new Item(Capes.pretty(c) + "  ·  locked", -100 - i, new int[] { 0x2A2C32, 0x44474F }));
+                    else l.add(new Item(Capes.pretty(c) + (Winter.gated(c) ? "  ·  Winter" : "  ·  locked"), -100 - i, new int[] { 0x2A2C32, 0x44474F }));
                 }
                 yield l.toArray(new Item[0]);
             }
-            default -> { Item[] a = new Item[Pets.EMOTES.length]; for (int i = 0; i < a.length; i++) a[i] = new Item(Pets.NAMES[i], i, new int[] { i >= 4 ? 0xFF2742 : 0x3FD8FF }); yield a; }
+            case 10 -> {   // the winter calendar: capes by days played, or bought with points (value as on the Capes tab)
+                java.util.List<Item> l = new java.util.ArrayList<>();
+                for (Object[] w : Winter.CAL) {
+                    int i = java.util.Arrays.asList(Capes.CAPES).indexOf((String) w[0]);
+                    if (i < 0) continue;
+                    String c = Capes.CAPES[i];
+                    if (Winter.owns(c)) l.add(new Item(Capes.pretty(c), i, new int[] { 0x2A2C32 }));
+                    else l.add(new Item(Capes.pretty(c) + "  ·  " + Winter.lockText(c), -100 - i, new int[] { 0x2A2C32, 0x44474F }));
+                }
+                yield l.toArray(new Item[0]);
+            }
+            default -> { Item[] a = new Item[Pets.EMOTES.length]; for (int i = 0; i < a.length; i++) a[i] = new Item(Pets.NAMES[i], i, new int[] { 0x26282D }); yield a; }
         };
     }
     private static int[] swatch(int rgb) {
@@ -126,6 +138,7 @@ public final class Wardrobe {
         if (rgb == -3) return new int[] { 0xC81E1E, 0x5A2EA8, 0x1E8A3A };                       // dragons
         if (rgb == -4) return new int[] { 0x1E6AE0, 0x8CDCFF };                                 // water
         if (rgb == -5) return new int[] { 0xFF4A08, 0xFFC83A };                                 // lava
+        if (rgb <= -10 && -10 - rgb < Auras.SWATCH.length) return Auras.SWATCH[-10 - rgb];       // the newer auras
         return new int[] { rgb };
     }
     private static boolean trapperOn(int value) {
@@ -134,13 +147,39 @@ public final class Wardrobe {
     }
     private static int equipped(int t) {
         int[] c = Pets.myCos();
-        return t == 0 ? c[0] : t == 1 ? c[4] : t == 2 ? c[5] : t == 3 ? c[2] : t == 4 ? c[3] : t == 6 ? c[9] : t == 7 ? c[10] : -999;
+        return t == 0 ? c[0] : t == 1 ? c[4] : t == 2 ? c[5] : t == 3 ? c[2] : t == 4 ? c[3] : t == 6 || t == 10 ? c[9] : t == 7 ? c[10] : -999;
     }
     private static boolean worn(int t, Item it) {
+        if (t == 5) { for (int v : Pets.slots()) if (v == it.value) return true; return false; }   // on the wheel
         return t == 8 ? it.value % 10 == Pets.myCos()[11 + it.value / 10] : t == 9 ? trapperOn(it.value) : it.value == equipped(t);
     }
     /** Puts on the item (as the old card click did, per category). */
+    private static int wheelSlot;
+    private static final String[] HAT_ICONS = { null, "golden_helmet", "gold_nugget", "blaze_rod", "leather_helmet", "enchanted_book", "cat_spawn_egg", "iron_helmet", "note_block",
+        "snowball", "black_dye", "cobweb", "spider_eye", "netherite_helmet", "map", "lead", "white_wool", "dead_bush", "vine" };
+    private static final String[] BACK_ICONS = { null, "diamond_sword", "cobweb", "totem_of_undying", "firework_rocket", "end_crystal" };
+    private static final String[] PET_ICONS = { "rabbit_foot", "rabbit_hide", "rabbit_foot", "ink_sac", "player_head", "egg", "bone", "bone", "totem_of_undying",
+        "end_crystal", "ender_pearl", "spider_eye", "respawn_anchor", "wither_skeleton_skull" };
+    private static final java.util.Map<Integer, String> FX_ICONS = java.util.Map.of(1, "blaze_powder", 2, "nether_star", 3, "dragon_breath", 4, "string",
+        11, "gold_ingot", 12, "soul_torch", 13, "lightning_rod", 14, "cobweb", 21, "raw_gold", 22, "name_tag");
+    private static final java.util.Map<Integer, String> TRAPPER_ICONS = java.util.Map.of(411, "cobweb", 412, "spider_eye", 1104, "string", 1204, "cobweb",
+        1002, "cobweb", 11, "spider_eye", 7, "bone", 2, "rabbit_foot");
+    private static String iconOf(int t, int v) {
+        if (t == 0) return v == -1 ? "player_head" : v >= 0 && v < PET_ICONS.length ? PET_ICONS[v] : null;
+        if (t == 8) return FX_ICONS.get(v);
+        if (t == 9) return TRAPPER_ICONS.get(v);
+        String[] a = t == 5 ? Pets.EMOTE_ICONS : t == 1 ? HAT_ICONS : t == 7 ? BACK_ICONS : null;
+        return a != null && v >= 0 && v < a.length ? a[v] : null;
+    }
     private static void wear(int t, Item it) {
+        if (t == 5) { Hud.put("pets", "slot" + wheelSlot, it.value); Hud.save(); Pets.preview(it.value); wheelSlot = (wheelSlot + 1) % 4; return; }   // emotes: onto the wheel slot
+        if (t == 10) {   // winter: wear if owned, take off if worn, else buy (two clicks) and wear
+            if (worn(t, it)) { Pets.cosSet(9, -1); return; }
+            if (it.value >= 0) { Pets.cosSet(9, it.value); return; }
+            int i = -100 - it.value;
+            if (i >= 0 && i < Capes.CAPES.length && Winter.tryBuy(Capes.CAPES[i])) Pets.cosSet(9, i);
+            return;
+        }
         // clicking what you already wear takes it off: pets go to none (255), capes back to the skin's (-1), the rest to None (0)
         if (t != 5 && t != 9 && worn(t, it)) {
             if (t == 8) Pets.cosSet(11 + it.value / 10, 0);
@@ -335,11 +374,11 @@ public final class Wardrobe {
     // the live preview: spotlight, floor shadow, the player, then the category's options under it
     private static void stage(Object ctx, float x1, float y1, float x2, float y2, float dt, float delta, float open) throws Exception {
         int rows = tab == 2 ? 3 : tab == 0 || tab == 9 || tab == 3 || tab == 4 || tab == 5 ? 1 : 0;
-        float oh = rows == 0 ? 0 : rows == 3 ? 3 * 15 + 2 * 3 + 7 : 16 + 7;
+        float oh = tab == 5 ? 16 + 8 + 14 + 2 * 18 + 8 : rows == 0 ? 0 : rows == 3 ? 3 * 15 + 2 * 3 + 7 : 16 + 7;   // emotes: + the 4 wheel slots
         float sy2 = y2 - oh, w = x2 - x1, h = sy2 - y1, cx = (x1 + x2) / 2;
         float bt = y1 + 22, bh = sy2 - bt;   // the model's box: under the Wearing label (the model draws over anything in its box)
         int[] cos = Pets.myCos();
-        float span = cos[5] != 0 ? 2.6f + cos[6] / 100f * 1.9f : 3.0f;   // wings: the box width must hold their tips (wider at bigger sizes)
+        float span = cos[5] != 0 ? Math.min(3.6f, 2.6f + cos[6] / 100f * 0.8f) : 3.0f;   // wings: room for most of their tips; big wings may clip at the edge rather than shrink the player to a speck
         int size = (int) Math.max(18, Math.min(bh / 3.2f, w / span));
         float feet = (bt + sy2) / 2 + size * 1.08f;   // the model is centred at 60% of its height (see model())
         Ui.rrect(x1, y1, x2, sy2, 8, 0x0FFFFFFF, 0x04FFFFFF);
@@ -381,7 +420,23 @@ public final class Wardrobe {
             float kx = sx + 1 + (sw - sh) * flagT;
             Ui.rrect(kx, sy + 1, kx + sh - 2, sy + sh - 1, (sh - 2) / 2, mix(0xFF6B707C, INK, flagT));
             hit(x1, oy, x2, oy + 16, "flag");
-        } else if (tab == 5) segmented(x1, oy, x2, new String[] { "Front view", "Back view", "Off" }, (int) Hud.f("pets", "emoteCam", 1), "cam:", dt);
+        } else if (tab == 5) {
+            segmented(x1, oy, x2, new String[] { "Front view", "Back view", "Off" }, (int) Hud.f("pets", "emoteCam", 1), "cam:", dt);
+            // the wheel's 4 slots: pick a slot, then click an emote on the right to put it there
+            float wy = oy + 24;
+            Ui.text("WHEEL  ·  pick a slot, then an emote", x1 + 2, wy, 0x80FFFFFF, 0.54f);
+            int[] sl = Pets.slots();
+            float sw = (x2 - x1 - 3) / 2f, sh = 15;
+            for (int k = 0; k < 4; k++) {
+                float bx = x1 + (k % 2) * (sw + 3), by = wy + 10 + (k / 2) * (sh + 3);
+                boolean on = k == wheelSlot;
+                float hv = hover("slot" + k, ("slot:" + k).equals(hoverAct), dt);
+                Ui.rrect(bx, by, bx + sw, by + sh, 5, on ? ACC : mix(0x0BFFFFFF, 0x18FFFFFF, hv));
+                Ui.text(String.valueOf(k + 1), bx + 5, by + 5, on ? 0x99121317 : 0x59FFFFFF, 0.52f);
+                Ui.text(fit(Pets.NAMES[sl[k]], sw - 18, 0.58f), bx + 13, by + 4.8f, on ? INK : 0xE6FFFFFF, 0.58f);
+                hit(bx, by, bx + sw, by + sh, "slot:" + k);
+            }
+        }
         else if (tab == 0 || tab == 9) segmented(x1, oy, x2, new String[] { "On shoulder", "On head" }, Pets.myCos()[1] - 1, "seat:", dt);
         else if (tab == 2) {
             int[] c = Pets.myCos();
@@ -457,6 +512,17 @@ public final class Wardrobe {
         String title = query.isEmpty() ? TABS[tab] : "Results";
         Ui.text(title, x1, y1 + 2, 0xFFFFFFFF, 0.85f);
         Ui.text(String.valueOf(list.size()), x1 + Ui.width(title, 0.85f) + 5, y1 + 3.2f, 0x59FFFFFF, 0.62f);
+        if (tab == 10 && query.isEmpty()) {   // the calendar's progress: days played of the 27 to New Year
+            String pts = String.format("%,d pts", Winter.points());
+            float bx1 = x1 + Ui.width(title, 0.85f) + 22, bx2 = Math.min(x2 - Ui.width(pts, 0.62f) - 8, bx1 + 140), by = y1 + 4.5f;
+            if (bx2 - bx1 > 40) {
+                float k = Math.min(1f, Winter.days() / 27f);
+                Ui.rrect(bx1, by, bx2, by + 3, 1.5f, 0x1FFFFFFF);
+                if (k > 0) Ui.rrect(bx1, by, bx1 + (bx2 - bx1) * k, by + 3, 1.5f, ACC);
+                for (Object[] w : Winter.CAL) { int n = (int) w[1]; if (n > 0) { float mx = bx1 + (bx2 - bx1) * Math.min(1f, n / 27f); Ui.rrect(mx - 1, by - 1, mx + 1, by + 4, 1, Winter.days() >= n ? ACC : 0x66FFFFFF); } }
+                Ui.text(pts, bx2 + 8, y1 + 3.2f, 0xCCFFFFFF, 0.62f);
+            }
+        }
         float top = y1 + 15, gap = 6, pad = 2;
         int cols = Math.max(1, Math.min(4, (int) ((x2 - x1 + gap) / (76 + gap))));
         float cw = (x2 - x1 - (cols - 1) * gap) / cols, th = Math.max(26, Math.min(50, cw * 0.5f)), ch = th + 22;
@@ -490,7 +556,7 @@ public final class Wardrobe {
         float lift = hv * 1.5f;   // hover: the card rises a little and its shadow grows
         y -= lift;
         if (hv > 0.01f) Ui.rrect(x + 1, y + 2 + lift, x + w - 1, y + h + 1.5f + lift, 7, Math.round(0x30 * hv) << 24);
-        if (on) { Ui.rrect(x - 1, y - 1, x + w + 1, y + h + 1, 8, ACC); Ui.rrect(x, y, x + w, y + h, 7, 0xFF111215); }
+        if (on) { Ui.rrect(x - 1, y - 1, x + w + 1, y + h + 1, 8, 0xB3E8EAED); Ui.rrect(x, y, x + w, y + h, 7, 0xFF111215); }
         Ui.rrect(x, y, x + w, y + h, 7, mix(on ? 0x10FFFFFF : 0x0BFFFFFF, 0x17FFFFFF, hv));
         // preview tile: the item's colours, muted into the glass, with the category's glyph
         int[] cs = e.it.colors;
@@ -499,7 +565,7 @@ public final class Wardrobe {
         Ui.rrect(tx1, ty1, tx2, ty2, 5, mix(0xFF1C1E23, 0xFF000000 | Ui.lighten(c1), 0.7f), mix(0xFF131418, 0xFF000000 | c1, 0.5f));
         if (c2 != c1) Ui.rrect(tx1, ty1 + th * 0.35f, tx2, ty2, 5, 0x00000000 | c2, 0x5C000000 | c2);
         Ui.rrect(tx1 + 1, ty1 + 0.5f, tx2 - 1, ty1 + th * 0.5f, 4.5f, 0x18FFFFFF, 0x00FFFFFF);   // gloss
-        boolean cape = e.t == 6 && (e.it.value >= 0 || e.it.value <= -100);
+        boolean cape = (e.t == 6 || e.t == 10) && (e.it.value >= 0 || e.it.value <= -100);
         if (cape) {   // the cape's front, as a picture (locked ones too)
             String cn = Capes.CAPES[e.it.value >= 0 ? e.it.value : -100 - e.it.value];
             Object tid = Capes.textureId(cn);
@@ -507,6 +573,9 @@ public final class Wardrobe {
             float fh = th - 8, fw = fh * 10 / 16f, k = ts[0] / 64f;
             Ui.rrect(tcx - fw / 2 - 1, ty1 + 3.5f, tcx + fw / 2 + 1, ty2 - 3.5f, 1.5f, 0x40000000);
             Ui.image(tid, tcx - fw / 2, ty1 + 4, fw, fh, k, k, 10 * k, 16 * k, ts[0], ts[1]);
+        } else if (iconOf(e.t, e.it.value) != null && Modules.stackOf(iconOf(e.t, e.it.value)) != null
+                && Hud.item(Modules.stackOf(iconOf(e.t, e.it.value)), tcx, tcy, Math.min(36, Math.max(16, th * 0.7f)))) {
+            // emotes, hats, backpacks: a vanilla item that reads as the thing
         } else {
             float gs = Math.min(th * 0.42f, 16);
             glyph(e.t, tcx - gs / 2, tcy - gs / 2 + 0.6f, gs, 0x38000000);   // a soft drop under the glyph
@@ -525,6 +594,7 @@ public final class Wardrobe {
         }
         if (on) {   // Equipped chip, top right
             String t = w >= 74 ? "Equipped" : "On";
+            if (e.t == 5) { int[] sl = Pets.slots(); for (int k = 0; k < 4; k++) if (sl[k] == e.it.value) { t = "Slot " + (k + 1); break; } }
             float tw = Ui.width(t, 0.5f) + 8;
             Ui.rrect(tx2 - 3 - tw, ty1 + 3, tx2 - 3, ty1 + 11, 4, ACC);
             Ui.text(t, tx2 - 3 - tw + 4, ty1 + 5, INK, 0.5f);
@@ -569,6 +639,11 @@ public final class Wardrobe {
                 Ui.line(x + 2.4f * u, y + 5 * u, x + 5.6f * u, y + 5 * u, lw, 0x55000000);
             }
             case 8 -> { star(x + 3.2f * u, y + 4.8f * u, 3.2f * u, lw, col); star(x + 6.6f * u, y + 1.6f * u, 1.5f * u, lw * 0.8f, col); }   // effects
+            case 10 -> {   // winter: a snowflake
+                for (int k = 0; k < 3; k++) { double a = k * Math.PI / 3 + Math.PI / 2; float dx = (float) Math.cos(a) * 4 * u, dy = (float) Math.sin(a) * 4 * u; Ui.line(x + 4 * u - dx, y + 4 * u - dy, x + 4 * u + dx, y + 4 * u + dy, lw, col); }
+                for (int k = 0; k < 6; k++) { double a = k * Math.PI / 3 + Math.PI / 2; float bx = x + 4 * u + (float) Math.cos(a) * 2.6f * u, by = y + 4 * u + (float) Math.sin(a) * 2.6f * u;
+                    for (int sd = -1; sd <= 1; sd += 2) { double b = a + sd * 0.7; Ui.line(bx, by, bx + (float) Math.cos(b) * 1.3f * u, by + (float) Math.sin(b) * 1.3f * u, lw * 0.8f, col); } }
+            }
             default -> {   // trapper: a web
                 for (int k = 0; k < 4; k++) { double a = k * Math.PI / 4; float dx = (float) Math.cos(a) * 4 * u, dy = (float) Math.sin(a) * 4 * u; Ui.line(x + 4 * u - dx, y + 4 * u - dy, x + 4 * u + dx, y + 4 * u + dy, lw * 0.8f, col); }
                 ring(x + 4 * u, y + 4 * u, 2.7f * u, lw * 0.8f, col);
@@ -594,8 +669,9 @@ public final class Wardrobe {
     private static void footer(float x1, float x2) throws Exception {
         String help = !query.isEmpty() ? "Results from every category  ·  Esc clears the search"
                 : tab == 8 ? String.format("Playtime on Orbit: %.1f h  ·  rewards unlock at the hours shown", Playtime.hours())
+                : tab == 10 ? Winter.status()
                 : tab == 9 ? (Pets.trapper() ? "Made for trappers  ·  click again to take an item off" : "The Trapper catalog is inwardo's  ·  pets and the pack are free for everyone")
-                : tab == 5 ? "Click to preview  ·  in game: hold " + HudEditor.keyName((int) Hud.f("pets", "key", Pets.KEY_B)) + " and scroll"
+                : tab == 5 ? "Click an emote to put it in the picked slot  ·  in game: hold " + HudEditor.keyName((int) Hud.f("pets", "key", Pets.KEY_B)) + " and scroll"
                 : "Click to wear  ·  click again to take off  ·  type to search  ·  Esc closes";
         Ui.text(fit(help, x2 - x1, 0.56f), x1, Y2 - 11, 0x59FFFFFF, 0.56f);
     }
@@ -613,6 +689,7 @@ public final class Wardrobe {
                 case "cat" -> { int t = Integer.parseInt(a[1]); if (t != tab || !query.isEmpty()) { catDir = row(t) >= row(tab) ? 1 : -1; tab = t; query = ""; scroll = scrollTo = 0; catAt = System.currentTimeMillis(); } }
                 case "close" -> requestClose();
                 case "seat" -> Pets.cosSet(1, Integer.parseInt(a[1]) + 1);
+                case "slot" -> wheelSlot = Integer.parseInt(a[1]);
                 case "cam" -> { Hud.put("pets", "emoteCam", Integer.parseInt(a[1])); Hud.save(); }
                 case "flag" -> { String key = tab == 3 ? "edges" : "handsScreen"; Hud.put("cos", key, !Hud.b("cos", key, true)); Hud.save(); }
                 case "adj" -> { int r = Integer.parseInt(a[1]), v = Pets.myCos()[6 + r] + Integer.parseInt(a[2]) * ADJ[r][2]; Pets.cosSet(6 + r, Math.max(ADJ[r][0], Math.min(ADJ[r][1], v))); }

@@ -38,10 +38,20 @@ const VARIANTS = [
   { name: 'no-iris', mods: [/^iris-fabric-.*\.jar$/] },   // shaders are off: is Iris's pipeline wrapping still costing frames?
   // the OneClient extras that ship switched on: does any cost frames?
   { name: 'no-bundle-on', mods: [/^structure_layout_optimizer-.*\.jar$/, /^ResourcefulConfig-.*\.jar$/, /^idontwannascrollagain-.*\.jar$/, /^Hold-That-Chunk-V2-.*\.jar$/] },
+  { name: 'rd32-sim8', files: [{ file: '../options.txt', edit: s => s.replace(/^renderDistance:\d+/m, 'renderDistance:32').replace(/^simulationDistance:\d+/m, 'simulationDistance:8') }] },
+  { name: 'rd16-sim8', files: [{ file: '../options.txt', edit: s => s.replace(/^renderDistance:\d+/m, 'renderDistance:16').replace(/^simulationDistance:\d+/m, 'simulationDistance:8') }] },
+  { name: 'rd12-sim6', files: [{ file: '../options.txt', edit: s => s.replace(/^renderDistance:\d+/m, 'renderDistance:12').replace(/^simulationDistance:\d+/m, 'simulationDistance:6') }] },
+  { name: 'sodium-fog-on', files: [deep('sodium-options.json', 'performance', { use_fog_occlusion: true })] },
+  { name: 'motionblur-off', files: [{ file: 'orbit/hud.properties', edit: s => s.replace(/^motionblur\.on=true$/m, 'motionblur.on=false') }] },
+  { name: 'renderahead1', files: [deep('sodium-options.json', 'advanced', { cpu_render_ahead_limit: 1 })] },
+  { name: 'renderahead2', files: [deep('sodium-options.json', 'advanced', { cpu_render_ahead_limit: 2 })] },
+  { name: 'renderahead5', files: [deep('sodium-options.json', 'advanced', { cpu_render_ahead_limit: 5 })] },
   { name: 'gnetum-hud30', files: [{ file: 'gnetum.json', edit: s => { const o = JSON.parse(s); o.maxFps = 30; return JSON.stringify(o, null, 2); } }] },
 ].filter(v => !only.length || only.includes(v.name) || v.name === 'baseline');
 
 function bench(v) {
+  // never launch over his game (Get-Process: CIM/tasklist came back empty while it ran, 2026-12-08)
+  if (/\d/.test(spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Get-Process javaw -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }'], { encoding: 'utf8' }).stdout || '')) { console.error('Minecraft is running; close it first'); process.exit(2); }
   const backups = (v.files || []).map(f => { const p = path.join(CFG, f.file); const old = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null; return { p, old }; });
   const MODS = path.join(P.INSTANCE, 'mods');
   const off = (v.mods || []).flatMap(re => fs.readdirSync(MODS).filter(f => re.test(f)));

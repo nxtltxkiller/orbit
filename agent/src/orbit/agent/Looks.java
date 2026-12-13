@@ -16,8 +16,8 @@ import java.util.Map;
 public final class Looks {
     private Looks() {}
 
-    static final int TWEAKS = 0, SKIES = 1, PACKS = 2;
-    private static final String[] PAGES = { "Pack Tweaks", "Custom Skies", "PvP Packs" };
+    static final int TWEAKS = 0, SKIES = 1, PACKS = 2, PAINT = 3;
+    private static final String[] PAGES = { "Pack Tweaks", "Custom Skies", "PvP Packs", "Pack Maker" };
     private static final int ACC = Modules.ACC, INK = 0xFF121317;
 
     private static java.lang.reflect.Constructor<?> make;
@@ -25,6 +25,7 @@ public final class Looks {
     private static int page;
     private static long openedAt, closingAt, lastFrame, pageAt;
     private static float X1, Y1, X2, Y2, SB, scroll, scrollTo, maxScroll;
+    private static boolean skyJump = true;
     private static final List<Object[]> hits = new ArrayList<>();
     private static String hoverAct, drag;
     private static Object hoverRef, dragRef;
@@ -52,8 +53,8 @@ public final class Looks {
             }
             Hud.save();
             page = tab; openedAt = pageAt = System.currentTimeMillis(); closingAt = 0; lastFrame = 0;
-            scroll = scrollTo = 0; anim.clear(); drag = null; search.setLength(0);
-            sigAtOpen = sig(); order = Tweaks.enabledTopFirst(); packsDirty = false;
+            scroll = scrollTo = 0; anim.clear(); drag = null; search.setLength(0); skyJump = true;
+            sigAtOpen = sig(); order = Tweaks.enabledTopFirst(); packsDirty = false; PackMaker.changed = false; PackMaker.load(); pmScroll = pmScrollTo = 0; pmNote = null; PackMaker.query.setLength(0); PackMaker.searchFocus = false;
             float[] h = java.awt.Color.RGBtoHSB((Tweaks.xpRgb() >> 16) & 255, (Tweaks.xpRgb() >> 8) & 255, Tweaks.xpRgb() & 255, null);
             hue = h[0]; sat = h[1]; bri = h[2];
             if (packs == null) {
@@ -73,14 +74,14 @@ public final class Looks {
     private static String sig() {
         StringBuilder b = new StringBuilder();
         for (String k : new String[] { "glass", "ores", "xp", "pumpkin" }) b.append(Tweaks.on(k)).append(',');
-        return b.append(Tweaks.on("xp") ? Tweaks.xpRgb() : 0).append(',').append(Hud.s("sky", "id", "vanilla")).append(',').append(Hud.b("sky", "sun", true)).append(',').append(Hud.b("sky", "moon", true)).toString();
+        return b.append(Tweaks.on("xp") ? Tweaks.xpRgb() : 0).append(',').append(Hud.s("sky", "id", "vanilla")).append(',').append(Hud.b("sky", "sun", true)).append(',').append(Hud.b("sky", "moon", true)).append(',').append(Hud.b("sky", "timeOfDay", true)).toString();
     }
     private static void requestClose() { if (closingAt == 0) closingAt = System.currentTimeMillis(); }
-    private static boolean dirty() { return packsDirty || !sig().equals(sigAtOpen); }
+    private static boolean dirty() { return packsDirty || PackMaker.changed || !sig().equals(sigAtOpen); }
     public static void removed() {
         HudEditor.hideHud(false);
         Hud.save();
-        if (dirty()) { Tweaks.apply(packsDirty ? order : null); sigAtOpen = sig(); packsDirty = false; }
+        if (dirty()) { Tweaks.apply(packsDirty ? order : null); sigAtOpen = sig(); packsDirty = false; PackMaker.changed = false; }
         packs = null;   // rescan next time: the folder may have changed
     }
 
@@ -167,6 +168,7 @@ public final class Looks {
                 try {
                     if (page == TWEAKS) tweaksPage(dt, slide, mx, my);
                     else if (page == SKIES) skiesPage(dt, slide);
+                    else if (page == PAINT) paintPage(dt, slide, mx, my);
                     else packsPage(dt, slide);
                 } finally { Ui.alpha = p2; }
                 footer();
@@ -220,6 +222,7 @@ public final class Looks {
     private static void pageIcon(int i, float x, float y, int col) throws Exception {
         if (i == 0) { Ui.rrect(x, y + 1, x + 8, y + 2, 0.5f, col); Ui.rrect(x, y + 6, x + 8, y + 7, 0.5f, col); Ui.rrect(x + 1, y, x + 4, y + 3, 1.5f, col); Ui.rrect(x + 4.5f, y + 5, x + 7.5f, y + 8, 1.5f, col); }
         else if (i == 1) { Ui.rrect(x + 1, y + 1, x + 7, y + 7, 3, col); Ui.rrect(x + 2.2f, y + 2.2f, x + 5.8f, y + 5.8f, 1.8f, 0xFF15171B); Ui.line(x - 0.5f, y + 5.5f, x + 8.5f, y + 2.5f, 0.9f, col); }
+        else if (i == 3) { Ui.line(x + 1.5f, y + 6.5f, x + 6.5f, y + 1.5f, 1.6f, col); Ui.rrect(x, y + 6, x + 2.5f, y + 8.5f, 1.2f, col); }
         else { Ui.rrect(x, y + 2, x + 6, y + 8, 1, col); Ui.rrect(x + 2, y, x + 8, y + 6, 1, col); Ui.rrect(x + 3, y + 1, x + 7, y + 5, 0.5f, 0xFF15171B); }
     }
     private static void footer() throws Exception {
@@ -228,6 +231,7 @@ public final class Looks {
                 : dirty() ? "Pack changes apply when you close  ·  one reload"
                 : page == TWEAKS ? "Live tweaks change as you click  ·  Esc closes"
                 : page == SKIES ? "Skies render through Nuit  ·  the time is only on your screen"
+                : page == PAINT ? (pmNote != null ? pmNote : "Type to find any item  ·  left paints, right erases  ·  Z undoes  ·  applies when you close")
                 : "Top of the list wins  ·  type to search  ·  Esc closes";
         Ui.text(Modules.fit(s, x2 - x1, 0.56f), x1, Y2 - 12, dirty() || Tweaks.busy() ? 0xE6FFFFFF : 0x59FFFFFF, 0.56f);
     }
@@ -421,13 +425,15 @@ public final class Looks {
         Ui.rrect(kx - kr, sy0 - kr, kx + kr, sy0 + kr, kr, 0xFFF4F5F8);
         Ui.rrect(kx - 2, sy0 - 2, kx + 2, sy0 + 2, 2, 0xFF000000 | dayColour(tv));
         hit(sx1 - 5, sy0 - 7, sx2 + 5, sy0 + 8, "time", null);
-        float bx = x2 - 122;
-        for (String s2 : new String[] { "sun", "moon" }) {
+        float bx = x2 - 192;
+        for (String s2 : new String[] { "timeOfDay", "sun", "moon" }) {   // timeOfDay: the Orbit sky follows the world's day (day, sunset, night, sunrise)
             boolean on = Hud.b("sky", s2, true);
-            Ui.text(s2.equals("sun") ? "Sun" : "Moon", bx, top + 6.6f, 0xE6FFFFFF, 0.62f);
-            sw(bx + 28, top + 6, on, "k:" + s2, dt);
-            hit(bx - 4, top + 2, bx + 46, top + 17, "celestial", s2);
-            bx += 60;
+            String lb = s2.equals("sun") ? "Sun" : s2.equals("moon") ? "Moon" : "Day cycle";
+            float lw = Math.max(28, Ui.width(lb, 0.62f) + 5);
+            Ui.text(lb, bx, top + 6.6f, 0xE6FFFFFF, 0.62f);
+            sw(bx + lw, top + 6, on, "k:" + s2, dt);
+            hit(bx - 4, top + 2, bx + lw + 18, top + 17, "celestial", s2);
+            bx += lw + 32;
         }
         // tiles
         skyList.clear();
@@ -443,6 +449,11 @@ public final class Looks {
         scrollTo = Math.max(0, Math.min(maxScroll, scrollTo));
         scroll = Modules.approach(scroll, scrollTo, dt, 0.06f);
         String cur = Hud.s("sky", "id", "vanilla");
+        if (skyJump) {   // opening the page: bring the sky you're using into view
+            skyJump = false;
+            int si = skyList.indexOf(cur);
+            if (si >= 0) { float ry = (si / cols) * (th + gap); if (ry + th > bot - gt) scroll = scrollTo = Math.min(maxScroll, ry + th - (bot - gt) + gap); }
+        }
         boolean nuit = Tweaks.nuit();
         Ui.clip(x1 - 2 - slide, gt, x2 + 2, bot);
         try {
@@ -607,8 +618,137 @@ public final class Looks {
         }
     }
 
+
+    // ------------------------------------------------------------------ Pack Maker
+    private static float pmScroll, pmScrollTo;
+    private static boolean pmErase;
+    private static String pmNote;
+    private static final float[] canvasGeo = new float[3];   // x, y, size
+    private static void paintPage(float dt, float slide, int mx, int my) throws Exception {
+        float right = header("Pack Maker", "paint any item or pick a look");
+        float x1 = X1 + SB + 12 - slide, x2 = right + 22, top = Y1 + 30, bot = Y2 - 20;
+        List<String[]> items = PackMaker.items;
+        if (items == null) { Ui.text("Reading your item textures…", x1, top + 6, 0x80FFFFFF, 0.64f); return; }
+        if (PackMaker.sel < 0 && !items.isEmpty()) PackMaker.select(0);
+        // left: search, then the items as an icon grid (the name shows under the canvas)
+        int cols = 4; float ic = 16, lw = cols * ic + 4;
+        {
+            boolean f = PackMaker.searchFocus, act = f || PackMaker.query.length() > 0;
+            if (f) Ui.rrect(x1 - 1, top - 1, x1 + lw + 1, top + 14, 7.5f, 0xB3E8EAED);
+            Ui.rrect(x1, top, x1 + lw, top + 13, 6.5f, act ? 0xFF22252C : 0xFF16181C);
+            float mx0 = x1 + 7, my0 = top + 6;
+            Ui.rrect(mx0 - 2.5f, my0 - 2.5f, mx0 + 2.5f, my0 + 2.5f, 2.5f, act ? 0xFFFFFFFF : 0x99FFFFFF);
+            Ui.rrect(mx0 - 1.6f, my0 - 1.6f, mx0 + 1.6f, my0 + 1.6f, 1.6f, act ? 0xFF22252C : 0xFF16181C);
+            Ui.line(mx0 + 1.6f, my0 + 1.6f, mx0 + 3.6f, my0 + 3.6f, 1, act ? 0xFFFFFFFF : 0x99FFFFFF);
+            boolean caret = f && (System.currentTimeMillis() / 530) % 2 == 0;
+            String q = PackMaker.query.toString();
+            if (q.isEmpty() && !f) Ui.text("Search", x1 + 13, top + 3.8f, 0x66FFFFFF, 0.56f);
+            else Ui.text(Modules.fit(q, lw - 18, 0.56f) + (caret ? "|" : ""), x1 + 13, top + 3.8f, 0xFFFFFFFF, 0.56f);
+            hit(x1, top, x1 + lw, top + 13, "pmSearch", null);
+        }
+        List<Integer> vis = PackMaker.shown();
+        float gtop = top + 17;
+        int rowsN = (vis.size() + cols - 1) / cols;
+        float maxS = Math.max(0, rowsN * ic + 4 - (bot - gtop));
+        pmScrollTo = Math.max(0, Math.min(maxS, pmScrollTo));
+        pmScroll = Modules.approach(pmScroll, pmScrollTo, dt, 0.06f);
+        Ui.rrect(x1, gtop, x1 + lw, bot, 6, 0x0BFFFFFF);
+        int hoverItem = -1;
+        if (vis.isEmpty()) Ui.text("No match", x1 + 6, gtop + 6, 0x66FFFFFF, 0.54f);
+        Ui.clip(x1, gtop + 2, x1 + lw, bot - 2);
+        try {
+            for (int k = 0; k < vis.size(); k++) {
+                int i = vis.get(k);
+                float ix = x1 + 2 + (k % cols) * ic, iy = gtop + 2 + (k / cols) * ic - pmScroll;
+                if (iy + ic < gtop || iy > bot) continue;
+                boolean on = i == PackMaker.sel, o = over("pmItem", i);
+                if (o) hoverItem = i;
+                if (on) Ui.rrect(ix, iy, ix + ic, iy + ic, 4, 0x2EFFFFFF);
+                else if (o) Ui.rrect(ix, iy, ix + ic, iy + ic, 4, 0x14FFFFFF);
+                java.awt.image.BufferedImage b = PackMaker.origs[i];
+                int bw = b.getWidth();
+                Object tex = Ui.image("pm:o:" + items.get(i)[0], bw, bw, b.getRGB(0, 0, bw, bw, null, 0, bw));
+                Ui.image(tex, ix + 2, iy + 2, ic - 4, ic - 4, 0, 0, bw, bw, bw, bw);
+                if (PackMaker.painted(i)) Ui.rrect(ix + ic - 4.5f, iy + 1.5f, ix + ic - 1.5f, iy + 4.5f, 1.5f, ACC);
+                float hy1 = Math.max(iy, gtop), hy2 = Math.min(iy + ic, bot);
+                if (hy2 > hy1) hit(ix, hy1, ix + ic, hy2, "pmItem", i);
+            }
+        } finally { Ui.unclip(); }
+        // right: tools, colours, quick looks
+        float tw = 90, tx1 = x2 - tw, ty = top;
+        Ui.text("TOOLS", tx1, ty, 0x59FFFFFF, 0.5f); ty += 8;
+        float bw2 = (tw - 3) / 2;
+        for (int i = 0; i < 4; i++) {
+            float bx = tx1 + (i % 2) * (bw2 + 3), by = ty + (i / 2) * 15;
+            boolean on = PackMaker.tool == i, o = over("pmTool", i);
+            Ui.rrect(bx, by, bx + bw2, by + 13, 4, on ? ACC : o ? 0x24FFFFFF : 0x10FFFFFF);
+            String t = PackMaker.TOOLS[i];
+            Ui.text(t, bx + bw2 / 2 - Ui.width(t, 0.58f) / 2, by + 3.8f, on ? INK : 0xCCFFFFFF, 0.58f);
+            hit(bx, by, bx + bw2, by + 13, "pmTool", i);
+        }
+        ty += 34;
+        Ui.text("COLOUR", tx1, ty, 0x59FFFFFF, 0.5f);
+        Ui.rrect(tx1 + tw - 22, ty - 1.5f, tx1 + tw, ty + 6, 3, PackMaker.colour);   // the current colour
+        ty += 9;
+        float sz = (tw - 7 * 2) / 8;
+        for (int i = 0; i < PackMaker.PALETTE.length; i++) {
+            float sx = tx1 + (i % 8) * (sz + 2), sy = ty + (i / 8) * (sz + 2);
+            int c = PackMaker.PALETTE[i];
+            if (c == PackMaker.colour) Ui.rrect(sx - 1, sy - 1, sx + sz + 1, sy + sz + 1, 3, 0xFFFFFFFF);
+            if ((c & 0xFFFFFF) < 0x303030) Ui.rrect(sx - 0.6f, sy - 0.6f, sx + sz + 0.6f, sy + sz + 0.6f, 3, 0x33FFFFFF);
+            Ui.rrect(sx, sy, sx + sz, sy + sz, 2.5f, c);
+            if (over("pmCol", i)) Ui.rrect(sx, sy, sx + sz, sy + sz, 2.5f, 0x26FFFFFF);
+            hit(sx, sy, sx + sz, sy + sz, "pmCol", i);
+        }
+        ty += 2 * (sz + 2) + 8;
+        Ui.text("QUICK LOOKS", tx1, ty, 0x59FFFFFF, 0.5f); ty += 9;
+        float lz = (tw - 4 * 2.5f) / 5;
+        for (int i = 0; i < PackMaker.LOOKS.length; i++) {
+            float sx = tx1 + (i % 5) * (lz + 2.5f), sy = ty + (i / 5) * (lz * 0.6f + 2.5f);
+            int c = 0xFF000000 | PackMaker.LOOKS[i];
+            boolean o = over("pmLook", i);
+            if ((c & 0xFFFFFF) < 0x303030) Ui.rrect(sx - 0.6f, sy - 0.6f, sx + lz + 0.6f, sy + lz * 0.6f + 0.6f, 3.5f, 0x33FFFFFF);
+            Ui.rrect(sx, sy, sx + lz, sy + lz * 0.6f, 3, c);
+            if (o) Ui.rrect(sx - 0.8f, sy - 0.8f, sx + lz + 0.8f, sy + lz * 0.6f + 0.8f, 3.5f, 0x66FFFFFF);
+            hit(sx, sy, sx + lz, sy + lz * 0.6f, "pmLook", i);
+        }
+        ty += 2 * (lz * 0.6f + 2.5f) + 4;
+        String[][] acts = { { "Outline", "outline" }, { "Brighter", "brighter" }, { "Darker", "darker" }, { "Undo", "undo" }, { "Reset", "reset" }, { "Export", "export" } };
+        for (int i = 0; i < acts.length; i++) {
+            float bx = tx1 + (i % 2) * (bw2 + 3), by = ty + (i / 2) * 15;
+            boolean o = over("pmAct", acts[i][1]), dim = acts[i][1].equals("undo") && !PackMaker.canUndo(), prim = acts[i][1].equals("export");
+            Ui.rrect(bx, by, bx + bw2, by + 13, 4, prim ? (o ? 0xFFFFFFFF : ACC) : o && !dim ? 0x24FFFFFF : 0x10FFFFFF);
+            Ui.text(acts[i][0], bx + bw2 / 2 - Ui.width(acts[i][0], 0.58f) / 2, by + 3.8f, prim ? INK : dim ? 0x40FFFFFF : 0xCCFFFFFF, 0.58f);
+            hit(bx, by, bx + bw2, by + 13, "pmAct", acts[i][1]);
+        }
+        // middle: the canvas
+        int[] px = PackMaker.px;
+        if (px == null) return;
+        float cx1 = x1 + lw + 10, cx2 = tx1 - 10, avail = Math.min(cx2 - cx1, bot - top - 14);
+        int W = PackMaker.w, Hh = PackMaker.h;
+        float cell = (float) Math.floor(avail / W), size = cell * W, gx = cx1 + (cx2 - cx1 - size) / 2, gy = top + 2;
+        canvasGeo[0] = gx; canvasGeo[1] = gy; canvasGeo[2] = size;
+        Ui.rrect(gx - 4, gy - 4, gx + size + 4, gy + size + 4, 6, 0x0BFFFFFF);
+        for (int y = 0; y < Hh; y++) for (int x = 0; x < W; x++) {
+            float px1 = gx + x * cell, py1 = gy + y * cell;
+            int c = px[y * W + x];
+            Ui.rrect(px1, py1, px1 + cell, py1 + cell, 0, ((x + y) & 1) == 0 ? 0xFF1E2026 : 0xFF181A1F);   // transparency checks
+            if ((c >>> 24) != 0) Ui.rrect(px1, py1, px1 + cell, py1 + cell, 0, c);
+        }
+        if (mx >= gx && mx < gx + size && my >= gy && my < gy + size) {   // the pixel under the mouse
+            int hx = (int) ((mx - gx) / cell), hy = (int) ((my - gy) / cell);
+            float px1 = gx + hx * cell, py1 = gy + hy * cell, t = Math.max(0.6f, cell * 0.08f);
+            Ui.rrect(px1, py1, px1 + cell, py1 + t, 0, 0xCCFFFFFF); Ui.rrect(px1, py1 + cell - t, px1 + cell, py1 + cell, 0, 0xCCFFFFFF);
+            Ui.rrect(px1, py1, px1 + t, py1 + cell, 0, 0xCCFFFFFF); Ui.rrect(px1 + cell - t, py1, px1 + cell, py1 + cell, 0, 0xCCFFFFFF);
+        }
+        hit(gx, gy, gx + size, gy + size, "canvas", null);
+        int ni = hoverItem >= 0 ? hoverItem : PackMaker.sel;
+        String nm = items.get(ni)[1] + (hoverItem >= 0 && hoverItem != PackMaker.sel ? "" : PackMaker.painted(PackMaker.sel) ? "  ·  painted" : "  ·  original");
+        Ui.text(Modules.fit(nm, cx2 - cx1, 0.62f), (cx1 + cx2) / 2 - Ui.width(Modules.fit(nm, cx2 - cx1, 0.62f), 0.62f) / 2, gy + size + 6, hoverItem >= 0 ? 0xE6FFFFFF : 0x99FFFFFF, 0.62f);
+    }
+
     // ------------------------------------------------------------------ input
-    private static void setPage(int p) { if (p != page) { page = p; pageAt = System.currentTimeMillis(); scroll = scrollTo = 0; } }
+    private static void setPage(int p) { if (p != page) { page = p; pageAt = System.currentTimeMillis(); scroll = scrollTo = 0; skyJump = true; } }
     public static boolean mouseClicked(Object click, boolean doubled) {
         try {
             double x = (Double) clickX.invoke(click), y = (Double) clickY.invoke(click);
@@ -617,6 +757,7 @@ public final class Looks {
             if (h == null) { if (x < X1 || x >= X2 || y < Y1 || y >= Y2) requestClose(); return true; }
             String act = (String) h[4];
             Object ref = h[5];
+            PackMaker.searchFocus = "pmSearch".equals(act);
             switch (act) {
                 case "close" -> requestClose();
                 case "page" -> setPage((Integer) ref);
@@ -627,6 +768,22 @@ public final class Looks {
                 case "timeOn" -> { boolean on = !Hud.b("sky", "timeOn", false); if (on) Hud.put("sky", "time", (float) Tweaks.timeNow()); Hud.put("sky", "timeOn", on); Hud.save(); }
                 case "celestial" -> { Hud.put("sky", (String) ref, !Hud.b("sky", (String) ref, true)); Hud.save(); }
                 case "sky" -> pickSky((String) ref);
+                case "pmItem" -> PackMaker.select((Integer) ref);
+                case "pmTool" -> PackMaker.tool = (Integer) ref;
+                case "pmCol" -> { PackMaker.colour = PackMaker.PALETTE[(Integer) ref]; if (PackMaker.tool == PackMaker.ERASER || PackMaker.tool == PackMaker.PICK) PackMaker.tool = PackMaker.PENCIL; }
+                case "pmLook" -> PackMaker.recolour(PackMaker.LOOKS[(Integer) ref]);
+                case "pmAct" -> {
+                    switch ((String) ref) {
+                        case "outline" -> PackMaker.outline();
+                        case "brighter" -> PackMaker.shade(1.18f);
+                        case "darker" -> PackMaker.shade(0.82f);
+                        case "undo" -> PackMaker.undo();
+                        case "reset" -> PackMaker.reset();
+                        case "export" -> pmNote = PackMaker.export();
+                        default -> {}
+                    }
+                }
+                case "canvas" -> { drag = "canvas"; pmErase = (Integer) clickBtn.invoke(click) == 1; dragTo(x, y); }
                 case "pack" -> { String id = ((Tweaks.PackInfo) ref).id; if (order.contains(id)) order.remove(id); else order.add(0, id); packsDirty = true; }
                 case "up", "down" -> { String id = ((Tweaks.PackInfo) ref).id; int i = order.indexOf(id), j = i + (act.equals("up") ? -1 : 1); if (i >= 0 && j >= 0 && j < order.size()) { order.set(i, order.get(j)); order.set(j, id); packsDirty = true; } }
                 default -> {}
@@ -645,6 +802,11 @@ public final class Looks {
             }
             case "sv" -> { sat = (float) Math.max(0, Math.min(1, (x - svGeo[0]) / (svGeo[2] - svGeo[0]))); bri = (float) Math.max(0, Math.min(1, 1 - (y - svGeo[1]) / (svGeo[3] - svGeo[1]))); setColour(java.awt.Color.HSBtoRGB(hue, sat, bri)); }
             case "hue" -> { hue = (float) Math.max(0, Math.min(0.999, (y - hueGeo[1]) / (hueGeo[3] - hueGeo[1]))); setColour(java.awt.Color.HSBtoRGB(hue, sat, bri)); }
+            case "canvas" -> {
+                float[] g = canvasGeo;
+                if (g[2] <= 0) return;
+                PackMaker.paint((int) Math.floor((x - g[0]) / g[2] * PackMaker.w), (int) Math.floor((y - g[1]) / g[2] * PackMaker.h), pmErase);
+            }
             case "time" -> {
                 float x1 = timeGeo[0], x2 = timeGeo[1];
                 float k = (float) Math.max(0, Math.min(1, (x - x1) / (x2 - x1)));
@@ -658,12 +820,17 @@ public final class Looks {
         try { if (drag != null) dragTo((Double) clickX.invoke(click), (Double) clickY.invoke(click)); } catch (Throwable ignored) {}
         return true;
     }
-    public static boolean mouseReleased(Object click) { if (drag != null) { drag = null; Hud.save(); } return true; }
-    public static boolean mouseScrolled(double mx, double my, double h, double v) { scrollTo -= (float) v * 24; return true; }
+    public static boolean mouseReleased(Object click) { if ("canvas".equals(drag)) PackMaker.endStroke(); if (drag != null) { drag = null; Hud.save(); } return true; }
+    public static boolean mouseScrolled(double mx, double my, double h, double v) { if (page == PAINT) pmScrollTo -= (float) v * 24; else scrollTo -= (float) v * 24; return true; }
     public static boolean charTyped(Object ch) {
         try {
-            if (page != PACKS) return true;
             int c = (Integer) codepoint.invoke(ch);
+            if (page == PAINT) {   // the item search: typing searches (z undoes unless the search box is focused)
+                if (!PackMaker.searchFocus && (c == 'z' || c == 'Z')) return true;
+                if (c >= 32 && c != 127 && PackMaker.query.length() < 24) { PackMaker.query.appendCodePoint(c); PackMaker.searchFocus = true; pmScroll = pmScrollTo = 0; }
+                return true;
+            }
+            if (page != PACKS) return true;
             if (c >= 32 && c != 127 && search.length() < 32) { search.appendCodePoint(c); scroll = scrollTo = 0; }
         } catch (Throwable ignored) {}
         return true;
@@ -671,9 +838,12 @@ public final class Looks {
     public static boolean keyPressed(Object keyInput) {
         try {
             int k = (Integer) keyCode.invoke(keyInput);
+            if (page == PAINT && k == 256 && (PackMaker.query.length() > 0 || PackMaker.searchFocus)) { PackMaker.query.setLength(0); PackMaker.searchFocus = false; return true; }
+            if (page == PAINT && k == 259 && PackMaker.query.length() > 0) { PackMaker.query.setLength(PackMaker.query.length() - 1); return true; }
             if (k == 256) { if (search.length() > 0) search.setLength(0); else requestClose(); return true; }
             if (k == 259 && search.length() > 0) { search.setLength(search.length() - 1); return true; }
             if (k == 258) { setPage((page + 1) % PAGES.length); return true; }
+            if (page == PAINT && k == 90 && !PackMaker.searchFocus) { PackMaker.undo(); return true; }
         } catch (Throwable ignored) {}
         return true;
     }

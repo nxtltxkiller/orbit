@@ -72,6 +72,14 @@ async function installed() {
 // still calls, so the game crashes on joining a world (2026-12-05). Lift the pin once ClientProjectiles is updated.
 const PINS = { entityculling: '1.10.5', NNAgCjsB: '1.10.5' };
 
+/** Fails closed: no sha512 from Modrinth means no install. */
+const hashOk = (buf, sha512) => /^[0-9a-f]{128}$/i.test(sha512 || '') && crypto.createHash('sha512').update(buf).digest('hex') === sha512.toLowerCase();
+/** Written beside the target then renamed over it, so a crash never leaves half a jar in mods/. */
+function writeAtomic(dest, buf) {
+  const tmp = `${dest}.${process.pid}.part`;
+  try { fs.writeFileSync(tmp, buf); fs.renameSync(tmp, dest); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+}
+
 async function install(projectId, type, have, depth = 0) {
   const t = TYPES[type] || TYPES.mod;
   const q = new URLSearchParams({ loaders: JSON.stringify(t.loaders), game_versions: JSON.stringify([P.MC_VERSION]) });
@@ -85,13 +93,11 @@ async function install(projectId, type, have, depth = 0) {
   const res = await net.fetch(f.url, { headers: { 'User-Agent': UA } });
   if (!res.ok) throw new Error(`Download failed (HTTP ${res.status}).`);
   const buf = Buffer.from(await res.arrayBuffer());
-  if (f.hashes?.sha512 && crypto.createHash('sha512').update(buf).digest('hex') !== f.hashes.sha512) {
-    throw new Error(`${f.filename} failed its hash check; nothing was installed.`);
-  }
+  if (!hashOk(buf, f.hashes?.sha512)) throw new Error(`${f.filename} failed its hash check; nothing was installed.`);
   const dir = path.join(P.INSTANCE, t.dir);
   fs.mkdirSync(dir, { recursive: true });
   const dest = path.join(dir, f.filename);
-  fs.writeFileSync(dest, buf);
+  writeAtomic(dest, buf);
   // The same mod id under another file (Lunar's copies often differ from Modrinth's, so the hash
   // lookup misses them): Fabric refuses duplicates. A dependency that is already there is kept and
   // the download dropped; a mod the player asked for replaces the old copy, which is moved to
@@ -128,4 +134,4 @@ function remove(projectId, have) {
   delete have[projectId];
 }
 
-module.exports = { search, installed, install, remove };
+module.exports = { search, installed, install, remove, hashOk, writeAtomic };

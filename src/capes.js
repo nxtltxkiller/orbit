@@ -27,7 +27,7 @@ const CATALOG = [
   { id: 'bloodmoon', name: 'Blood Moon', rare: true, frames: 12 },
   { id: 'sakura', name: 'Sakura', rare: true, frames: 12 },
   { id: 'dragon', name: 'Dragon Eye', rare: true, frames: 12 },
-  { id: 'jobapp', name: 'Job Application', rare: false, frames: 12 },   // keep order: only append
+  { id: 'jobapp', name: 'Job Cape', rare: false, frames: 12 },   // keep order: only append
   { id: 'serpent', name: 'Serpent Blade', rare: true, frames: 12 },   // the meme cape: scripts/make-jobapp.py
 ];
 // The cape pack (scripts/make-cape-pack.js): appended in pack.txt order, the same order the game uses. Free, animated.
@@ -157,11 +157,17 @@ function read(png) {
 }
 
 /** The catalogue for one account: which rare capes its codes unlock. codes: { capeId: base64 sig }. */
-const fileUrl = f => require('url').pathToFileURL(f).href;
+// Electron loads the page from disk (file: links); the Edge-hosted launcher serves the app folder over http.
+const fileUrl = f => (process.versions.electron ? require('url').pathToFileURL(f).href : '/' + path.relative(path.join(__dirname, '..'), f).split(path.sep).join('/'));
+// Winter calendar capes: earned by days played or bought with points in game (the agent writes ~/.orbit/winter.properties).
+function winterOwned() {
+  try { const m = fs.readFileSync(path.join(require('os').homedir(), '.orbit', 'winter.properties'), 'utf8').match(/^owned=(.*)$/m); return new Set(m ? m[1].split(',').filter(Boolean) : []); } catch { return new Set(); }
+}
 function list(uuid, codes = {}) {
+  const winter = winterOwned();
   return CATALOG.map(c => ({
     ...c,
-    unlocked: !c.rare || (!!uuid && !!codes[c.id] && verify(uuid, c.id, Buffer.from(codes[c.id], 'base64'))),
+    unlocked: (!require('./winter').IDS.has(c.id) || winter.has(c.id)) && (!c.rare || (!!uuid && !!codes[c.id] && verify(uuid, c.id, Buffer.from(codes[c.id], 'base64')))),
     data: c.pack ? fileUrl(path.join(DIR, c.id + '.png')) : 'data:image/png;base64,' + fs.readFileSync(path.join(DIR, c.id + '.png')).toString('base64'),   // pack: a file link keeps the list light
     frameUrls: c.frames ? Array.from({ length: c.frames }, (_, i) => fileUrl(path.join(DIR, `${c.id}_${i}.png`))) : null,
     glowUrl: fs.existsSync(path.join(DIR, `${c.id}_glow.png`)) ? fileUrl(path.join(DIR, `${c.id}_glow.png`)) : null,

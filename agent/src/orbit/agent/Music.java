@@ -28,6 +28,16 @@ final class Music {
         return true;
     }
 
+    // the title menu's music card reads the same state
+    static boolean live() { long now = System.currentTimeMillis(); if (now - readAt > 1000) { readAt = now; read(); } return !title.isEmpty() && now - at < 10_000; }
+    static String title() { return title; }
+    static String artist() { return artist; }
+    static boolean playing() { return playing; }
+    static double length() { return len; }
+    static double position() { return Math.min(len, pos + (playing ? (System.currentTimeMillis() - at) / 1000.0 : 0)); }
+    static String lyricNow() { return live() ? lyric(position()) : ""; }
+    static void command(String c) { try { Files.writeString(CMD, c); readAt = 0; } catch (Exception ignored) {} }
+
     static void lines(List<String> out, boolean editing) {
         long now = System.currentTimeMillis();
         if (now - readAt > 1000) { readAt = now; read(); }
@@ -38,6 +48,69 @@ final class Music {
         double p = Math.min(len, pos + (playing ? (now - at) / 1000.0 : 0));
         out.add("♪ " + cut(title, 34));
         out.add((artist.isEmpty() ? "" : cut(artist, 22) + "  ·  ") + (playing ? "" : "Paused  ") + (len > 0 ? t(p) + " / " + t(len) : ""));
+        // the words live in their own module (Lyrics: big, movable); here only when that module is off
+        if (Hud.b("music", "lyrics", true) && !Hud.b("lyrics", "on", true)) { String l = lyricState(p); if (!l.isEmpty()) out.add(l); }
+    }
+
+    /** The current line, or what's going on: finding, intro, none. */
+    private static String lyricState(double p) {
+        String l = lyric(p);
+        boolean ours = lyricTitle.equals(title.replaceAll("\\s+", " "));
+        if (!l.isEmpty()) return "\u201C" + cut(l, 40) + "\u201D";
+        if (ours && lt.length == 0) return "No lyrics for this one";
+        if (ours) return lt.length > 0 && p > lt[lt.length - 1] + 6 ? "" : "\u266A  \u266A  \u266A";
+        return "Finding lyrics\u2026";
+    }
+    /** The Lyrics module: { the line being sung (or what's going on), the next line } ; both empty when nothing plays. */
+    static String[] nowNext() {
+        long now = System.currentTimeMillis();
+        if (now - readAt > 1000) { readAt = now; read(); }
+        if (title.isEmpty() || now - at > 10_000) return new String[] { "", "" };
+        double p = Math.min(len, pos + (playing ? (now - at) / 1000.0 : 0));
+        String cur = lyric(p);
+        if (cur.isEmpty()) { String st = lyricState(p); return new String[] { st.startsWith("“") ? "" : st, "" }; }
+        int i = -1;
+        for (int k = 0; k < lt.length && lt[k] <= p + 0.25; k++) i = k;
+        String nx = "";
+        for (int k = i + 1; k < ll.length; k++) if (!ll[k].isEmpty()) { nx = ll[k]; break; }
+        return new String[] { cur, nx };
+    }
+
+    /** { line being sung, its start s, next line's start s, song position s }, or null when nothing is sung */
+    static Object[] lineNow() {
+        if (!live()) return null;
+        double p = position();
+        String cur = lyric(p);
+        if (cur.isEmpty()) return null;
+        int i = -1;
+        for (int k = 0; k < lt.length && lt[k] <= p + 0.25; k++) i = k;
+        if (i < 0) return null;
+        return new Object[] { cur, lt[i], i + 1 < lt.length ? lt[i + 1] : lt[i] + 4, p };
+    }
+
+    // synced lyrics: the launcher writes ~/.orbit/lyrics.txt (the song's title, then "<seconds> TAB <line>" rows) from LRCLIB
+    private static final Path LYRICS = DIR.resolve("lyrics.txt");
+    private static long lyricStamp; private static double[] lt = {}; private static String[] ll = {}; private static String lyricTitle = "";
+    private static long lyricCheckAt; private static String normFor = null, norm = "";
+    private static String lyric(double p) {
+        long now = System.currentTimeMillis();
+        if (now - lyricCheckAt > 500) {   // the file is stat'ed twice a second, not every frame
+            lyricCheckAt = now;
+            try {
+                long m = Files.getLastModifiedTime(LYRICS).toMillis();
+                if (m != lyricStamp) {
+                    List<String> rows = Files.readAllLines(LYRICS, StandardCharsets.UTF_8);
+                    int n = Math.max(0, rows.size() - 1); double[] t2 = new double[n]; String[] l2 = new String[n];
+                    for (int i = 0; i < n; i++) { String r = rows.get(i + 1); int tab = r.indexOf('\t'); t2[i] = tab > 0 ? Double.parseDouble(r.substring(0, tab)) : 0; l2[i] = tab > 0 ? r.substring(tab + 1) : ""; }
+                    lyricTitle = rows.isEmpty() ? "" : rows.get(0); lt = t2; ll = l2; lyricStamp = m;   // only a fully parsed file replaces the old one
+                }
+            } catch (Exception e) { lyricStamp = 0; }
+        }
+        if (normFor != title) { normFor = title; norm = title.replaceAll("\\s+", " "); }
+        if (!lyricTitle.equals(norm)) return "";
+        String cur = "";
+        for (int i = 0; i < lt.length && lt[i] <= p + 0.25; i++) cur = ll[i];   // a quarter second early reads in time
+        return cur;
     }
 
     private static void read() {

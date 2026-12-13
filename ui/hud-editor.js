@@ -222,10 +222,10 @@
     // Selection frame, corner handle and snap guides, drawn at screen resolution for crisp lines.
     g.setTransform(1, 0, 0, 1, 0, 0);
     const b = box(E.sel), x = b.x * k, y = b.y * k, w = b.w * b.sc * k, h = b.h * b.sc * k;
-    g.strokeStyle = '#3fcf6d'; g.lineWidth = 2; g.setLineDash([]); g.strokeRect(x - 1, y - 1, w + 2, h + 2);
-    g.fillStyle = '#3fcf6d'; g.fillRect(x + w - 5, y + h - 5, 10, 10);
+    g.strokeStyle = '#e8eaed'; g.lineWidth = 2; g.setLineDash([]); g.strokeRect(x - 1, y - 1, w + 2, h + 2);
+    g.fillStyle = '#e8eaed'; g.fillRect(x + w - 5, y + h - 5, 10, 10);
     g.fillStyle = '#05070a'; g.fillRect(x + w - 2, y + h - 2, 4, 4);
-    g.strokeStyle = 'rgba(63,207,109,.8)'; g.lineWidth = 1; g.setLineDash([6, 5]);
+    g.strokeStyle = 'rgba(232,234,237,.8)'; g.lineWidth = 1; g.setLineDash([6, 5]);
     for (const gd of E.guides) { g.beginPath(); if (gd.x != null) { g.moveTo(gd.x * k, 0); g.lineTo(gd.x * k, H * k); } else { g.moveTo(0, gd.y * k); g.lineTo(W * k, gd.y * k); } g.stroke(); }
     g.setLineDash([]);
   }

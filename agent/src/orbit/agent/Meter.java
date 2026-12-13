@@ -46,12 +46,19 @@ public final class Meter {
 
     public static void frame() {
         if (!frameHooked) { frameHooked = true; render = Thread.currentThread(); }
+        Stats.renderThread(render);
         endFrame(System.nanoTime());
+        Director.pace();   // after the frame is measured: the wait counts toward the next frame, as Minecraft's own limiter does
         AiFrames.frame();   // the AI's frame recorder shoots finished frames only
         Pets.testShot();
         Party.testShot();
         TitleMenu.testShot();
+        flipStart = System.nanoTime();   // last: present time must not include the cap's wait or test shots
     }
+
+    private static long flipStart;
+    /** End of RenderSystem.flipFrame: how long presenting the frame (swap + poll) took. */
+    public static void flipped() { if (flipStart != 0) Stats.present(System.nanoTime() - flipStart); }
 
     public static void enter() {
         long now = System.nanoTime();
@@ -121,6 +128,7 @@ public final class Meter {
     static volatile int secFps; static volatile double secWorst;
     private static long secStart; private static int secFrames; private static double secMax;
     private static void minuteFrame(long now, double frameMs) {
+        Stats.frame(now, Math.min(frameMs, 1000));   // real stutters belong in the 0.1% low; loading gaps (> 1 s) are clipped
         if (frameMs > 250) return;
         if (secStart == 0) secStart = now;
         secFrames++; secMax = Math.max(secMax, frameMs);

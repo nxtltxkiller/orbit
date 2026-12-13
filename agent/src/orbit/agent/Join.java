@@ -15,7 +15,7 @@ import java.util.List;
 public final class Join {
     private Join() {}
 
-    private static final int ACC = 0xFF000000 | Splash.RED;
+    private static final int ACC = 0xFFE8EAED;
     private static boolean failed, ready;
     private static Method currentServer, integrated, saveProps, levelName, getString, children, setX, setY, setW, setH, titleOf, favicon;
     private static Field status, fName, fAddress, fLevel;
@@ -27,9 +27,10 @@ public final class Join {
     private static float progress;
     private static Object favId; private static int favHash;
     // The menu's white flash hands over to the card (flashAt), and the world fades in from bright when it is up (revealAt).
-    private static long flashAt, revealAt;
+    private static long flashAt, revealAt, introAt;
     static volatile String hint;
     static void flash() { flashAt = System.currentTimeMillis(); }
+    static boolean idle() { return System.currentTimeMillis() - lastFrame > 2000; }
 
     /** Every HUD frame: once the card has gone and the world is drawing, a short bright fade-in. */
     static void reveal(Object ctx, int W, int H) {
@@ -61,11 +62,24 @@ public final class Join {
             if (!Hud.ensure(ctx)) return false;
             if (!ready) init(screen);
             long now = System.currentTimeMillis();
-            if (now - lastFrame > 1500) { seqAt = now; progress = 0; }   // a new join
+            if (now - lastFrame > 1500) { seqAt = now; progress = 0; introAt = kind == 0 && now - flashAt > 3000 ? now : 0; }   // a new join
             float dt = lastFrame == 0 ? 0.016f : Math.min(0.1f, (now - lastFrame) / 1000f);
             lastFrame = now;
             Ui.frame(ctx);
             int W = Hud.width(), H = Hud.height();
+            // a server joined from Minecraft's own list gets the same throw as Orbit's menu: the camera flies up and
+            // in while the screen washes to white, then the card comes up out of it
+            if (introAt > 0) {
+                float lt = Math.min(1f, (now - introAt) / 760f);
+                TitleMenu.flyTo(lt * lt);
+                if (lt < 1) {
+                    float wash = Math.max(0f, (lt - 0.22f) / 0.78f);
+                    if (wash > 0) Ui.rrect(0, 0, W, H, 0, ((int) (255 * wash * wash)) << 24 | 0xF4F6FA);
+                    seqAt = now;   // the card's own ease-in starts when the white is full
+                    return true;
+                }
+                introAt = 0; flashAt = now;
+            }
             float in = Math.min(1, (now - seqAt) / 220f), ease = 1 - (1 - in) * (1 - in) * (1 - in);
 
             // what is happening, and how far along it is

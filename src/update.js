@@ -29,6 +29,14 @@ function setKey(k) {
   if (k) fs.writeFileSync(KEY_FILE, k); else fs.rmSync(KEY_FILE, { force: true });
   return !!k;
 }
+// The key only ever goes to GitHub over https; URLs come from API answers, so each is checked before the key is
+// attached. Redirects (assets -> release-assets.githubusercontent.com) are cross-origin, where Chromium drops it.
+const KEY_HOSTS = new Set(['api.github.com', 'github.com', 'objects.githubusercontent.com']);
+function keyedOk(url) { try { const u = new URL(url); return u.protocol === 'https:' && KEY_HOSTS.has(u.hostname); } catch { return false; } }
+function fetchWith(url, headers) {
+  if (headers.Authorization && !keyedOk(url)) throw new Error('Update URL is not on GitHub; the update key was not sent.');
+  return net.fetch(url, { headers, cache: 'no-store' });
+}
 async function fetchRelease(key) {   // { latest, zipUrl, headers }
   if (!key) {
     const res = await net.fetch(FEED, { cache: 'no-store' });
@@ -37,14 +45,14 @@ async function fetchRelease(key) {   // { latest, zipUrl, headers }
     return { latest, zipUrl: latest.url, headers: {} };
   }
   const h = { Authorization: 'Bearer ' + key, 'User-Agent': 'Orbit', 'X-GitHub-Api-Version': '2022-11-28' };
-  const r = await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { ...h, Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+  const r = await fetchWith(`https://api.github.com/repos/${REPO}/releases/latest`, { ...h, Accept: 'application/vnd.github+json' });
   if (r.status === 401 || r.status === 404) throw new Error('The update key does not work (expired, or no access to Orbit releases).');
   if (!r.ok) throw new Error('GitHub said ' + r.status);
   const rel = await r.json();
   const asset = n => rel.assets.find(a => a.name === n);
   if (!asset('latest.json') || !asset('app.zip')) throw new Error('The newest release has no update files.');
   const dl = { ...h, Accept: 'application/octet-stream' };
-  const latest = await (await net.fetch(asset('latest.json').url, { headers: dl })).json();
+  const latest = await (await fetchWith(asset('latest.json').url, dl)).json();
   return { latest, zipUrl: asset('app.zip').url, headers: dl };
 }
 
@@ -56,7 +64,7 @@ async function check(say, manual) {
   if (readVersion(NEW) === latest.version) return say(`Orbit ${latest.version} is ready: it installs when you close Orbit.`);
   if (manual) say(`Downloading Orbit ${latest.version}...`);
 
-  const zip = await (await net.fetch(zipUrl, { headers })).arrayBuffer();
+  const zip = await (await fetchWith(zipUrl, headers)).arrayBuffer();
   const buf = Buffer.from(zip);
   if (crypto.createHash('sha256').update(buf).digest('hex') !== latest.sha256) throw new Error('update download was corrupted');
   const tmp = path.join(os.tmpdir(), `orbit-${latest.version}.zip`);
@@ -88,4 +96,4 @@ function apply() {
   } catch {}
 }
 
-module.exports = { check, apply, setKey, hasKey: () => !!readKey() };
+module.exports = { check, apply, setKey, hasKey: () => !!readKey(), keyedOk };

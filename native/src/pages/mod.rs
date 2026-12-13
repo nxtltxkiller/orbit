@@ -1,0 +1,75 @@
+// Every page of the launcher. Each lives in its own file: `pub fn ui(app, ui, content, t)`, with any
+// backend it needs in a folder of the same name (pages/<page>/...). Order = the web Orbit's nav.
+use crate::App;
+use eframe::egui::{self, Rect};
+
+mod admin;
+mod ai;
+mod games;
+mod hud;
+mod import;
+mod log;
+mod mods_page;
+mod packs;
+mod party;
+mod play;
+mod ranked;
+mod rebounce;
+mod skins;
+mod speedrun;
+mod stats;
+mod support;
+mod tune;
+mod winter;
+
+pub(crate) use play::prepare_menu_background;
+pub(crate) use party::{dock as party_dock, popup as party_popup, tick as party_tick};
+pub(crate) use tune::pack::install_starter;
+
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+pub enum Page { Games, Play, Mods, Packs, Speedrun, Hud, Skins, Winter, Ranked, Ai, Stats, Tune, Rebounce, Support, Log, Admin }
+
+impl Page {
+    pub const MAIN: [Page; 11] = [Page::Games, Page::Play, Page::Mods, Page::Packs, Page::Speedrun, Page::Hud, Page::Skins, Page::Winter, Page::Ranked, Page::Ai, Page::Stats];
+    pub const MORE: [Page; 5] = [Page::Tune, Page::Rebounce, Page::Support, Page::Log, Page::Admin];
+    pub fn label(self) -> &'static str {
+        match self {
+            Page::Games => "Games", Page::Play => "Play", Page::Mods => "Mods", Page::Packs => "Modpacks", Page::Speedrun => "Speedrun", Page::Hud => "HUD",
+            Page::Skins => "Skins", Page::Winter => "Winter", Page::Ranked => "Ranked", Page::Ai => "AI", Page::Stats => "Stats", Page::Tune => "Tune",
+            Page::Rebounce => "LiquidRebounce", Page::Support => "Support", Page::Log => "Log", Page::Admin => "Admin",
+        }
+    }
+    /// ORBIT_PAGE=<id> starts on a page (test runs); ids are the web Orbit's data-tab names.
+    pub fn from_id(id: &str) -> Option<Page> {
+        Some(match id {
+            "games" => Page::Games, "play" => Page::Play, "mods" => Page::Mods, "packs" => Page::Packs, "speedrun" => Page::Speedrun, "hud" => Page::Hud,
+            "skins" => Page::Skins, "winter" => Page::Winter, "ranked" => Page::Ranked, "ai" => Page::Ai, "history" | "stats" => Page::Stats,
+            "settings" | "tune" => Page::Tune, "nitro" | "rebounce" => Page::Rebounce, "support" => Page::Support, "console" | "log" | "logs" => Page::Log, "admin" => Page::Admin,
+            _ => return None,
+        })
+    }
+}
+
+pub fn show(app: &mut App, ui: &mut egui::Ui, content: Rect, t: f32) {
+    crate::kit::set_motion(ui.ctx(), app.motion());
+    tune::first_run(app, ui.ctx());
+    play::prelaunch::frame(app, ui.ctx());
+    match app.page {
+        Page::Games => games::ui(app, ui, content, t),
+        Page::Play => play::ui(app, ui, content, t),
+        Page::Mods => mods_page::ui(app, ui, content, t),
+        Page::Packs => packs::ui(app, ui, content, t),
+        Page::Speedrun => speedrun::ui(app, ui, content, t),
+        Page::Hud => hud::ui(app, ui, content, t),
+        Page::Skins => skins::ui(app, ui, content, t),
+        Page::Winter => winter::ui(app, ui, content, t),
+        Page::Ranked => ranked::ui(app, ui, content, t),
+        Page::Ai => ai::ui(app, ui, content, t),
+        Page::Stats => stats::ui(app, ui, content, t),
+        Page::Tune => tune::ui(app, ui, content, t),
+        Page::Rebounce => rebounce::ui(app, ui, content, t),
+        Page::Support => support::ui(app, ui, content, t),
+        Page::Log => log::ui(app, ui, content, t),
+        Page::Admin => admin::ui(app, ui, content, t),
+    }
+}

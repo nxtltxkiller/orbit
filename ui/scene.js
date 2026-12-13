@@ -310,7 +310,8 @@ window.OrbitScene = (() => {
         }
         apply();
       }
-      requestAnimationFrame(tick);
+      if (document.body.classList.contains('game-on') && document.body.classList.contains('win-blur')) setTimeout(() => requestAnimationFrame(tick), 1000);   // game running: 1 fps idle
+      else requestAnimationFrame(tick);
     };
     apply();
     requestAnimationFrame(tick);
@@ -327,60 +328,85 @@ window.OrbitScene = (() => {
     return { spin: () => { vel = 26; }, yaw: () => yaw, emote };
   }
 
-  // Grab and fling (the in-game menu does the same): held, the player dangles from the cursor like a pendulum
-  // (a point mass on a rigid rod, Verlet); let go, it flies on, tumbles, lands on its platform line, stands up and
-  // walks back to its spot. Moves the stage with the CSS translate/rotate properties, so layout never shifts.
+  // Drag and throw in 3D: a point mass on a rod while held (the grab point trails the cursor a little, so it feels
+  // heavy), then a free body in a world with depth. Fling it upward and it sails back into the scene, smaller with
+  // distance (perspective), lands on the ground plane, tumbles, stands up and walks back to its spot.
   function fling(stage, spin) {
     if (stage._fling) { stage._fling.stop(); }
-    const st = { x: 0, y: 0, px: 0, py: 0, th: 0, om: 0, drag: false, mx: 0, my: 0, rod: 0, a0: 0, bx: 0, by: 0, raf: 0, last: 0, ground: 0 };
+    const st = { x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0, th: 0, om: 0, drag: false, mx: 0, my: 0, gx: 0, gy: 0, rod: 0, a0: 0, bx: 0, by: 0, raf: 0, last: 0, ground: 0 };
     const plat = stage.parentElement && stage.parentElement.querySelector('.platform');
     const wrap = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+    const view = H => ({ D: H * 2.4, hz: H * 0.42 });   // camera distance, and how far above the feet the horizon is
+    const proj = (H, z) => { const { D, hz } = view(H), s = D / (D + Math.max(0, z)); return { s, lift: -hz * (1 - s) }; };
     const draw = () => {
-      stage.style.translate = `${st.x.toFixed(1)}px ${st.y.toFixed(1)}px`;
+      const H = stage.clientHeight || 400, { s, lift } = proj(H, st.z);
+      stage.style.translate = `${(st.x * s).toFixed(1)}px ${(st.y * s + lift).toFixed(1)}px`;
       stage.style.rotate = `${st.th.toFixed(4)}rad`;
-      stage.classList.toggle('flung', st.drag || Math.abs(st.x) + Math.abs(st.y) > 1);
-      if (plat) { const lift = Math.min(1, -st.y / (stage.clientHeight * 0.9)); plat.style.opacity = (1 - 0.75 * lift).toFixed(2); plat.style.translate = `${st.x.toFixed(1)}px 0`; plat.style.scale = (1 - 0.4 * lift).toFixed(2); }
+      stage.style.scale = s.toFixed(4);
+      stage.style.filter = st.z > H * 0.3 ? `brightness(${(0.78 + 0.22 * s).toFixed(3)}) saturate(${(0.8 + 0.2 * s).toFixed(3)})` : '';   // distance haze
+      stage.classList.toggle('flung', st.drag || Math.abs(st.x) + Math.abs(st.y) + st.z > 1);
+      if (plat) {
+        const air = Math.min(1, -st.y / (H * 0.9));
+        plat.style.opacity = ((1 - 0.75 * air) * (0.5 + 0.5 * s)).toFixed(2);
+        plat.style.translate = `${(st.x * s).toFixed(1)}px ${lift.toFixed(1)}px`;
+        plat.style.scale = ((1 - 0.4 * air) * s).toFixed(3);
+      }
     };
     const step = now => {
       if (!stage.isConnected) return;
-      const H = stage.clientHeight || 400, g = 7.5 * H;
+      const H = stage.clientHeight || 400, g = 5.2 * H, far = H * 7;
       const dt = Math.min(0.05, Math.max(0.001, (now - (st.last || now)) / 1000)); st.last = now;
       const n = Math.max(1, Math.round(dt / 0.004)), h = dt / n;
+      // the hand trails the cursor (about 70 ms), which slows the swing down and gives it weight
+      const k = 1 - Math.exp(-dt / 0.07); st.gx += (st.mx - st.gx) * k; st.gy += (st.my - st.gy) * k;
+      const x0 = st.x, y0 = st.y;
       for (let i = 0; i < n; i++) {
-        let nx = st.x + (st.x - st.px) * (st.drag ? 0.985 : 0.995), ny = st.y + (st.y - st.py) * (st.drag ? 0.985 : 0.995) + g * h * h;
+        const air = st.drag ? 0.982 : 0.996;
+        let nx = st.x + (st.x - st.px) * air, ny = st.y + (st.y - st.py) * air + g * h * h, nz = st.z + (st.z - st.pz) * air;
         if (st.drag) {
-          const cx = st.mx - st.bx, cy = st.my - st.by;
+          nz = st.z * Math.exp(-h * 9);   // picked up: it comes to your hand
+          const cx = st.gx - st.bx, cy = st.gy - st.by;
           let dx = nx - cx, dy = ny - cy, d = Math.hypot(dx, dy);
           if (d < 0.001) { dx = 0; dy = st.rod; d = st.rod; }
           nx = cx + dx / d * st.rod; ny = cy + dy / d * st.rod;
           const t = wrap(Math.atan2(nx - cx, ny - cy) - st.a0);
           st.om = wrap(t - st.th) / h; st.th = t;
-          st.px = st.x; st.py = st.y; st.x = nx; st.y = ny;
+          st.px = st.x; st.py = st.y; st.pz = st.z; st.x = nx; st.y = ny; st.z = nz;
         } else {
-          st.px = st.x; st.py = st.y; st.x = nx; st.y = ny;
-          st.th += st.om * h; st.om *= Math.exp(-h * 0.6);
-          const lo = -st.bx + H * 0.25, hi = innerWidth - st.bx - H * 0.25, top = -st.by + H * 0.4;
-          if (st.x < lo) { st.px = lo + (st.x - st.px) * 0.4; st.x = lo; }
-          if (st.x > hi) { st.px = hi + (st.x - st.px) * 0.4; st.x = hi; }
+          st.px = st.x; st.py = st.y; st.pz = st.z; st.x = nx; st.y = ny; st.z = nz;
+          st.th += st.om * h; st.om *= Math.exp(-h * 0.5);
+          const s = proj(H, st.z).s, lim = (innerWidth / 2 - H * 0.2) / s;   // side walls widen with distance
+          const home = st.bx - innerWidth / 2;
+          if (st.x + home < -lim) { st.px = -lim - home + (st.x - st.px) * 0.4; st.x = -lim - home; }
+          if (st.x + home > lim) { st.px = lim - home + (st.x - st.px) * 0.4; st.x = lim - home; }
+          if (st.z > far) { st.pz = far + (st.z - st.pz) * 0.3; st.z = far; }
+          if (st.z < 0) { st.pz = -(st.z - st.pz) * 0.3; st.z = 0; }
+          const top = -st.by / s;
           if (st.y < top) { st.y = top; if (st.py < top) st.py = top; }
-          if (st.y >= 0) {   // the platform line: bounce a little, scrub speed, spring upright
+          if (st.y >= 0) {   // the ground: bounce a little, scrub speed (more the harder it lands), spring upright
             const vin = st.y - st.py;
-            st.y = 0; st.py = vin > H * 0.004 ? vin * 0.22 : 0;
-            st.px = st.x - (st.x - st.px) * 0.86;
-            st.th = wrap(st.th); st.om += (-90 * st.th - 14 * st.om) * h;
+            st.y = 0; st.py = vin > H * 0.004 ? vin * 0.28 : 0;
+            const grip = vin > H * 0.01 ? 0.8 : 0.9;
+            st.px = st.x - (st.x - st.px) * grip; st.pz = st.z - (st.z - st.pz) * grip;
+            if (vin > H * 0.01) st.om += (st.x - st.px) / H * 40;   // a skid tips it over
+            st.th = wrap(st.th); st.om += (-80 * st.th - 12 * st.om) * h;
           }
         }
       }
-      const grounded = !st.drag && st.y > -H * 0.02 && Math.abs(st.th) < 0.08 && Math.abs(st.x - st.px) < 0.2;
+      if (st.drag) { const e = 1 - Math.exp(-dt / 0.05); st.vx = (st.vx || 0) + ((st.x - x0) / dt - (st.vx || 0)) * e; st.vy = (st.vy || 0) + ((st.y - y0) / dt - (st.vy || 0)) * e; }   // the hand's throw speed, px/s
+      const moving = Math.abs(st.x - st.px) + Math.abs(st.z - st.pz);
+      const grounded = !st.drag && st.y > -H * 0.02 && Math.abs(st.th) < 0.08 && moving < 0.25;
       st.ground = grounded ? st.ground + dt : 0;
-      if (st.ground > 0.6 && Math.abs(st.x) > 0.5) {   // stood up: walk back to its spot
-        const v = Math.min(Math.abs(st.x), H * 0.42 * dt) * Math.sign(st.x);
-        st.x -= v; st.px = st.x; st.y = -Math.abs(Math.sin(now / 90)) * H * 0.012;  st.py = st.y;
+      if (st.ground > 0.6 && (Math.abs(st.x) > 0.5 || st.z > 0.5)) {   // stood up: walk back to its spot, nearer = bigger
+        const d = Math.hypot(st.x, st.z), v = Math.min(d, H * 0.5 * dt);
+        st.x -= st.x / d * v; st.z -= st.z / d * v; st.px = st.x; st.pz = st.z;
+        st.y = -Math.abs(Math.sin(now / 95)) * H * 0.012; st.py = st.y;
+        spin(st.x / d * 6);
       }
-      if (st.drag) spin((st.x - st.px) * 0.5);
+      if (st.drag) spin((st.x - st.px) * 0.4);
       draw();
-      const rest = !st.drag && Math.abs(st.x) < 0.5 && st.y > -0.5 && Math.abs(st.th) < 0.002 && Math.abs(st.om) < 0.01;
-      if (rest) { st.x = st.y = st.px = st.py = st.th = st.om = 0; draw(); st.raf = 0; st.last = 0; return; }
+      const rest = !st.drag && Math.abs(st.x) < 0.5 && st.z < 0.5 && st.y > -0.5 && Math.abs(st.th) < 0.002 && Math.abs(st.om) < 0.01;
+      if (rest) { st.x = st.y = st.z = st.px = st.py = st.pz = st.th = st.om = 0; draw(); st.raf = 0; st.last = 0; return; }
       st.raf = requestAnimationFrame(step);
     };
     const kick = () => { if (!st.raf) { st.last = 0; st.raf = requestAnimationFrame(step); } };
@@ -392,10 +418,13 @@ window.OrbitScene = (() => {
     stage.onpointermove = e => {
       st.mx = e.clientX; st.my = e.clientY;
       if (downAt && !st.drag && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) {
+        const H = stage.clientHeight || 400, { s, lift } = proj(H, st.z);
+        st.x *= s; st.y = st.y * s + lift; st.z = 0; st.px = st.x; st.py = st.y; st.pz = 0;   // grab it where it is on screen
         const r = stage.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;   // rotation keeps the box centred
         st.bx = cx - st.x; st.by = cy - st.y;
         const dx = cx - downAt[0], dy = cy - downAt[1];
         st.rod = Math.max(8, Math.hypot(dx, dy)); st.a0 = Math.atan2(dx, dy) - st.th;
+        st.gx = downAt[0]; st.gy = downAt[1];
         st.drag = true; kick();
       }
     };
@@ -403,8 +432,14 @@ window.OrbitScene = (() => {
       downAt = null;
       if (!st.drag) return;
       st.drag = false;
-      const H = stage.clientHeight || 400, vx = st.x - st.px, vy = st.y - st.py, v = Math.hypot(vx, vy), cap = H * 0.025;   // per 4 ms step
-      if (v > cap) { st.px = st.x - vx / v * cap; st.py = st.y - vy / v * cap; }
+      const H = stage.clientHeight || 400, cap = H * 0.017;   // per 4 ms step
+      let vx = (st.vx || 0) * 0.004, vy = (st.vy || 0) * 0.004;   // per 4 ms step
+      st.vx = st.vy = 0;
+      const v = Math.hypot(vx, vy);
+      if (v > cap) { vx = vx / v * cap; vy = vy / v * cap; }
+      // a throw upward or a hard flick pushes it away into the scene
+      const vz = Math.max(0, -vy) * 1.6 + Math.max(0, v - cap * 0.5) * 0.6;
+      st.px = st.x - vx; st.py = st.y - vy * 0.75; st.pz = st.z - vz;
       kick();
     };
     stage.onpointerup = up; stage.onpointercancel = up;

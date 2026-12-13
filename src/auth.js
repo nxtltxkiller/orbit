@@ -25,6 +25,14 @@ async function http(url, { method = 'GET', json, form, bearer } = {}) {
 }
 
 function askMicrosoft(parent) {
+  if (require('electron').hosted) {   // Edge-hosted launcher (src/host): Microsoft's page in a throwaway Edge window
+    const url = 'https://login.live.com/oauth20_authorize.srf?' + new URLSearchParams({ client_id: CLIENT_ID, response_type: 'code', scope: SCOPE, redirect_uri: REDIRECT, prompt: 'select_account' });
+    return require('./host/login').ask(url, REDIRECT).then(hit => {
+      const q = new URL(hit).searchParams;
+      if (q.get('code')) return q.get('code');
+      throw new AuthError(q.get('error_description') || q.get('error') || 'Sign-in was cancelled.');
+    }, e => { throw new AuthError(e.message); });
+  }
   return new Promise((resolve, reject) => {
     const ses = session.fromPartition('orbit-login'); // in-memory: no Microsoft cookies kept
     const w = new BrowserWindow({

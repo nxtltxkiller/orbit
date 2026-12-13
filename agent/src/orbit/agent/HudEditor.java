@@ -24,7 +24,7 @@ public final class HudEditor {
     private HudEditor() {}
 
     private static final int KEY_ESC = 256, KEY_RSHIFT = 344, KEY_RIGHT = 262, KEY_LEFT = 263, KEY_DOWN = 264, KEY_UP = 265;
-    private static final int GREEN = 0xFFE5303A;   // Orbit red: the module being moved
+    private static final int GREEN = 0xFFE8EAED;   // soft white: the module being moved
 
     private static boolean ready, broken;
     private static Constructor<?> make;
@@ -141,8 +141,8 @@ public final class HudEditor {
         try {
             int W = Hud.width(), H = Hud.height();
             if (drag == null) hover = hit(mx, my);
-            if (!Float.isNaN(guideX)) Hud.fillOn(ctx, (int) guideX, 0, (int) guideX + 1, H, 0x99E5303A);
-            if (!Float.isNaN(guideY)) Hud.fillOn(ctx, 0, (int) guideY, W, (int) guideY + 1, 0x99E5303A);
+            if (!Float.isNaN(guideX)) Hud.fillOn(ctx, (int) guideX, 0, (int) guideX + 1, H, 0x99E8EAED);
+            if (!Float.isNaN(guideY)) Hud.fillOn(ctx, 0, (int) guideY, W, (int) guideY + 1, 0x99E8EAED);
             for (Map.Entry<String, float[]> e : Hud.boxes.entrySet()) {
                 float[] b = e.getValue();
                 int x1 = Math.round(b[0]) - 1, y1 = Math.round(b[1]) - 1, x2 = Math.round(b[0] + b[2] * b[4]) + 1, y2 = Math.round(b[1] + b[3] * b[4]) + 1;
@@ -183,6 +183,21 @@ public final class HudEditor {
     static void close() { try { setScreen.invoke(Hud.client(), (Object) null); } catch (Throwable t) { System.out.println("[Orbit] HUD editor close: " + t); } }
     private static void panel(Object ctx, int mx, int my) throws Exception { Modules.draw(ctx, mx, my); }
 
+    /** From the pause menu's "Orbit HUD" tile: the same as pressing Right Shift in game. */
+    static void openFromMenu() {
+        try {
+            Object mc = Hud.client();
+            if (!ready) init(mc.getClass().getClassLoader());
+            Hud.editing = true;
+            openedAt = System.currentTimeMillis();
+            selected = null;
+            panelHidden = false; hostMsg = null;
+            Modules.query = "";
+            Modules.opened();
+            setScreen.invoke(mc, make.newInstance(literal.invoke(null, "Orbit HUD")));
+        } catch (Throwable t) { Hud.editing = false; System.out.println("[Orbit] HUD editor from menu: " + t); }
+    }
+
     /** Test only (-Dorbit.test.screen=hud): opens the panel without a key press. */
     static void testOpen() {
         try {
@@ -203,6 +218,7 @@ public final class HudEditor {
         if (k >= 48 && k <= 57) return String.valueOf((char) k);
         if (k >= 290 && k <= 314) return "F" + (k - 289);
         return switch (k) {
+            case 261 -> "Del"; case 260 -> "Ins";
             case 32 -> "Space"; case 340 -> "LShift"; case 344 -> "RShift"; case 341 -> "LCtrl"; case 345 -> "RCtrl";
             case 342 -> "LAlt"; case 346 -> "RAlt"; case 258 -> "Tab"; case 280 -> "Caps"; case 96 -> "`";
             case 320, 321, 322, 323, 324, 325, 326, 327, 328, 329 -> "Num" + (k - 320);

@@ -82,6 +82,7 @@ public final class Fight {
 
     /** ClientPlayerInteractionManager.attackEntity(player, target), before the cooldown resets. */
     public static void attack(Object player, Object target) {
+        Director.combat();
         Fx.attack(player, target);   // Particle Changer
         if (failed || player == null || target == null) return;
         try {
@@ -173,6 +174,8 @@ public final class Fight {
     /** End of MinecraftClient.tick. */
     public static void tick(Object c) {
         Fx.tick();   // weather, TNT countdown, auto-gg, screenshot copy
+        Director.tick(c);
+        Bench.tick(c);
         if (failed || c == null) return;
         try {
             if (!ready) init(c);
@@ -187,7 +190,7 @@ public final class Fight {
             Grinder.tick(me, world);
             int hurt = fHurt.getInt(me);
             boolean gotHit = hurt > lastHurt && hurt > 0;
-            if (gotHit) combo = 0;
+            if (gotHit) { combo = 0; Director.combat(); }
             jumpResetTick(me, gotHit);
             lastHurt = hurt;
             Object hitThisTick = attacked;
@@ -268,7 +271,8 @@ public final class Fight {
         buf = null; opponent = null;
         Object victimId = null;
         try { if ("won".equals(result) && opp != null && playerClass.isInstance(opp)) victimId = uuidOf.invoke(opp); } catch (Throwable ignored) {}
-        if ("won".equals(result)) { kills++; Pets.killed(victimId); streak++; bestStreak = Math.max(bestStreak, streak); } else if ("lost".equals(result)) streak = 0;
+        double[] vPos = null; try { if ("won".equals(result) && opp != null) vPos = new double[] { num(getX, opp), num(getY, opp), num(getZ, opp) }; } catch (Throwable ignored) {}
+        if ("won".equals(result)) { kills++; Pets.killed(victimId, vPos); streak++; bestStreak = Math.max(bestStreak, streak); } else if ("lost".equals(result)) streak = 0;
         if (("won".equals(result) || "lost".equals(result)) && opp != null && me != null) {
             synchronized (armorWear) { armorWear.remove(opp); }   // the round is over: the next one starts on fresh armour
             try {

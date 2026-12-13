@@ -1,0 +1,142 @@
+// What happens between pressing Play and Minecraft starting (app.js startGame + boostBeforePlay): the party
+// leader tells the party, the one-time "NTx's pack or clean?" question, then the game booster: background apps
+// using RAM/CPU/GPU are listed and only the ticked ones are closed. Test hook ORBIT_MODAL=boost shows the list.
+use crate::kit::*;
+use crate::{App, State};
+use super::super::tune::{booster, pack};
+use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, pos2, vec2};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+#[derive(Default, PartialEq, Clone, Copy)]
+enum Step { #[default] Idle, Pack, Scan, Boost }
+
+#[derive(Default)]
+pub(crate) struct Pre {
+    step: Step,
+    scan: Arc<Mutex<Option<Vec<booster::App>>>>,
+    list: Vec<booster::App>,
+    ticks: Vec<bool>,
+    ask_again: bool,
+    go: Arc<AtomicBool>, // the close thread is done: launch
+    started: bool,
+}
+
+fn set_state(app: &App, s: State) { app.shared.lock().unwrap().state = s; }
+
+/// The Play button (and Enter, the explore Join buttons, following the party leader).
+pub(crate) fn press(app: &mut App, ctx: &egui::Context) {
+    if app.busy() || app.state::<Pre>().step != Step::Idle { return; }
+    super::super::party::on_play(app);
+    if !pack::owner_pc() && !app.settings["packChoice"].is_object() { app.state::<Pre>().step = Step::Pack; return; }
+    boost(app, ctx);
+}
+
+fn boost(app: &mut App, ctx: &egui::Context) {
+    if app.settings["boostAsk"] == false { app.state::<Pre>().step = Step::Idle; app.start_game(ctx); return; }
+    set_state(app, State::Busy("Checking apps".into()));
+    let st = app.state::<Pre>();
+    st.step = Step::Scan;
+    let (out, c) = (st.scan.clone(), ctx.clone());
+    *out.lock().unwrap() = None;
+    std::thread::spawn(move || { let l = booster::scan(); *out.lock().unwrap() = Some(l); c.request_repaint(); });
+}
+
+/// Every frame (pages::show): the questions, and the launch once the close thread is done.
+pub(crate) fn frame(app: &mut App, ctx: &egui::Context) {
+    if !app.state::<Pre>().started {
+        app.state::<Pre>().started = true;
+        if std::env::var("ORBIT_MODAL").as_deref() == Ok("boost") { boost(app, ctx); }
+    }
+    if app.state::<Pre>().go.swap(false, Ordering::SeqCst) { set_state(app, State::Idle); app.start_game(ctx); }
+    match app.state::<Pre>().step {
+        Step::Idle => {}
+        Step::Pack => if let Some(Some((clean, keep))) = super::super::tune::pack_modal(ctx, "firstpack", false) {
+            if super::super::tune::apply_pack(app, ctx, clean, keep) { boost(app, ctx); } else { app.state::<Pre>().step = Step::Idle; }
+        },
+        Step::Scan => {
+            let got = app.state::<Pre>().scan.lock().unwrap().take();
+            if let Some(list) = got {
+                if list.is_empty() { app.state::<Pre>().step = Step::Idle; set_state(app, State::Idle); app.start_game(ctx); }
+                else { let st = app.state::<Pre>(); st.ticks = list.iter().map(|x| x.recommended).collect(); st.list = list; st.ask_again = true; st.step = Step::Boost; }
+            }
+        }
+        Step::Boost => modal(app, ctx),
+    }
+}
+
+fn gb(mb: f64) -> String { format!("{:.1}", mb / 1024.0) }
+
+fn modal(app: &mut App, ctx: &egui::Context) {
+    let mut st = std::mem::take(app.state::<Pre>());
+    let mut choice = None;
+    let h = (ctx.content_rect().height() * 0.46).max(160.0);
+    tools_modal(ctx, "boost", 620.0, |ui| {
+        ui.label(RichText::new("Close background apps before playing?").font(display(22.0)).color(TEXT));
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new("These are using RAM, CPU or GPU that Minecraft could have. Ticked ones are safe to close; unticked ones you probably use. Unsaved work in closed apps is lost.").color(MUTED)).wrap());
+        ui.add_space(10.0);
+        egui::ScrollArea::vertical().max_height(h).auto_shrink([false, true]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for (i, x) in st.list.iter().enumerate() {
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 46.0), Sense::click());
+                let p = ui.painter().clone();
+                p.rect_filled(r, CornerRadius::same(10), Color32::from_white_alpha(if resp.hovered() { 20 } else { 10 }));
+                if x.recommended { p.rect_filled(Rect::from_min_size(r.min + vec2(0.0, 6.0), vec2(2.0, r.height() - 12.0)), CornerRadius::same(1), ACCENT); }
+                let mut on = st.ticks[i];
+                let b = ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(r.left() + 10.0, r.center().y - 9.0), vec2(18.0, 18.0))), |ui| tools_check(ui, &mut on, true)).inner;
+                if resp.clicked() && !b { on = !on; }
+                st.ticks[i] = on;
+                let use_ = format!("{} MB{}{}", x.ram_mb.round(), if x.cpu >= 0.5 { format!(" · {:.1}% CPU", x.cpu) } else { String::new() }, if x.gpu >= 0.5 { format!(" · {:.1}% GPU", x.gpu) } else { String::new() });
+                let ug = p.layout_no_wrap(use_, FontId::proportional(12.0), MUTED);
+                let tx = r.left() + 40.0;
+                let maxw = r.right() - 14.0 - ug.size().x - 12.0 - tx;
+                let name = if x.title.is_empty() { x.name.clone() } else { x.title.clone() };
+                let ng = p.layout(name, FontId::proportional(13.0), TEXT, maxw);
+                let wg = p.layout(x.why.clone(), FontId::proportional(11.5), DIM, maxw);
+                p.galley(pos2(tx, r.top() + 7.0), ng, TEXT);
+                p.galley(pos2(tx, r.top() + 25.0), wg, DIM);
+                p.galley(pos2(r.right() - 14.0 - ug.size().x, r.center().y - ug.size().y / 2.0), ug, MUTED);
+            }
+        });
+        ui.add_space(8.0);
+        let n = st.ticks.iter().filter(|t| **t).count();
+        let mb: f64 = st.list.iter().zip(&st.ticks).filter(|(_, t)| **t).map(|(x, _)| x.ram_mb).sum();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{n} selected · about {} GB RAM back", gb(mb))).size(12.5).color(GOOD));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new("Ask before every launch").size(12.5).color(MUTED));
+                switch(ui, &mut st.ask_again);
+            });
+        });
+        ui.add_space(12.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if candy_button(ui, "Close & play", vec2(130.0, 36.0)).clicked() { choice = Some("close"); }
+            if ghost_button(ui, "Just play").clicked() { choice = Some("skip"); }
+            if ghost_button(ui, "Cancel").clicked() { choice = Some("cancel"); }
+        });
+    });
+    let Some(choice) = choice else { *app.state::<Pre>() = st; return };
+    if !st.ask_again { app.settings["boostAsk"] = false.into(); app.persist(); app.toast("Orbit will not ask again. Turn it back on in Tune > Launcher."); }
+    let names: Vec<String> = st.list.iter().zip(&st.ticks).filter(|(_, t)| **t).map(|(x, _)| x.name.clone()).collect();
+    let list = std::mem::take(&mut st.list);
+    st.step = Step::Idle;
+    let go = st.go.clone();
+    *app.state::<Pre>() = st;
+    match choice {
+        "cancel" => set_state(app, State::Idle),
+        "close" if !names.is_empty() => {
+            set_state(app, State::Busy("Closing apps".into()));
+            let (sh, c) = (app.shared.clone(), ctx.clone());
+            // KILLS the ticked processes (politely first): only reached from the Close & play button.
+            std::thread::spawn(move || {
+                let (closed, freed) = booster::close(&names, &list);
+                sh.lock().unwrap().toast = Some((format!("Closed {} app{}: about {} GB RAM freed for Minecraft.", closed.len(), if closed.len() == 1 { "" } else { "s" }, gb(freed)), std::time::Instant::now()));
+                go.store(true, Ordering::SeqCst);
+                c.request_repaint();
+            });
+        }
+        _ => { set_state(app, State::Idle); app.start_game(ctx); }
+    }
+}
+
