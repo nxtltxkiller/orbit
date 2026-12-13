@@ -96,9 +96,9 @@ fn load_settings(p: &launch::Paths) -> Value {
     if s["gc"] == "zgc" { s["gc"] = "g1".into(); } // ZGC halved average FPS in the 2026-12 benches
     s
 }
+/// Atomic, under the cross-process settings lock; history and playtime stay as recorded on disk (multi.rs).
 fn save_settings(p: &launch::Paths, s: &Value) {
-    let _ = std::fs::create_dir_all(&p.data);
-    let _ = std::fs::write(settings_file(p), serde_json::to_string_pretty(s).unwrap());
+    if let Err(e) = multi::save_merged(&settings_file(p), s) { eprintln!("[Orbit] settings: {e}"); }
 }
 
 fn rand_uuid() -> String {
@@ -122,8 +122,13 @@ fn tasklist_has(args: &[&str], needle: &str) -> bool {
         .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains(&needle.to_lowercase())).unwrap_or(false)
 }
 
-fn pid_alive(pid: u32) -> bool { tasklist_has(&["/FI", &format!("PID eq {pid}")], &format!("\"{pid}\"")) }
+/// A game marker's process still runs (and is still java, not a recycled pid).
+fn pid_alive(pid: u32) -> bool { tasklist_has(&["/FI", &format!("PID eq {pid}"), "/FI", "IMAGENAME eq java*"], &format!("\"{pid}\"")) }
 
+fn push_log_locked(s: &mut Shared, line: String) {
+    if s.log.len() >= 4000 { s.log.pop_front(); }
+    s.log.push_back(line);
+}
 fn push_log(sh: &Mutex<Shared>, line: String) {
     let mut s = sh.lock().unwrap();
     if s.log.len() >= 4000 { s.log.pop_front(); }
@@ -220,6 +225,14 @@ fn prepare_main(paths: &launch::Paths, settings: &Value, sh: &Mutex<Shared>, ctx
     Ok((renderer, expected))
 }
 
+/// Close-after-launch timing for one game: waits (up to ~90 s) for its window, then for any other launch that is
+/// mid-prepare to finish. True = hide Orbit now; false = the game already exited.
+fn wait_to_hide(alive: impl Fn() -> bool, window_up: impl Fn() -> bool, launching: impl Fn() -> bool, sleep: impl Fn()) -> bool {
+    for _ in 0..172 { if !alive() || window_up() { break; } sleep(); }
+    while alive() && launching() { sleep(); }
+    alive()
+}
+
 /// Gets another instance's game files in place before it starts; gets a progress callback (pages/packs).
 type Prepare = Box<dyn FnOnce(&(dyn Fn(&str) + Sync)) -> Result<(), String> + Send>;
 
@@ -232,7 +245,7 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
         if let Some(prep) = alt.as_mut().and_then(|a| a.1.take()) { prep(&|t: &str| set(State::Busy(t.to_string())))?; }
         // Another game already plays Orbit's instance (this Orbit or one opened after the window closed): it shares
         // the mods and packs as they are, nothing in the instance is rewritten under it.
-        let shared_inst = alt.is_none() && (sh.lock().unwrap().games.main_running() || !multi::marked_alive(&paths.data, pid_alive).is_empty());
+        let shared_inst = alt.is_none() && (sh.lock().unwrap().games.main_running() || multi::markers(&paths.data, pid_alive).iter().any(|m| m.main));
         let (renderer, expected) = match alt {
             None if shared_inst => {
                 if settings["allowMulti"] == false { return Err("Minecraft is already running. Turn on Tune > Launcher > Allow more than one game to start another.".into()); }
@@ -249,10 +262,10 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
             if name.is_empty() { name = "Player".into(); }
             launch::Account { uuid: launch::offline_uuid(&name), name, token: "0".into(), kind: "legacy", xuid: "0".into() }
         } else {
-            let saved = auth::load(&paths.data.join("account.bin")).ok_or("Sign in with Microsoft first (or switch on Offline).")?;
+            let saved = accounts::active(&paths.data).ok_or("Sign in with Microsoft first (or switch on Offline).")?;
             set(State::Busy("Signing in".into()));
             let fresh = auth::ensure_fresh(saved)?;
-            auth::save(&paths.data.join("account.bin"), Some(&fresh));
+            if let Err(e) = auth::save(&paths.data.join("account.bin"), Some(&fresh)) { push_log(&sh, format!("[Orbit] {e}")); }
             sh.lock().unwrap().account = Some(fresh.clone());
             launch::Account { name: fresh["profile"]["name"].as_str().unwrap_or("").into(), uuid: fresh["profile"]["id"].as_str().unwrap_or("").into(),
                 token: fresh["mc"]["token"].as_str().unwrap_or("").into(), kind: "msa", xuid: fresh["xuid"].as_str().unwrap_or("0").into() }
@@ -289,11 +302,12 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .spawn().map_err(|e| format!("Failed to start Java: {e}"))?;
         if settings["highPriority"] != false { sys::high_priority(&child); }
-        let game = sh.lock().unwrap().games.begin(&account.name, alt.is_none());
         let pid = child.id();
-        if game.main { multi::mark(&paths.data, pid); }
+        let local = sh.lock().unwrap().games.slots();
+        let slot = multi::claim(&paths.data, pid, alt.is_none(), &local, pid_alive);
+        let game = sh.lock().unwrap().games.begin(&account.name, alt.is_none(), slot);
         // Now Playing / music keys in game: one loop for all games (another Orbit process with a game keeps its own)
-        let first = sh.lock().unwrap().games.count() == 1 && !multi::marked_alive(&paths.data, pid_alive).iter().any(|p| *p != pid);
+        let first = sh.lock().unwrap().games.count() == 1 && !multi::markers(&paths.data, pid_alive).iter().any(|m| m.pid != pid);
         if first { media::start(&paths.data); }
         let logs = paths.data.join("logs");
         let _ = std::fs::create_dir_all(&logs);
@@ -331,19 +345,19 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
         let close = settings["closeOnLaunch"] != false;
         if close || settings["hideWhilePlaying"] != false {
             std::thread::sleep(Duration::from_secs(4));
-            let pid = child.id();
-            for _ in 0..172 {
-                if sys::has_window(pid) || !matches!(child.try_wait(), Ok(None)) { break; }
-                std::thread::sleep(Duration::from_millis(500));
-            }
-            if sh.lock().unwrap().state == State::Running && matches!(child.try_wait(), Ok(None)) {
+            // decided per game: once its window is up, and only when no other launch is mid-prepare (that one would
+            // vanish with the window): then it waits for that launch to finish or fail
+            let alive = std::cell::RefCell::new(&mut child);
+            let ready = wait_to_hide(|| matches!(alive.borrow_mut().try_wait(), Ok(None)), || sys::has_window(pid),
+                || matches!(sh.lock().unwrap().state, State::Busy(_)), || std::thread::sleep(Duration::from_millis(500)));
+            if ready {
                 if close { push_log(&sh, "[Orbit] game is up: closing the window, still tracking the session".into()); }
                 ctx.send_viewport_cmd(if close { egui::ViewportCommand::Close } else { egui::ViewportCommand::Minimized(true) });
             }
         }
         let code = child.wait().map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
         let left = { let mut s = sh.lock().unwrap(); s.games.end(game.id); s.games.count() };
-        if game.main { multi::unmark(&paths.data, pid); }
+        multi::unmark(&paths.data, pid);
         if left == 0 { media::stop(); }
         for r in readers { let _ = r.join(); }
         // history (last 20) + playtime, same shapes main.js keeps
@@ -405,7 +419,7 @@ impl App {
         style(&cc.egui_ctx);
         let paths = Arc::new(launch::Paths::new());
         let settings = load_settings(&paths);
-        let account = auth::load(&paths.data.join("account.bin"));
+        let account = accounts::active(&paths.data);
         let shared = Arc::new(Mutex::new(Shared { state: State::Idle, log: VecDeque::new(), account: account.clone(), signing_in: false, toast: None, mods: None, mods_busy: false,
             settings_patch: vec![], skin: None, panos: vec![], pings: HashMap::new(), games: Default::default(), finished: vec![] }));
         if paths.agent.is_none() { push_log(&shared, "[Orbit] stutter-agent.jar not found: the in-game HUD and menu theme are off".into()); }
@@ -507,7 +521,10 @@ impl App {
             let mut s = sh.lock().unwrap();
             s.signing_in = false;
             match r {
-                Ok(a) => { accounts::add(&dir, &a); /* kept beside the other accounts, and made active */ s.toast = Some((format!("Signed in as {}", a["profile"]["name"].as_str().unwrap_or("?")), Instant::now())); s.account = Some(a); }
+                Ok(a) => match accounts::add(&dir, &a) { // kept beside the other accounts, and made active
+                    Ok(()) => { s.toast = Some((format!("Signed in as {}", a["profile"]["name"].as_str().unwrap_or("?")), Instant::now())); s.account = Some(a); }
+                    Err(e) => s.toast = Some((format!("Signed in, but {e}"), Instant::now())),
+                },
                 Err(e) => s.toast = Some((e, Instant::now())),
             }
             ctx.request_repaint();
@@ -592,8 +609,13 @@ impl eframe::App for App {
             let mut sh = self.shared.lock().unwrap();
             let patches: Vec<_> = sh.settings_patch.drain(..).collect();
             let done: Vec<_> = sh.finished.drain(..).collect();
-            for (report, code, day, at) in &done { multi::record(&mut self.settings, report, *code, day, *at); }
-            if !patches.is_empty() || !done.is_empty() { for (k, v) in patches { self.settings[k] = v; } save_settings(&self.paths, &self.settings); }
+            if !done.is_empty() {
+                match multi::record_file(&settings_file(&self.paths), &done) {
+                    Ok(disk) => for k in multi::RECORDED { self.settings[k] = disk[k].clone(); },
+                    Err(e) => push_log_locked(&mut sh, format!("[Orbit] could not save the session: {e}")),
+                }
+            }
+            if !patches.is_empty() { for (k, v) in patches { self.settings[k] = v; } save_settings(&self.paths, &self.settings); }
             if self.panos.is_empty() && !sh.panos.is_empty() {
                 let imgs: Vec<_> = sh.panos.drain(..).collect();
                 drop(sh);
@@ -906,16 +928,21 @@ impl App {
             Act::Remove(id) if demo => { st.arm = None; st.list.as_mut().unwrap().retain(|a| a["profile"]["id"] != id.as_str()); }
             Act::Switch(id) => {
                 st.list = None;
-                if let Some(a) = accounts::switch(&data, &id) {
-                    self.toast(format!("Playing as {}", a["profile"]["name"].as_str().unwrap_or("?")));
-                    self.shared.lock().unwrap().account = Some(a);
+                match accounts::switch(&data, &id) {
+                    Ok(Some(a)) => { self.toast(format!("Playing as {}", a["profile"]["name"].as_str().unwrap_or("?"))); self.shared.lock().unwrap().account = Some(a); }
+                    Ok(None) => self.toast("That account is no longer signed in here."),
+                    Err(e) => self.toast(format!("Could not switch accounts: {e}")),
                 }
             }
             Act::Remove(id) => {
                 st.list = None; st.arm = None;
-                let next = accounts::remove(&data, &id);
-                self.toast(match &next { Some(a) => format!("Removed. Playing as {}", a["profile"]["name"].as_str().unwrap_or("?")), None => "Signed out.".into() });
-                self.shared.lock().unwrap().account = next;
+                match accounts::remove(&data, &id) {
+                    Ok(next) => {
+                        self.toast(match &next { Some(a) => format!("Removed. Playing as {}", a["profile"]["name"].as_str().unwrap_or("?")), None => "Signed out.".into() });
+                        self.shared.lock().unwrap().account = next;
+                    }
+                    Err(e) => self.toast(format!("Could not remove the account: {e}")),
+                }
             }
         }
     }
@@ -952,12 +979,8 @@ fn main() -> eframe::Result {
     for (h, sh, paths) in games { let _ = h.join(); keep = Some((sh, paths)); }
     if let Some((sh, paths)) = keep {
         let (patches, done): (Vec<_>, Vec<_>) = { let mut s = sh.lock().unwrap(); (s.settings_patch.drain(..).collect(), s.finished.drain(..).collect()) };
-        if !patches.is_empty() || !done.is_empty() {
-            let mut s = load_settings(&paths);
-            for (k, v) in patches { s[k] = v; }
-            for (report, code, day, at) in &done { multi::record(&mut s, report, *code, day, *at); }
-            save_settings(&paths, &s);
-        }
+        if !done.is_empty() { let _ = multi::record_file(&settings_file(&paths), &done); }
+        if !patches.is_empty() { let _ = multi::patch_file(&settings_file(&paths), &patches); }
     }
     update::apply();
     r
@@ -973,6 +996,22 @@ fn keep_game(h: std::thread::JoinHandle<()>, app: &App) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn close_waits_for_a_launch_in_progress() {
+        use std::cell::Cell;
+        let (t, launching_until) = (Cell::new(0), 10);
+        // window up at tick 3, another launch busy until tick 10: hides at 10, not before
+        assert!(super::wait_to_hide(|| true, || t.get() >= 3, || t.get() < launching_until, || t.set(t.get() + 1)));
+        assert_eq!(t.get(), 10);
+        // the game exits while waiting: never hides
+        let t = Cell::new(0);
+        assert!(!super::wait_to_hide(|| t.get() < 5, || false, || true, || t.set(t.get() + 1)));
+        // window never shows: gives up waiting for it after ~90 s, then hides
+        let t = Cell::new(0);
+        assert!(super::wait_to_hide(|| true, || false, || false, || t.set(t.get() + 1)));
+        assert_eq!(t.get(), 172);
+    }
+
     #[test]
     fn calendar() {
         let z = crate::kit::days_from_civil(2026, 12, 11);

@@ -12,10 +12,9 @@ pub struct Game { pub id: u32, pub slot: usize, pub name: String, pub main: bool
 #[derive(Default)]
 pub struct Games { next: u32, pub live: Vec<Game> }
 impl Games {
-    /// A game started: its id and log slot (the lowest free one; slot 0 writes game-latest.log).
-    pub fn begin(&mut self, name: &str, main: bool) -> Game {
+    /// A game started with log slot `slot` (from claim): its id.
+    pub fn begin(&mut self, name: &str, main: bool, slot: usize) -> Game {
         self.next += 1;
-        let slot = (0..).find(|s| !self.live.iter().any(|g| g.slot == *s)).unwrap();
         let g = Game { id: self.next, slot, name: name.to_string(), main };
         self.live.push(g.clone());
         g
@@ -23,26 +22,42 @@ impl Games {
     pub fn end(&mut self, id: u32) { self.live.retain(|g| g.id != id); }
     pub fn count(&self) -> usize { self.live.len() }
     pub fn main_running(&self) -> bool { self.live.iter().any(|g| g.main) }
+    pub fn slots(&self) -> Vec<usize> { self.live.iter().map(|g| g.slot).collect() }
 }
 
 /// Slot 0 keeps the old names (game-latest.log, previous one kept as game-previous.log); others game-2.log, ...
 pub fn log_name(slot: usize) -> String { if slot == 0 { "game-latest.log".into() } else { format!("game-{}.log", slot + 1) } }
 
-// Orbit's own instance in use by a game of ANOTHER Orbit process (the window was closed, then Orbit opened again):
-// each main game leaves ~/.orbit/games/<java pid>.run while it runs.
+// Every running game, from ANY Orbit process (the window closed, then Orbit opened again), leaves
+// ~/.orbit/games/<java pid>.run = "<log slot> <main 0|1>" while it runs. Slots are claimed under a cross-process lock,
+// so two Orbits never write the same log; "main" says the game uses Orbit's own instance.
+#[derive(Debug, PartialEq)]
+pub struct Marker { pub pid: u32, pub slot: usize, pub main: bool }
 fn marker_dir(data: &Path) -> PathBuf { data.join("games") }
-pub fn mark(data: &Path, pid: u32) { let _ = std::fs::create_dir_all(marker_dir(data)); let _ = std::fs::write(marker_dir(data).join(format!("{pid}.run")), std::process::id().to_string()); }
-pub fn unmark(data: &Path, pid: u32) { let _ = std::fs::remove_file(marker_dir(data).join(format!("{pid}.run"))); }
-/// Java pids from markers whose process is still alive (`alive` checks one pid); dead markers are cleaned up.
-pub fn marked_alive(data: &Path, alive: impl Fn(u32) -> bool) -> Vec<u32> {
+/// Live games' markers (`alive` checks one pid); markers of ended games are cleaned up.
+pub fn markers(data: &Path, alive: impl Fn(u32) -> bool) -> Vec<Marker> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(marker_dir(data)).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let Some(pid) = name.strip_suffix(".run").and_then(|p| p.parse::<u32>().ok()) else { continue };
-        if alive(pid) { out.push(pid); } else { let _ = std::fs::remove_file(e.path()); }
+        if !alive(pid) { let _ = std::fs::remove_file(e.path()); continue; }
+        let t = std::fs::read_to_string(e.path()).unwrap_or_default();
+        let mut w = t.split_whitespace();
+        let slot = w.next().and_then(|x| x.parse().ok()).unwrap_or(usize::MAX); // unreadable: holds no slot
+        out.push(Marker { pid, slot, main: w.next() != Some("0") });
     }
     out
 }
+/// Claims the lowest log slot no running game (here or in another Orbit) holds, and marks game `pid` as running.
+pub fn claim(data: &Path, pid: u32, main: bool, local: &[usize], alive: impl Fn(u32) -> bool) -> usize {
+    let _lock = crate::sys::named_lock("Games");
+    let taken: Vec<usize> = markers(data, alive).iter().map(|m| m.slot).chain(local.iter().copied()).collect();
+    let slot = (0..).find(|s| !taken.contains(s)).unwrap();
+    let _ = std::fs::create_dir_all(marker_dir(data));
+    let _ = crate::net::write_atomic(&marker_dir(data).join(format!("{pid}.run")), format!("{slot} {}", main as u8).as_bytes());
+    slot
+}
+pub fn unmark(data: &Path, pid: u32) { let _ = std::fs::remove_file(marker_dir(data).join(format!("{pid}.run"))); }
 
 /// A finished game into settings: newest first in history (last 20), and its minutes into playtime.
 pub fn record(settings: &mut Value, report: &Value, code: i32, day: &str, started_ms: i64) {
@@ -64,6 +79,39 @@ pub fn record(settings: &mut Value, report: &Value, code: i32, day: &str, starte
     }
 }
 
+// settings.json is shared by every Orbit process (a reopened window while the old one still tracks a game) and by
+// threads of one. History and playtime are written ONLY by record_file, under a cross-process lock, as a
+// read-merge-write of the file; every other save keeps the file's copy of them, so nothing can erase a recorded game.
+pub const RECORDED: [&str; 2] = ["history", "playtime"];
+fn read_json(file: &Path) -> Value { std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({})) }
+fn write_json(file: &Path, v: &Value) -> Result<(), String> { crate::net::write_atomic(file, serde_json::to_string_pretty(v).unwrap().as_bytes()) }
+
+/// Saves `s`, keeping the file's history and playtime.
+pub fn save_merged(file: &Path, s: &Value) -> Result<(), String> {
+    let _lock = crate::sys::named_lock("Settings");
+    let disk = read_json(file);
+    let mut out = s.clone();
+    for k in RECORDED { if disk.get(k).is_some() { out[k] = disk[k].clone(); } }
+    write_json(file, &out)
+}
+
+/// Sets a few keys in the file (read-modify-write under the lock).
+pub fn patch_file(file: &Path, patches: &[(String, Value)]) -> Result<(), String> {
+    let _lock = crate::sys::named_lock("Settings");
+    let mut disk = read_json(file);
+    for (k, v) in patches { if !RECORDED.contains(&k.as_str()) { disk[k] = v.clone(); } }
+    write_json(file, &disk)
+}
+
+/// Finished games (report, exit code, day, start ms) into the file; returns the file as written.
+pub fn record_file(file: &Path, done: &[(Value, i32, String, i64)]) -> Result<Value, String> {
+    let _lock = crate::sys::named_lock("Settings");
+    let mut disk = read_json(file);
+    for (report, code, day, at) in done { record(&mut disk, report, *code, day, *at); }
+    write_json(file, &disk)?;
+    Ok(disk)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,18 +119,15 @@ mod tests {
     #[test]
     fn slots_and_logs() {
         let mut g = Games::default();
-        let a = g.begin("Alpha", true);
-        let b = g.begin("Beta", true);
-        let c = g.begin("Pack", false);
-        assert_eq!((a.slot, b.slot, c.slot), (0, 1, 2));
+        let a = g.begin("Alpha", true, 0);
+        let b = g.begin("Beta", true, 1);
         assert_eq!((log_name(a.slot), log_name(b.slot)), ("game-latest.log".to_string(), "game-2.log".to_string()));
         g.end(a.id);
-        assert_eq!(g.count(), 2);
-        let d = g.begin("Alpha", true); // the freed slot is reused
-        assert_eq!(d.slot, 0);
-        assert!(d.id != a.id);
-        g.end(b.id); g.end(d.id);
-        assert!(!g.main_running() && g.count() == 1);
+        assert_eq!((g.count(), g.slots()), (1, vec![1]));
+        let c = g.begin("Pack", false, 0);
+        assert!(c.id != a.id && g.main_running());
+        g.end(b.id);
+        assert!(!g.main_running());
         g.end(c.id);
         assert_eq!(g.count(), 0);
     }
@@ -106,14 +151,42 @@ mod tests {
     }
 
     #[test]
-    fn markers() {
+    fn slots_across_processes() {
         let d = std::env::temp_dir().join(format!("orbit-multi-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        mark(&d, 111); mark(&d, 222);
-        assert_eq!(marked_alive(&d, |p| p == 222), vec![222]);
-        assert!(!marker_dir(&d).join("111.run").exists()); // the dead one is cleaned up
-        unmark(&d, 222);
-        assert!(marked_alive(&d, |_| true).is_empty());
+        // another Orbit's game holds slot 0; this process holds slot 1: the next game gets 2
+        assert_eq!(claim(&d, 111, true, &[], |_| true), 0);
+        assert_eq!(claim(&d, 222, false, &[1], |_| true), 2);
+        let m = markers(&d, |_| true);
+        assert!(m.contains(&Marker { pid: 111, slot: 0, main: true }) && m.contains(&Marker { pid: 222, slot: 2, main: false }));
+        // a game that ended without cleaning up frees its slot (and its marker goes)
+        assert_eq!(claim(&d, 333, true, &[], |p| p != 111), 0);
+        assert!(!marker_dir(&d).join("111.run").exists());
+        unmark(&d, 222); unmark(&d, 333);
+        assert!(markers(&d, |_| true).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn games_ending_together_all_land() {
+        let d = std::env::temp_dir().join(format!("orbit-settings-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("settings.json");
+        write_json(&f, &json!({ "ramMb": 4096 })).unwrap();
+        std::thread::scope(|sc| for i in 0..8 {
+            let f = &f;
+            sc.spawn(move || {
+                record_file(f, &[(json!({ "playMin": 1.0, "i": i }), 0, "2026-12-13".into(), 1)]).unwrap();
+                // a stale window saving its old copy at the same time must not erase anything
+                save_merged(f, &json!({ "ramMb": 8192, "history": [] })).unwrap();
+            });
+        });
+        let s = read_json(&f);
+        assert_eq!(s["history"].as_array().unwrap().len(), 8);
+        assert_eq!(s["playtime"]["sessions"], 8);
+        assert_eq!(s["ramMb"], 8192);
+        assert!(std::fs::read_dir(&d).unwrap().count() == 1); // no temp files left
         let _ = std::fs::remove_dir_all(&d);
     }
 }

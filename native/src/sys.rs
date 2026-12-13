@@ -23,6 +23,8 @@ unsafe extern "system" {
     fn CreateFileW(name: *const u16, access: u32, share: u32, sa: *const c_void, disp: u32, flags: u32, tmpl: *mut c_void) -> *mut c_void;
     fn DeviceIoControl(h: *mut c_void, code: u32, inb: *const c_void, inl: u32, outb: *mut c_void, outl: u32, ret: *mut u32, ov: *mut c_void) -> i32;
     fn CloseHandle(h: *mut c_void) -> i32;
+    fn WaitForSingleObject(h: *mut c_void, ms: u32) -> u32;
+    fn ReleaseMutex(h: *mut c_void) -> i32;
 }
 
 /// Makes `link` (a new empty folder) a directory junction onto `target`, straight through FSCTL_SET_REPARSE_POINT:
@@ -57,6 +59,23 @@ pub fn junction(link: &std::path::Path, target: &std::path::Path) -> Result<(), 
     };
     if !ok { let _ = std::fs::remove_dir(link); return Err(format!("could not make a junction (error {})", unsafe { GetLastError() })); }
     Ok(())
+}
+
+/// A machine-wide (per user session) lock shared by every Orbit process, held until dropped. Waits up to 10 s; after
+/// that it goes ahead unlocked rather than hang (a crashed holder is released by Windows as "abandoned").
+pub struct NamedLock(*mut c_void, bool);
+pub fn named_lock(name: &str) -> NamedLock {
+    let w: Vec<u16> = format!("Local\\Orbit{name}\0").encode_utf16().collect();
+    let h = unsafe { CreateMutexW(std::ptr::null(), 0, w.as_ptr()) };
+    if h.is_null() { return NamedLock(h, false); }
+    let r = unsafe { WaitForSingleObject(h, 10_000) }; // WAIT_OBJECT_0 = 0, WAIT_ABANDONED = 0x80: both own it
+    NamedLock(h, r == 0 || r == 0x80)
+}
+impl Drop for NamedLock {
+    fn drop(&mut self) {
+        if self.0.is_null() { return; }
+        unsafe { if self.1 { ReleaseMutex(self.0); } CloseHandle(self.0); }
+    }
 }
 
 const UI_FORBIDDEN: u32 = 1; // CRYPTPROTECT_UI_FORBIDDEN

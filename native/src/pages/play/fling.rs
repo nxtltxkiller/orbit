@@ -35,7 +35,8 @@ pub(super) struct Fling {
 /// What the pose needs from the throw this frame.
 pub(super) struct View { pub yaw: f32, pub limbs: Option<[(f32, f32); 4]>, pub tag: Vec2, pub tag_scale: f32 }
 
-fn wrap(mut a: f32) -> f32 { let tau = std::f32::consts::TAU; while a > tau / 2.0 { a -= tau; } while a < -tau / 2.0 { a += tau; } a }
+/// An angle into -PI..PI (no loops: NaN/inf come back as 0).
+fn wrap(a: f32) -> f32 { if !a.is_finite() { return 0.0; } (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI }
 /// Perspective for depth z: (scale, lift of the ground point toward the horizon).
 fn proj(h: f32, z: f32) -> (f32, f32) { let (d, hz) = (h * 2.4, h * 0.42); let s = d / (d + z.max(0.0)); (s, -hz * (1.0 - s)) }
 
@@ -109,9 +110,11 @@ pub(super) fn update(app: &mut App, ui: &mut egui::Ui, model: Rect) -> View {
 
     // ---- physics, in 4 ms steps
     let frozen = st.test.and_then(|(_, f)| f.map(|f| st.landed_at > 0.0 && now > st.landed_at + f)).unwrap_or(false);
-    let mut dt = ((now - if st.last > 0.0 { st.last } else { now }) as f32).clamp(0.0, 0.05);
-    st.last = now;
-    if frozen { dt = 0.0; }
+    // a frame closer than 1 ms to the last one waits for the next (dividing by a tiny step spins it wildly)
+    let mut dt = ((now - if st.last > 0.0 { st.last } else { now }) as f32).min(0.05);
+    if !dt.is_finite() || dt < 0.001 { dt = 0.0; } else { st.last = now; }
+    if st.last == 0.0 { st.last = now; }
+    if frozen { dt = 0.0; st.last = now; }
     let n = ((dt / 0.004).round() as usize).max(if dt > 0.0 { 1 } else { 0 });
     let hs = if n > 0 { dt / n as f32 } else { 0.0 };
     let g = 5.2 * h;
@@ -133,11 +136,11 @@ pub(super) fn update(app: &mut App, ui: &mut egui::Ui, model: Rect) -> View {
             if d < 0.001 { dx = 0.0; dy = st.rod; d = st.rod; }
             nx = cx + dx / d * st.rod; ny = cy + dy / d * st.rod;
             let t = wrap((nx - cx).atan2(ny - cy) - st.a0);
-            st.om = wrap(t - st.th) / hs; st.th = t;
+            st.om = (wrap(t - st.th) / hs).clamp(-40.0, 40.0); st.th = t;
             st.px = st.x; st.py = st.y; st.pz = st.z; st.x = nx; st.y = ny; st.z = nz;
         } else {
             st.px = st.x; st.py = st.y; st.pz = st.z; st.x = nx; st.y = ny; st.z = nz;
-            st.th += st.om * hs; st.om *= (-hs * 0.5).exp();
+            st.th = wrap(st.th + st.om * hs); st.om *= (-hs * 0.5).exp();
             let s = proj(h, st.z).0;
             let lim = (win.width() / 2.0 - h * 0.2) / s; // side walls widen with distance
             let home = c.x - win.center().x;
@@ -372,6 +375,15 @@ pub(super) fn paint(app: &mut App, ui: &egui::Ui, model: Rect, meshes: Vec<Mesh>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wrap_is_bounded() {
+        for a in [0.0f32, 3.5, -3.5, 1e9, -1e9, f32::INFINITY, f32::NAN, 7.0 * std::f32::consts::PI] {
+            let w = wrap(a);
+            assert!(w.is_finite() && (-std::f32::consts::PI..=std::f32::consts::PI).contains(&w), "{a} -> {w}");
+        }
+        assert!((wrap(3.0 * std::f32::consts::PI / 2.0) + std::f32::consts::PI / 2.0).abs() < 1e-4);
+    }
+
     #[test]
     fn grounds() {
         assert_eq!(classify(Color32::from_rgb(52, 92, 170)), Ground::Water); // deep water

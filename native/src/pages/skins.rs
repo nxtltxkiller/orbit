@@ -165,15 +165,17 @@ fn load_cape_tex(st: &mut St, ctx: &egui::Context, id: &str) {
 fn fresh(sh: &Arc<Mutex<crate::Shared>>, file: &Path) -> Result<Value, String> {
     let a = sh.lock().unwrap().account.clone().ok_or("Sign in with Microsoft to change your skin.")?;
     let f = auth::ensure_fresh(a.clone())?;
-    if f != a { auth::save(file, Some(&f)); sh.lock().unwrap().account = Some(f.clone()); }
+    if f != a { auth::save(file, Some(&f))?; sh.lock().unwrap().account = Some(f.clone()); }
     Ok(f)
 }
 fn store_profile(app: &App, p: &Profile) {
     let mut sh = app.shared.lock().unwrap();
+    let mut err = None;
     if let Some(a) = sh.account.as_mut() {
         let np = json!({ "id": p.id, "name": p.name, "skinUrl": p.skin_url, "slim": p.slim });
-        if a["profile"] != np { a["profile"] = np; auth::save(&app.paths.data.join("account.bin"), Some(a)); }
+        if a["profile"] != np { a["profile"] = np; err = auth::save(&app.paths.data.join("account.bin"), Some(a)).err(); }
     }
+    if let Some(e) = err { sh.toast = Some((e, std::time::Instant::now())); }
 }
 
 /// The account's skin and capes. The worn skin is copied into the wardrobe the first time it's seen (like web Orbit).

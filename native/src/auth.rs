@@ -178,12 +178,18 @@ pub fn load(file: &Path) -> Option<Value> {
     serde_json::from_slice(&plain).ok()
 }
 
-pub fn save(file: &Path, a: Option<&Value>) {
+/// Seals and writes (atomically) or deletes the account file. Errors say what failed, never what was in it.
+pub fn save(file: &Path, a: Option<&Value>) -> Result<(), String> {
+    let name = file.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     match a {
-        Some(a) => if let Some(sealed) = dpapi(a.to_string().as_bytes(), true) {
-            let _ = crate::net::write_atomic(file, &[b"ODP1".as_slice(), &sealed].concat());
+        Some(a) => {
+            let sealed = dpapi(a.to_string().as_bytes(), true).ok_or_else(|| format!("Could not encrypt {name} (Windows DPAPI)."))?;
+            crate::net::write_atomic(file, &[b"ODP1".as_slice(), &sealed].concat()).map_err(|e| format!("Could not save {name}: {e}"))
+        }
+        None => match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Could not remove {name}: {e}")),
+            _ => Ok(()),
         },
-        None => { let _ = std::fs::remove_file(file); }
     }
 }
 
