@@ -84,6 +84,8 @@ const DEFAULTS = {
 const LUNAR_BASELINE = { perMin: 72, note: 'Lunar + Overwolf, 25-26 Sep' };
 
 let settings = loadSettings();
+// A "Find the bad mod" run that never finished (Orbit closed mid-test): put the player's mod switches back.
+if (settings.bisectSaved) { settings.overrides = settings.bisectSaved; delete settings.bisectSaved; saveSettings(); }
 function applyVersion() { P.MC_VERSION = settings.gameVersion || '1.21.11'; P.LOADER_VERSION = settings.loaderVersion === 'auto' ? '' : String(settings.loaderVersion || ''); }
 applyVersion();
 let win = null;
@@ -323,6 +325,15 @@ function topCause(map = {}) {
 function onGameLine(line) {
   if (session.token) line = line.split(session.token).join('<token>');
   if (session.logFile) session.logFile.write(line + '\n');
+  session.tail.push(line);
+  if (session.tail.length > 1500) session.tail.splice(0, 500);
+  if (bisect && gameProc && !bisect.menuTimer && /Sound engine started/.test(line)) {   // got to the menu: give it a few seconds to crash, then it passed
+    const proc = gameProc;
+    bisect.menuTimer = setTimeout(() => { if (proc && gameProc === proc) { bisect.passed = true; session.killed = true; proc.kill(); } }, 12000);
+  }
+  // Fabric refusing the mod set opens its own error window and waits: count it as a crash and close it.
+  // ponytail: that can wrongly clear a round's suspects; applyRenderer already turns dependents off, so it is rare.
+  if (bisect && /Incompatible mods? (set|found)|Mod resolution failed/i.test(line) && gameProc) { session.killed = true; gameProc.kill(); }
   logLines.push(line);
   if (logLines.length > 3000) logLines.splice(0, logLines.length - 3000);
   pendingLog.push(line);
@@ -412,8 +423,9 @@ async function bundleMods() {
   saveSettings();
 }
 
-async function launch({ offline = false, skipLunarCheck = false, server = '', bot = true, instance = '' } = {}) {
+async function launch({ offline = false, skipLunarCheck = false, server = '', bot = true, instance = '', fromBisect = false } = {}) {
   if (gameProc) throw new Error('Minecraft is already running.');
+  if (bisect && !fromBisect) throw new Error('Orbit is still finding the bad mod. Wait for it to finish.');
   if (!skipLunarCheck && await lunarRunning()) return { needsLunarClosed: true };
 
   // Another instance (modpack, speedrun, custom): its own folder and version, none of Orbit's own setup below.
@@ -546,6 +558,7 @@ async function launch({ offline = false, skipLunarCheck = false, server = '', bo
     startedAt: Date.now(), joinedAt: null, pauses: [], hitches: [], errors: [], overwolf: false,
     freezeCauses: {}, hitchCauses: {}, dips: 0, dipCauses: {},
     expectedMods, loadedMods: new Set(), listingMods: false, modsChecked: false,
+    tail: [], killed: false, gameDir: alt ? alt.dir : P.INSTANCE,
   };
   // Orbit's own copy of the game output (token-redacted): Minecraft's latest.log is not always written.
   const logDir = path.join(P.DATA, 'logs');
@@ -567,14 +580,26 @@ async function launch({ offline = false, skipLunarCheck = false, server = '', bo
     }
   }, 20000);
 
-  proc.on('error', err => { try { require('./media').stop(); } catch {} pendingLog.push('[Orbit] failed to start java: ' + err.message); });
+  proc.on('error', err => {
+    try { require('./media').stop(); } catch {}
+    pendingLog.push('[Orbit] failed to start java: ' + err.message);
+    if (bisect && gameProc === proc) { gameProc = null; bisect.fail(new Error('Java failed to start: ' + err.message)); }   // no 'exit' follows a failed spawn
+  });
   proc.on('exit', code => {
     try { require('./media').stop(); } catch {}
     session.endedAt = Date.now();
     session.exitCode = code;
     if (session.logFile) { session.logFile.end(); session.logFile = null; }
-    const report = { ...summarize(session), errors: code ? session.errors.slice(-12) : [] };
     gameProc = null;
+    if (bisect) { clearTimeout(bisect.menuTimer); const b = bisect; b.menuTimer = null; b.done(b.passed || (!code && !session.killed) ? 'ok' : 'crash'); b.passed = false; return; }
+    const report = { ...summarize(session), errors: code ? session.errors.slice(-12) : [] };
+    if (code && !session.killed) {
+      try {
+        report.crash = require('./crash').diagnose({ exitCode: code, log: session.tail.join('\n'), gameDir: session.gameDir, modsDir: path.join(session.gameDir, 'mods'), since: session.startedAt, joined: !!session.joinedAt });
+        if (report.crash && session.gameDir !== P.INSTANCE) report.crash.mods = report.crash.mods.filter(m => !m.file);   // other instances: no Turn off (their mods aren't Orbit's switches)
+        if (report.crash) report.crash.canBisect = session.gameDir === P.INSTANCE && !session.joinedAt;
+      } catch (e) { pendingLog.push('[Orbit] crash check: ' + e.message); }
+    }
     if (report.playMin > 0 || code) {
       settings.history = [report, ...settings.history].slice(0, 20);
       if (report.playMin > 0) addPlaytime(report.at || Date.now(), report.playMin);
@@ -586,7 +611,7 @@ async function launch({ offline = false, skipLunarCheck = false, server = '', bo
   });
 
   send('game:state', { state: 'running', text: 'Playing', pid: proc.pid });
-  if (settings.hideWhilePlaying) setTimeout(() => { if (gameProc === proc && win) win.close(); }, 4000);
+  if (settings.hideWhilePlaying && !bisect) setTimeout(() => { if (gameProc === proc && win) win.close(); }, 4000);
   return { started: true };
 }
 
@@ -987,7 +1012,70 @@ ipcMain.handle('skins:cape', async (_e, capeId) => {
   return { account: storeProfile(a, p), capes: p.capes };
 });
 
-ipcMain.handle('game:kill', () => { if (gameProc) gameProc.kill(); });
+ipcMain.handle('game:kill', () => {
+  if (bisect) bisect.fail(new Error('Stopped finding the bad mod.'));   // a forced close would count as a crash and mislead the search
+  if (gameProc) { session.killed = true; gameProc.kill(); }
+});
+
+// Crash popup: switch the blamed mod off (same switch as the Mods page).
+ipcMain.handle('crash:disable', (_e, id) => {
+  if (gameProc) throw new Error('Close Minecraft first.');
+  if (typeof id !== 'string' || !id || id === 'orbit') throw new Error('Unknown mod');
+  settings.overrides[`${settings.renderer}:${id}`] = false;
+  saveSettings();
+  inst.applyRenderer(settings.renderer, settings.overrides);
+  return true;
+});
+
+// "Find the bad mod": a crash before the menu with no mod named. Turns half the suspects off, starts Minecraft
+// (offline, no bot) and watches: reaching the menu and surviving 12 s is a pass. Each round halves the suspects,
+// so 100 mods take about 7 starts. applyRenderer also turns off mods that need a switched-off one, so the round
+// counts everything that was really off. The player's switches are restored at the end (and at the next start if
+// Orbit closes mid-run).
+let bisect = null;
+async function trial(offIds) {
+  settings.overrides = { ...settings.bisectSaved };
+  for (const id of offIds) settings.overrides[`${settings.renderer}:${id}`] = false;
+  const off = new Set(inst.applyRenderer(settings.renderer, settings.overrides).filter(m => !m.enabled).map(m => m.id));
+  bisect.menuTimer = null; bisect.passed = false;
+  if (bisect.stopped) throw bisect.stopped;
+  const outcome = await new Promise((resolve, reject) => {
+    bisect.done = resolve;
+    bisect.fail = e => { bisect.stopped = e; reject(e); };
+    // a start that hangs (no menu in 4 min) counts as a crash
+    bisect.hang = setTimeout(() => { if (gameProc) { session.killed = true; gameProc.kill(); } }, 240000);
+    launch({ offline: true, skipLunarCheck: true, bot: false, fromBisect: true }).then(r => { if (!r || !r.started) reject(new Error('Minecraft did not start')); }, reject);
+  }).finally(() => clearTimeout(bisect.hang));
+  return { outcome, off };
+}
+ipcMain.handle('crash:bisect', async () => {
+  if (gameProc || bisect) throw new Error('Close Minecraft first.');
+  const start = inst.applyRenderer(settings.renderer, settings.overrides).filter(m => m.enabled).map(m => m.id);
+  bisect = { done() {}, fail(e) { bisect.stopped = e; } };
+  settings.bisectSaved = { ...settings.overrides };
+  saveSettings();
+  const say = text => send('game:state', { state: 'preparing', text });
+  try {
+    say('Finding the bad mod: checking it still crashes');
+    const r = await require('./crash').findBad(start, async offIds => {
+      const t = await trial(offIds);
+      pendingLog.push(`[Orbit] bad-mod test: ${t.off.size} off -> ${t.outcome}`);
+      return t;
+    }, (round, left) => {
+      say(`Finding the bad mod: test ${round}, ${left} mods left`);
+      toast(`Finding the bad mod: test ${round} (${left} mods left). Minecraft will open and close by itself.`);
+    });
+    if (r.result === 'found') r.name = (inst.applyRenderer(settings.renderer, settings.bisectSaved).find(m => m.id === r.id) || { name: r.id }).name;
+    return r;
+  } finally {
+    settings.overrides = settings.bisectSaved;
+    delete settings.bisectSaved;
+    saveSettings();
+    try { inst.applyRenderer(settings.renderer, settings.overrides); } catch {}
+    bisect = null;
+    send('game:state', { state: 'idle' });
+  }
+});
 
 // Orbit AI: the trainer learns from the fights the pilot plays (F8 in a singleplayer world); videos.
 ipcMain.handle('ai:status', () => ({ ...ai.status(settings.aiPython), gameRunning: !!gameProc }));

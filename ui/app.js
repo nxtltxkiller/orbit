@@ -748,11 +748,37 @@ api.on('game:state', s => {
   else if (s.state === 'running') setRunning(true, 'Minecraft is running');
   else { $('playBtn').classList.add('busy'); $('playText').textContent = 'LAUNCHING'; $('playSub').textContent = s.text || ''; }
 });
+// What crashed (src/crash.js) and the one-click fixes: switch the blamed mod off, or let Orbit find it.
+async function crashPopup(c) {
+  const mod = c.mods.find(m => m.file);
+  const buttons = [
+    ...(mod ? [{ label: `Turn off ${mod.name}`, value: 'off', kind: 'primary' }] : []),
+    ...(c.canBisect && !c.mods.length ? [{ label: 'Find the bad mod', value: 'bisect', kind: 'primary' }] : []),
+    { label: 'Close', value: 0 },
+  ];
+  const pick = await modal(c.title, `${c.cause}\n\n${c.fix}`, buttons);
+  if (pick === 'off') await guard(async () => { await api.crashDisable(mod.id); toast(`${mod.name} is off. Press Play to try again.`); });
+  if (pick === 'bisect') {
+    if (await modal('Find the bad mod', 'Orbit starts Minecraft several times with half your mods off each time, until one mod is left. Minecraft opens and closes by itself; takes a few minutes. Your mod switches come back at the end.', [{ label: 'Start', value: 1, kind: 'primary' }, { label: 'Cancel', value: 0 }]) !== 1) return;
+    const r = await guard(() => api.crashBisect());
+    if (!r) return;
+    if (r.result === 'found') {
+      if (await modal('Found it', `${r.name} makes Minecraft crash. Everything else is fine.`, [{ label: `Turn off ${r.name}`, value: 1, kind: 'primary' }, { label: 'Keep it', value: 0 }]) === 1)
+        await guard(async () => { await api.crashDisable(r.id); toast(`${r.name} is off. Press Play.`); });
+    } else {
+      await modal('No single mod', r.result === 'nocrash' ? "Minecraft started fine this time, so there was nothing to find." :
+        r.result === 'notmod' ? 'It crashes even with the tested mods off: not a mod. Update the graphics driver or switch renderer in Settings.' :
+        `It narrowed it down to: ${(r.left || []).join(', ')}. Try turning those off one by one.`, [{ label: 'OK', value: 0 }]);
+    }
+  }
+}
 api.on('game:ended', async r => {
   setRunning(false);
   S.settings.history = [r, ...(S.settings.history || [])].slice(0, 20);
   renderMeter(null);
-  if (r.exitCode && r.playMin < 0.2) {
+  if (r.crash) {
+    await crashPopup(r.crash);
+  } else if (r.exitCode && r.playMin < 0.2) {
     await modal('Minecraft crashed', `Exit code ${r.exitCode}.\n\n${(r.errors || []).slice(-5).join('\n') || 'See the Console tab.'}`, [{ label: 'Close', value: 0 }]);
   } else if (r.playMin > 0) {
     const base = S.baseline?.perMin || 72;

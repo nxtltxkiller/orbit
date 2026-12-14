@@ -90,6 +90,8 @@ contextBridge.exposeInMainWorld('orbit', {
   aiAddVideos: () => ipcRenderer.invoke('ai:addVideos'),
   aiAddLinks: text => ipcRenderer.invoke('ai:addLinks', text),
   kill: () => ipcRenderer.invoke('game:kill'),
+  crashDisable: id => ipcRenderer.invoke('crash:disable', id),
+  crashBisect: () => ipcRenderer.invoke('crash:bisect'),
   open: what => ipcRenderer.invoke('open', what),
   window: action => ipcRenderer.send('window', action),
   on: (channel, fn) => {

@@ -4,7 +4,14 @@
 const fs = require('fs');
 const zlib = require('zlib');
 
-function readEntry(file, wanted) {
+/** Every entry name in a jar (central directory only, nothing inflated). */
+function entryNames(file) {
+  const names = [];
+  readEntry(file, null, n => names.push(n));
+  return names;
+}
+
+function readEntry(file, wanted, onName) {
   const fd = fs.openSync(file, 'r');
   try {
     const size = fs.fstatSync(fd).size;
@@ -25,7 +32,9 @@ function readEntry(file, wanted) {
       const xlen = cd.readUInt16LE(p + 30);
       const clen = cd.readUInt16LE(p + 32);
       const loff = cd.readUInt32LE(p + 42);
-      if (cd.toString('utf8', p + 46, p + 46 + nlen) === wanted) {
+      const name = cd.toString('utf8', p + 46, p + 46 + nlen);
+      if (onName) onName(name);
+      if (name === wanted) {
         const lh = Buffer.alloc(30);
         fs.readSync(fd, lh, 0, 30, loff);
         const data = Buffer.alloc(csize);
@@ -120,4 +129,4 @@ function usesOpenGL(file) {
   return glCache.get(key);
 }
 
-module.exports = { readModInfo, readIcon, readEntry, usesOpenGL, zipEntries };
+module.exports = { readModInfo, readIcon, readEntry, entryNames, usesOpenGL, zipEntries };
