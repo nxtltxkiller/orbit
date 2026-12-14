@@ -21,7 +21,6 @@ public final class Cloth {
     private static int overlayInt;
     private Cloth() {}
 
-    static final int ROWS = 16;
     private static volatile boolean ready, failed;
     private static ClassLoader cl;
     private static Field fId, fInvisible, fCapeVisible, fSkin, fChest, fSneak, fAge, fPitchV, fFlap, fRoll, fOutline;
@@ -40,8 +39,9 @@ public final class Cloth {
             if (fInvisible.getBoolean(state) || !fCapeVisible.getBoolean(state)) return false;
             if (Director.trimOthers() && !Director.isSelf(fId.getInt(state))) return false;   // combat/lobby: Minecraft's own cape for others
             Object chest = fChest.get(state);
-            // chestplates: leave to Minecraft. An elytra that Orbit wings replace: keep the cape (Minecraft would hide it)
-            if (chest != null && !(Boolean) isEmpty.invoke(chest) && !Pets.hideElytra(state)) return false;
+            boolean armored = chest != null && !(Boolean) isEmpty.invoke(chest);
+            // an elytra Orbit's wings don't replace: Minecraft hides the cape for it, so leave it to Minecraft
+            if (armored && Pets.wearsElytra(state) && !Pets.hideElytra(state)) return false;
             Object asset = capeOf.invoke(fSkin.get(state));
             if (asset == null) return false;
             Object id = texturePath.invoke(asset);
@@ -49,12 +49,14 @@ public final class Cloth {
             float roll = fRoll.getFloat(state) / 2 * 0.0174533f;
             float age = fAge.getFloat(state), move = Math.min(1, fFlap.getFloat(state) / 50f);
             boolean sneak = fSneak.getBoolean(state);
-            final float[] sim = step(fId.getInt(state), pitch + (sneak ? 0.45f : 0), roll, move, age);
-            Object cloth = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> draw(entry, vc, lightUv, sim, roll, age, move, sneak, false)));
+            // pinned at the top of the back; a chestplate (armor = 1 px out) pushes the cape and the body wall out with it
+            float out = armored ? PX : 0, y0 = sneak ? 0.16f : 0f, z0 = (sneak ? 0.2f : 0f) + 2 * PX + out;
+            final float[] sim = step(fId.getInt(state), pitch + (sneak ? 0.45f : 0), roll, move, age, y0, z0, z0 - 0.25f * PX);
+            Object cloth = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> draw(entry, vc, lightUv, sim, false)));
             submitCustom.invoke(queue, matrices, solid.invoke(null, id), cloth);
             Object glow = glow(id);
             if (glow != NONE) {
-                Object shine = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> draw(entry, vc, 0xF000F0, sim, roll, age, move, sneak, true)));
+                Object shine = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> draw(entry, vc, 0xF000F0, sim, true)));
                 submitCustom.invoke(queue, matrices, glow, shine);
             }
             return true;
@@ -66,88 +68,149 @@ public final class Cloth {
 
     // The cape in model space (y down, +z = behind the player), hanging from the top of the back.
     // ------------------------------------------------------------------ physics
-    // Each player's cape is a chain of 16 hinged strips. Every strip is a damped spring pulled toward the strip
-    // above it and toward where Minecraft says the cape should hang (that target already swings up as you run,
-    // jump or fall). The lag down the chain gives the ripple; wind adds a little life when you stand still.
-    private record Sim(float[] a, float[] v, long[] last) {}
+    // Each player's cape is a small cloth: a grid of particles (5 across, 13 down) moved by Verlet integration and held
+    // together by distance links (along, across, diagonal for shear, and every-other for bend), the top row pinned to the
+    // back. Gravity pulls it along the angle Minecraft says the cape should hang at (that angle already swings up as you
+    // run, jump or fall) and sideways with strafing, so it keeps vanilla's feel while folding, lagging and rippling like
+    // cloth. It can't pass into the body (or the chestplate). Steps run at a fixed 240 Hz and the pose is interpolated.
+    static final int GW = 4, GH = 12, NX = GW + 1, NY = GH + 1, N = NX * NY;
+    private static final float PX = 1 / 16f, HALF = 5 * PX, SX = 2 * HALF / GW, SY = 16 * PX / GH, STEP = 1 / 240f;
+    private static final int[] LINKS;   // pairs of particle indices
+    private static final float[] REST;
+    static {
+        java.util.List<int[]> l = new java.util.ArrayList<>();
+        for (int i = 0; i < NY; i++) for (int j = 0; j < NX; j++) {
+            int p = i * NX + j;
+            if (j + 1 < NX) l.add(new int[] { p, p + 1 });
+            if (i + 1 < NY) l.add(new int[] { p, p + NX });
+            if (i + 1 < NY && j + 1 < NX) { l.add(new int[] { p, p + NX + 1 }); l.add(new int[] { p + 1, p + NX }); }
+            if (j + 2 < NX) l.add(new int[] { p, p + 2 });
+            if (i + 2 < NY) l.add(new int[] { p, p + 2 * NX });
+        }
+        LINKS = new int[l.size() * 2]; REST = new float[l.size()];
+        for (int k = 0; k < l.size(); k++) {
+            int a = l.get(k)[0], b = l.get(k)[1];
+            LINKS[2 * k] = a; LINKS[2 * k + 1] = b;
+            float dx = (b % NX - a % NX) * SX, dy = (b / NX - a / NX) * SY;
+            REST[k] = (float) Math.sqrt(dx * dx + dy * dy);
+        }
+    }
+    /** x/y/z = now, px/py/pz = one step ago (Verlet), acc = time not yet stepped, last = clock. */
+    private static final class Sim { final float[] x = new float[N], y = new float[N], z = new float[N], px = new float[N], py = new float[N], pz = new float[N]; float acc; long last; float y0, z0; }
     private static final Map<Integer, Sim> sims = new ConcurrentHashMap<>();
-    private static float[] step(int id, float target, float roll, float move, float age) {
-        Sim s = sims.computeIfAbsent(id, k -> { float[] a = new float[ROWS + 1]; java.util.Arrays.fill(a, target); return new Sim(a, new float[ROWS + 1], new long[] { System.nanoTime() }); });
+
+    /** Steps this player's cloth and returns its pose (x, y, z per particle; model space: y down, +z behind). */
+    private static float[] step(int id, float target, float roll, float move, float age, float y0, float z0, float wall) {
         long now = System.nanoTime();
-        float dt = Math.min(0.05f, (now - s.last[0]) / 1e9f);
-        if (dt < 0.002f) return s.a.clone();   // drawn twice this frame (shadow, inventory): same pose
-        s.last[0] = now;
-        if (sims.size() > 256) sims.clear();
-        int sub = 3;
-        float h = dt / sub, t = age * 0.05f;
-        for (int n = 0; n < sub; n++) {
-            for (int i = 0; i <= ROWS; i++) {
-                float k = i / (float) ROWS;
-                float above = i == 0 ? target : s.a[i - 1];
-                float wind = (float) (Math.sin(t * 2.1 + i * 0.5) * 0.5 + Math.sin(t * 3.7 - i * 0.9) * 0.3) * (0.05f + 0.1f * move) * k;
-                float goal = target * (1 - 0.65f * k) + above * 0.65f * k + k * 0.12f * move + wind;
-                float stiff = i == 0 ? 160 : 90 - 40 * k, damp = 9;
-                s.v[i] += ((goal - s.a[i]) * stiff - s.v[i] * damp) * h;
-                s.a[i] += s.v[i] * h;
-                s.a[i] = Math.max(-0.2f, Math.min(1.9f, s.a[i]));   // never through the body, never above the head
+        Sim s = sims.get(id);
+        if (s == null || now - s.last > 250_000_000L || Math.abs(s.y0 - y0) > 0.3f) {   // new, unseen for a while, or teleported pin: lay it flat
+            if (sims.size() > 256) sims.clear();
+            s = new Sim();
+            for (int p = 0; p < N; p++) {
+                float r = p / NX * SY;
+                s.x[p] = s.px[p] = -HALF + p % NX * SX;
+                s.y[p] = s.py[p] = y0 + (float) Math.cos(target) * r;
+                s.z[p] = s.pz[p] = z0 + (float) Math.sin(target) * r;
+            }
+            s.last = now;
+            sims.put(id, s);
+        }
+        float dt = Math.min(0.1f, (now - s.last) / 1e9f);
+        s.last = now; s.y0 = y0; s.z0 = z0;
+        s.acc += dt;
+        // gravity along Minecraft's cape angle, sideways with strafing; a soft wind that grows with speed
+        float g = 14f, gy = (float) Math.cos(target) * g, gz = (float) Math.sin(target) * g, gx = (float) Math.sin(roll) * g * 0.6f;
+        float t = age * 0.05f;
+        int steps = 0;
+        while (s.acc >= STEP && steps++ < 24) {
+            s.acc -= STEP;
+            for (int p = NX; p < N; p++) {   // row 0 is pinned
+                float k = (p / NX) / (float) GH;
+                float wind = (float) (Math.sin(t * 2.3 + p * 0.37) * 0.6 + Math.sin(t * 4.1 - (p / NX) * 0.8)) * (0.6f + 3f * move) * k;
+                float vx = (s.x[p] - s.px[p]) * 0.985f, vy = (s.y[p] - s.py[p]) * 0.985f, vz = (s.z[p] - s.pz[p]) * 0.985f;
+                s.px[p] = s.x[p]; s.py[p] = s.y[p]; s.pz[p] = s.z[p];
+                s.x[p] += vx + (gx + wind * 0.4f) * STEP * STEP;
+                s.y[p] += vy + gy * STEP * STEP;
+                s.z[p] += vz + (gz + wind) * STEP * STEP;
+            }
+            for (int j = 0; j < NX; j++) { s.x[j] = s.px[j] = -HALF + j * SX; s.y[j] = s.py[j] = y0; s.z[j] = s.pz[j] = z0; }
+            for (int it = 0; it < 5; it++) {
+                for (int k = 0; k < REST.length; k++) {
+                    int a = LINKS[2 * k], b = LINKS[2 * k + 1];
+                    float dx = s.x[b] - s.x[a], dy = s.y[b] - s.y[a], dz = s.z[b] - s.z[a];
+                    float d = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+                    if (d < 1e-6f) continue;
+                    float f = (d - REST[k]) / d;
+                    boolean pa = a < NX, pb = b < NX;   // pinned particles don't move
+                    float wa = pa ? 0 : pb ? 1 : 0.5f, wb = pb ? 0 : pa ? 1 : 0.5f;
+                    s.x[a] += dx * f * wa; s.y[a] += dy * f * wa; s.z[a] += dz * f * wa;
+                    s.x[b] -= dx * f * wb; s.y[b] -= dy * f * wb; s.z[b] -= dz * f * wb;
+                }
+                for (int p = NX; p < N; p++) {
+                    if (s.z[p] < wall) s.z[p] = wall;                 // never through the back (or the chestplate)
+                    if (s.y[p] < y0 - 0.1f) s.y[p] = y0 - 0.1f;       // never far above the shoulders
+                }
             }
         }
-        return s.a.clone();
+        float[] o2 = new float[N * 3];   // interpolate between the last two steps for smooth high-FPS motion
+        float a = Math.min(1, s.acc / STEP);
+        for (int p = 0; p < N; p++) {
+            o2[3 * p] = s.px[p] + (s.x[p] - s.px[p]) * a;
+            o2[3 * p + 1] = s.py[p] + (s.y[p] - s.py[p]) * a;
+            o2[3 * p + 2] = s.pz[p] + (s.z[p] - s.pz[p]) * a;
+        }
+        return o2;
     }
 
-    private static void draw(Object e, Object vc, int lightUv, float[] sim, float roll, float age, float move, boolean sneak, boolean glowPass) throws Exception {
-        float[] y = new float[ROWS + 1], z = new float[ROWS + 1], ang = new float[ROWS + 1];
-        float px = 1 / 16f, t = age * 0.09f;
-        y[0] = sneak ? 0.16f : 0f;
-        z[0] = sneak ? 0.2f + 2 * px : 2 * px;
-        for (int i = 0; i <= ROWS; i++) {
-            ang[i] = sim[i];
-            if (i > 0) {
-                y[i] = y[i - 1] + (float) Math.cos(ang[i - 1]) * px;
-                z[i] = z[i - 1] + (float) Math.sin(ang[i - 1]) * px;
-            }
+    private static void draw(Object e, Object vc, int lightUv, float[] q, boolean glowPass) throws Exception {
+        // per-particle normals from the neighbours (outer face points back, +z, when hanging straight)
+        float[] n = new float[N * 3];
+        for (int i = 0; i < NY; i++) for (int j = 0; j < NX; j++) {
+            int l = i * NX + Math.max(0, j - 1), r = i * NX + Math.min(GW, j + 1), u = Math.max(0, i - 1) * NX + j, d = Math.min(GH, i + 1) * NX + j;
+            float ax = q[3 * r] - q[3 * l], ay = q[3 * r + 1] - q[3 * l + 1], az = q[3 * r + 2] - q[3 * l + 2];
+            float bx = q[3 * d] - q[3 * u], by = q[3 * d + 1] - q[3 * u + 1], bz = q[3 * d + 2] - q[3 * u + 2];
+            float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+            float len = (float) Math.sqrt(cx * cx + cy * cy + cz * cz);
+            int p = i * NX + j;
+            if (len < 1e-7f) { n[3 * p + 2] = 1; continue; }
+            n[3 * p] = cx / len; n[3 * p + 1] = cy / len; n[3 * p + 2] = cz / len;
         }
-        float half = 5 * px, thick = glowPass ? 0.56f * px : 0.5f * px;   // the glow floats a hair above the face (same depth flickered)
-        float ripple = 0.35f * px * (0.3f + move);
-        for (int i = 0; i < ROWS; i++) {
-            float a0 = ang[i], a1 = ang[Math.min(ROWS, i + 1)];
-            // Outer face normal points back (+z) when the cape hangs straight.
-            float n0y = (float) -Math.sin(a0), n0z = (float) Math.cos(a0), n1y = (float) -Math.sin(a1), n1z = (float) Math.cos(a1);
-            float v0 = (1 + i) / 32f, v1 = (2 + i) / 32f;
-            // A sideways ripple: the left and right edges lag a little behind the middle.
-            float r0 = (float) Math.sin(t * 3 - i * 0.6f) * ripple * i / ROWS, r1 = (float) Math.sin(t * 3 - (i + 1) * 0.6f) * ripple * (i + 1) / ROWS;
-            float sx0 = (float) Math.sin(roll) * y[i], sx1 = (float) Math.sin(roll) * y[i + 1];
+        float th = glowPass ? 0.56f * PX : 0.5f * PX;   // the glow floats a hair above the face (same depth flickered)
+        for (int i = 0; i < GH; i++) for (int j = 0; j < GW; j++) {
+            int a = i * NX + j, b = a + 1, c = a + NX + 1, d = a + NX;
+            float ua = (11 - 10f * j / GW) / 64f, ub = (11 - 10f * (j + 1) / GW) / 64f, v0 = (1 + 16f * i / GH) / 32f, v1 = (1 + 16f * (i + 1) / GH) / 32f;
             // outer face (texture 1..11, 1..17), seen from behind: player's left on the viewer's left
-            quad(vc, e, lightUv,
-                    sx0 - half, y[i] + n0y * thick, z[i] + n0z * thick + r0, 11 / 64f, v0,
-                    sx0 + half, y[i] + n0y * thick, z[i] + n0z * thick + r0, 1 / 64f, v0,
-                    sx1 + half, y[i + 1] + n1y * thick, z[i + 1] + n1z * thick + r1, 1 / 64f, v1,
-                    sx1 - half, y[i + 1] + n1y * thick, z[i + 1] + n1z * thick + r1, 11 / 64f, v1, 0, n0y, n0z);
+            side(vc, e, lightUv, q, n, th, a, ua, v0); side(vc, e, lightUv, q, n, th, b, ub, v0);
+            side(vc, e, lightUv, q, n, th, c, ub, v1); side(vc, e, lightUv, q, n, th, d, ua, v1);
             if (glowPass) continue;   // the glow is on the outer face only
-            // inner face (12..22, 1..17)
-            quad(vc, e, lightUv,
-                    sx1 - half, y[i + 1] - n1y * thick, z[i + 1] - n1z * thick + r1, 12 / 64f, v1,
-                    sx1 + half, y[i + 1] - n1y * thick, z[i + 1] - n1z * thick + r1, 22 / 64f, v1,
-                    sx0 + half, y[i] - n0y * thick, z[i] - n0z * thick + r0, 22 / 64f, v0,
-                    sx0 - half, y[i] - n0y * thick, z[i] - n0z * thick + r0, 12 / 64f, v0, 0, -n0y, -n0z);
-            // edges (0..1 and 11..12)
-            for (int side = -1; side <= 1; side += 2) {
-                float x0 = sx0 + side * half, x1 = sx1 + side * half, u = side < 0 ? 11 / 64f : 0, u2 = side < 0 ? 12 / 64f : 1 / 64f;
-                quad(vc, e, lightUv,
-                        x0, y[i] + n0y * thick, z[i] + n0z * thick + r0, u, v0,
-                        x0, y[i] - n0y * thick, z[i] - n0z * thick + r0, u2, v0,
-                        x1, y[i + 1] - n1y * thick, z[i + 1] - n1z * thick + r1, u2, v1,
-                        x1, y[i + 1] + n1y * thick, z[i + 1] + n1z * thick + r1, u, v1, side, 0, 0);
+            float ia = (12 + 10f * j / GW) / 64f, ib = (12 + 10f * (j + 1) / GW) / 64f;   // inner face (12..22, 1..17)
+            side(vc, e, lightUv, q, n, -th, d, ia, v1); side(vc, e, lightUv, q, n, -th, c, ib, v1);
+            side(vc, e, lightUv, q, n, -th, b, ib, v0); side(vc, e, lightUv, q, n, -th, a, ia, v0);
+        }
+        if (glowPass) return;
+        for (int i = 0; i < GH; i++) {   // side edges (texture 0..1 and 11..12)
+            float v0 = (1 + 16f * i / GH) / 32f, v1 = (1 + 16f * (i + 1) / GH) / 32f;
+            for (int sd = -1; sd <= 1; sd += 2) {
+                int a = i * NX + (sd < 0 ? 0 : GW), b = a + NX;
+                float u = sd < 0 ? 11 / 64f : 0, u2 = sd < 0 ? 12 / 64f : 1 / 64f;
+                edge(vc, e, lightUv, q, n, th, a, u, v0, sd, 0); edge(vc, e, lightUv, q, n, -th, a, u2, v0, sd, 0);
+                edge(vc, e, lightUv, q, n, -th, b, u2, v1, sd, 0); edge(vc, e, lightUv, q, n, th, b, u, v1, sd, 0);
             }
         }
-        // bottom edge (11..21, 0..1)
-        int b = ROWS;
-        float ny = (float) -Math.sin(ang[b]), nz = (float) Math.cos(ang[b]), sxb = (float) Math.sin(roll) * y[b];
-        if (!glowPass) quad(vc, e, lightUv,
-                sxb - half, y[b] + ny * thick, z[b] + nz * thick, 21 / 64f, 0,
-                sxb + half, y[b] + ny * thick, z[b] + nz * thick, 11 / 64f, 0,
-                sxb + half, y[b] - ny * thick, z[b] - nz * thick, 11 / 64f, 1 / 32f,
-                sxb - half, y[b] - ny * thick, z[b] - nz * thick, 21 / 64f, 1 / 32f, 0, 1, 0);
+        for (int j = 0; j < GW; j++) {   // bottom edge (11..21, 0..1)
+            int a = GH * NX + j, b = a + 1;
+            float u0 = (21 - 10f * j / GW) / 64f, u1 = (21 - 10f * (j + 1) / GW) / 64f;
+            edge(vc, e, lightUv, q, n, th, a, u0, 0, 0, 1); edge(vc, e, lightUv, q, n, th, b, u1, 0, 0, 1);
+            edge(vc, e, lightUv, q, n, -th, b, u1, 1 / 32f, 0, 1); edge(vc, e, lightUv, q, n, -th, a, u0, 1 / 32f, 0, 1);
+        }
+    }
+    /** One vertex of a face: the particle pushed along its normal by `off` (negative = the inner face, normal flipped). */
+    private static void side(Object vc, Object e, int lightUv, float[] q, float[] n, float off, int p, float u, float v) throws Exception {
+        float s = Math.signum(off);
+        vtx(vc, e, q[3 * p] + n[3 * p] * off, q[3 * p + 1] + n[3 * p + 1] * off, q[3 * p + 2] + n[3 * p + 2] * off, u, v, lightUv, n[3 * p] * s, n[3 * p + 1] * s, n[3 * p + 2] * s);
+    }
+    private static void edge(Object vc, Object e, int lightUv, float[] q, float[] n, float off, int p, float u, float v, float nx, float ny) throws Exception {
+        vtx(vc, e, q[3 * p] + n[3 * p] * off, q[3 * p + 1] + n[3 * p + 1] * off, q[3 * p + 2] + n[3 * p + 2] * off, u, v, lightUv, nx, ny, 0);
     }
 
     private static void quad(Object vc, Object e, int lightUv, float x0, float y0, float z0, float u0, float v0, float x1, float y1, float z1, float u1, float v1,

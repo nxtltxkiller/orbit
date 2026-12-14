@@ -1195,7 +1195,7 @@ public final class Pets {
 
     private static Method stackItem;
     private static final boolean ELYTRA_TEST = Boolean.getBoolean("orbit.wings.elytraTest");   // test only: everyone "wears" an elytra, gliding every other 4 s
-    private static boolean wearsElytra(Object state) {
+    static boolean wearsElytra(Object state) {
         if (ELYTRA_TEST) return true;
         try {
             Object st = Refl.field(state, "field_53418").get(state);   // equippedChestStack
