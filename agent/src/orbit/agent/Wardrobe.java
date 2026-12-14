@@ -483,7 +483,11 @@ public final class Wardrobe {
     }
 
     private static void model(Object ctx, int px, int py, int pw, int ph, int size, float delta) throws Exception {
-        if (Double.isNaN(dragStart) && System.currentTimeMillis() - lastTouch > 4000 && lastTouch < Long.MAX_VALUE / 4) spinYaw += delta * 0.6f;   // turns slowly by itself until you grab it
+        boolean idle = Double.isNaN(dragStart) && System.currentTimeMillis() - lastTouch > 4000 && lastTouch < Long.MAX_VALUE / 4;
+        if (idle && (tab == 6 || tab == 10) && query.isEmpty()) {   // capes: turn to show the back (a little off-centre, so the cloth reads in depth) and hold there
+            float goal = 200 + 360 * Math.round((spinYaw - 200) / 360f);
+            spinYaw += (goal - spinYaw) * Math.min(1, delta * 0.08f);
+        } else if (idle) spinYaw += delta * 0.6f;   // turns slowly by itself until you grab it
         Object p = player.get(Hud.client());
         if (p == null) {   // from the title menu: no player entity yet, so draw the menu's model of you
             try { TitleMenu.drawModel(ctx, px + pw / 2f, py + ph / 2f, size, spinYaw, 0, spinTilt, System.currentTimeMillis()); } catch (Throwable ignored) {}
@@ -686,7 +690,7 @@ public final class Wardrobe {
             if (act == null) { if (x < X1 || x >= X2 || y < Y1 || y >= Y2) requestClose(); return true; }
             String[] a = act.split(":");
             switch (a[0]) {
-                case "cat" -> { int t = Integer.parseInt(a[1]); if (t != tab || !query.isEmpty()) { catDir = row(t) >= row(tab) ? 1 : -1; tab = t; query = ""; scroll = scrollTo = 0; catAt = System.currentTimeMillis(); } }
+                case "cat" -> { int t = Integer.parseInt(a[1]); if (t != tab || !query.isEmpty()) { catDir = row(t) >= row(tab) ? 1 : -1; tab = t; query = ""; scroll = scrollTo = 0; catAt = System.currentTimeMillis(); if (t == 6 || t == 10) lastTouch = Math.min(lastTouch, System.currentTimeMillis() - 4001); } }
                 case "close" -> requestClose();
                 case "seat" -> Pets.cosSet(1, Integer.parseInt(a[1]) + 1);
                 case "slot" -> wheelSlot = Integer.parseInt(a[1]);

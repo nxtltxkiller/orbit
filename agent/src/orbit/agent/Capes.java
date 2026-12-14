@@ -87,6 +87,9 @@ public final class Capes {
     static final Map<String, Integer> FRAME_MS = new java.util.HashMap<>(Map.of("lightning", 80, "inferno", 75, "cyber", 85, "nebula", 160, "bloodmoon", 130,
             "serpent", 150, "trapper", 120, "sakura", 140, "dragon", 140, "jobapp", 260));
     static final Map<String, Integer> FRAMES = new java.util.HashMap<>(Map.of("lightning", 12, "inferno", 12, "nebula", 12, "cyber", 12, "bloodmoon", 12, "serpent", 12, "trapper", 12, "sakura", 12, "dragon", 12, "jobapp", 12));
+    static {   // base capes: the frame count comes from their sprite sheet when there is one (redesigns can add frames)
+        for (String b : BASE) { int n = sheetFrames(b); if (n > 1) { FRAMES.put(b, n); FRAME_MS.putIfAbsent(b, 110); } }
+    }
     static {   // pack capes are live too: pack.txt lines are "<id> <frames>"
         try (InputStream in = Capes.class.getResourceAsStream("/orbit/capes/pack.txt")) {
             if (in != null) for (String l : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\\R")) {
@@ -339,9 +342,9 @@ public final class Capes {
         // Textures can only be registered on the render thread. Culling mods call getSkinTextures from their own
         // threads; registering there failed and marked the frame broken for good, so animated capes flickered.
         if (!"Render thread".equals(Thread.currentThread().getName())) return null;
-        try (InputStream in = Capes.class.getResourceAsStream("/orbit/capes/" + cape + ".png")) {
-            if (in == null) throw new IllegalStateException("missing texture");
-            byte[] png = in.readAllBytes();
+        try {
+            byte[] png = png(cape);
+            if (png == null) return null;   // its sprite sheet is still being cut (a background thread): next frame
             sizes.put(cape, new int[] { java.nio.ByteBuffer.wrap(png, 16, 4).getInt(), java.nio.ByteBuffer.wrap(png, 20, 4).getInt() });   // PNG IHDR width, height
             Object id = identifier.invoke(null, "orbit", "capes/" + cape);
             ids.put(cape, id);
@@ -357,6 +360,61 @@ public final class Capes {
             System.out.println("[Orbit] cape " + cape + " failed: " + t);
             return null;
         }
+    }
+
+    // ------------------------------------------------------------------ sprite sheets
+    // Animated capes ship as one sheet per cape, frames stacked top to bottom (<id>.sheet.png, glow: <id>.glow-sheet.png,
+    // packed by scripts/cape-sheets.js at build time). A frame is cut out on a background thread the first time the cape is
+    // seen (decoding a 768x4608 sheet on the render thread would hitch), then served as PNG bytes like a loose file.
+    private static final Map<String, byte[][]> cut = new ConcurrentHashMap<>();
+    private static final Set<String> cutting = ConcurrentHashMap.newKeySet();
+    private static final java.util.regex.Pattern FRAME = java.util.regex.Pattern.compile("(.+)_(\\d+)(_glow)?");
+
+    /** A cape texture's PNG ("<id>", "<id>_<f>", "<id>_<f>_glow", "<id>_glow"): null while its sheet is being cut. Throws IllegalStateException if it doesn't exist. */
+    static byte[] png(String name) throws java.io.IOException {
+        try (InputStream in = Capes.class.getResourceAsStream("/orbit/capes/" + name + ".png")) {
+            if (in != null) return in.readAllBytes();   // a loose file (stills, and frames in a dev build)
+        }
+        java.util.regex.Matcher m = FRAME.matcher(name);
+        if (!m.matches()) throw new IllegalStateException("missing texture");
+        String sheet = m.group(1) + (m.group(3) != null ? ".glow-sheet" : ".sheet");
+        byte[][] frames = cut.get(sheet);
+        if (frames == null) {
+            if (Capes.class.getResource("/orbit/capes/" + sheet + ".png") == null) throw new IllegalStateException("missing texture");
+            if (cutting.add(sheet)) {
+                Thread t = new Thread(() -> {
+                    try { cut.put(sheet, cutSheet(sheet)); }
+                    catch (Throwable e) { cut.put(sheet, new byte[0][]); System.out.println("[Orbit] cape sheet " + sheet + " failed: " + e); }
+                }, "Orbit cape sheet");
+                t.setDaemon(true);
+                t.start();
+            }
+            return null;
+        }
+        int f = Integer.parseInt(m.group(2));
+        if (f >= frames.length) throw new IllegalStateException("missing texture");
+        return frames[f];
+    }
+    private static byte[][] cutSheet(String sheet) throws java.io.IOException {
+        java.awt.image.BufferedImage all;
+        try (InputStream in = Capes.class.getResourceAsStream("/orbit/capes/" + sheet + ".png")) { all = javax.imageio.ImageIO.read(in); }
+        int w = all.getWidth(), h = w / 2, n = all.getHeight() / h;
+        byte[][] out = new byte[n][];
+        for (int i = 0; i < n; i++) {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(all.getSubimage(0, i * h, w, h), "png", bo);
+            out[i] = bo.toByteArray();
+        }
+        return out;
+    }
+    /** Frames in a cape's sheet, from the PNG header alone (0 = no sheet: a still cape). */
+    static int sheetFrames(String id) {
+        try (InputStream in = Capes.class.getResourceAsStream("/orbit/capes/" + id + ".sheet.png")) {
+            if (in == null) return 0;
+            byte[] hd = in.readNBytes(24);
+            int w = java.nio.ByteBuffer.wrap(hd, 16, 4).getInt(), h = java.nio.ByteBuffer.wrap(hd, 20, 4).getInt();
+            return w > 0 ? h / (w / 2) : 0;
+        } catch (Exception e) { return 0; }
     }
 
     private static synchronized void init(ClassLoader cl) throws Exception {

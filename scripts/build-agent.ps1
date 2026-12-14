@@ -13,6 +13,8 @@ if ($LASTEXITCODE) { throw "javac failed" }
 New-Item -ItemType Directory "$out\orbit\capes" | Out-Null   # Orbit cape textures, read by Capes.java
 Copy-Item "$root\assets\capes\*.png" "$out\orbit\capes\"
 Copy-Item "$root\assets\capes\pack.txt" "$out\orbit\capes\"   # the cape pack's ids, in order
+& node "$root\scripts\cape-sheets.js" "$out\orbit\capes"   # animated capes: frames packed into one sprite sheet each
+if ($LASTEXITCODE) { throw "cape sheets failed" }
 New-Item -ItemType Directory "$out\orbit\pets" | Out-Null   # shoulder bunny textures, read by Pets.java
 Copy-Item "$root\assets\pets\*.png" "$out\orbit\pets\"
 New-Item -ItemType Directory "$out\orbit\ui" | Out-Null   # Orbit lockups (scripts/make-wordmark.py), read by Splash / TitleMenu

@@ -239,13 +239,14 @@ public final class Cloth {
         g = NONE;
         if ("orbit".equals(getNs.invoke(id))) {
             String path = (String) getPath.invoke(id);   // capes/<name>
-            try (InputStream in = Cloth.class.getResourceAsStream("/orbit/" + path + "_glow.png")) {
-                if (in != null) {
-                    Object gid = identifier.invoke(null, "orbit", path + "_glow");
-                    Supplier<String> label = () -> "Orbit cape glow " + path;
-                    register.invoke(textureManager.invoke(client), gid, backedTexture.newInstance(label, read.invoke(null, in)));
-                    g = eyes.invoke(null, gid);
-                }
+            byte[] png;
+            try { png = Capes.png(path.substring(path.indexOf('/') + 1) + "_glow"); } catch (IllegalStateException none) { png = new byte[0]; }
+            if (png == null) return NONE;   // its glow sheet is still being cut: ask again next frame (not cached)
+            if (png.length > 0) {
+                Object gid = identifier.invoke(null, "orbit", path + "_glow");
+                Supplier<String> label = () -> "Orbit cape glow " + path;
+                register.invoke(textureManager.invoke(client), gid, backedTexture.newInstance(label, read.invoke(null, new java.io.ByteArrayInputStream(png))));
+                g = eyes.invoke(null, gid);
             }
         }
         glows.put(id, g);
