@@ -31,7 +31,7 @@ console.log(`[mods] ${mods.filter(m => m.enabled).length} on, ${mods.filter(m =>
 // Windowed for the test only; the player's own options.txt is restored afterwards.
 const opts = path.join(P.INSTANCE, 'options.txt');
 const original = fs.existsSync(opts) ? fs.readFileSync(opts, 'utf8') : null;
-if (original) fs.writeFileSync(opts, (!process.env.ORBIT_TEST_SOUND ? original.replace(/^soundCategory_master:.*$/m, 'soundCategory_master:0.0') : original).replace(/^fullscreen:true$/m, 'fullscreen:false').replace(/^pauseOnLostFocus:true$/m, 'pauseOnLostFocus:false'));   // a hidden test window never has focus
+if (original) fs.writeFileSync(opts, (!process.env.ORBIT_TEST_SOUND ? original.replace(/^soundCategory_master:.*$/m, 'soundCategory_master:0.0') : original).replace(/^fullscreen:(true|false)$/m, process.env.ORBIT_TEST_FULLSCREEN === '1' ? 'fullscreen:true' : 'fullscreen:false').replace(/^pauseOnLostFocus:true$/m, 'pauseOnLostFocus:false'));   // a hidden test window never has focus
 // ORBIT_TEST_UNCAPPED=1: no VSync, no FPS cap and no unfocused-window limit, so a benchmark measures the PC.
 if (process.env.ORBIT_TEST_UNCAPPED === '1') options.write({ enableVsync: false, maxFps: 260, inactivityFpsLimit: 'minimized' });
 let restored = false;
@@ -53,7 +53,7 @@ const launch = game.buildLaunch({ name, uuid: process.env.ORBIT_TEST_UUID || gam
 console.log(`[launch] ${launch.java} (${launch.versionId}), ${launch.args.length} args`);
 
 if (process.env.ORBIT_TEST_SIZE) launch.args.push("--width", process.env.ORBIT_TEST_SIZE.split("x")[0], "--height", process.env.ORBIT_TEST_SIZE.split("x")[1]);   // e.g. 1600x900: bigger screenshots
-const child = spawn(launch.java, launch.args, { cwd: launch.cwd, windowsHide: !process.env.ORBIT_TEST_SHOW });   // ORBIT_TEST_SHOW=1: visible window, for screenshots
+const child = spawn(launch.java, launch.args, { cwd: launch.cwd, windowsHide: !process.env.ORBIT_TEST_SHOW && process.env.ORBIT_TEST_FULLSCREEN !== '1' });   // ORBIT_TEST_FULLSCREEN=1: real fullscreen, full-resolution screenshots   // ORBIT_TEST_SHOW=1: visible window, for screenshots
 let verdict = 'timeout';
 const errors = [];
 const onLine = line => {

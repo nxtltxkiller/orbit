@@ -45,7 +45,12 @@ public final class Meter {
     private Meter() {}
 
     public static void frame() {
-        if (!frameHooked) { frameHooked = true; render = Thread.currentThread(); }
+        if (!frameHooked) {
+            frameHooked = true; render = Thread.currentThread();
+            // experiment (-Dorbit.rtprio=true): the render thread at Windows THREAD_PRIORITY_HIGHEST, so chunk builders and
+            // background threads never preempt the frame on a busy core
+            if (Boolean.getBoolean("orbit.rtprio")) { render.setPriority(Thread.MAX_PRIORITY); System.out.println("[Orbit] render thread priority: max"); }
+        }
         Stats.renderThread(render);
         endFrame(System.nanoTime());
         Director.pace();   // after the frame is measured: the wait counts toward the next frame, as Minecraft's own limiter does
