@@ -118,7 +118,7 @@ function run(side, scenario) {
   try { return run0(side, scenario); } finally { undoB(); }
 }
 function run0(side, scenario) {
-  const env = { ...process.env, ORBIT_AGENT_JAR: jars[side], ORBIT_TEST_UNCAPPED: '1', ORBIT_TEST_HOLD: String(secs),   // secs IN the world (test-launch counts from 'joined the game')
+  const env = { ...process.env, ORBIT_AGENT_JAR: jars[side], ORBIT_TEST_UNCAPPED: '1', ORBIT_TEST_HOLD: String(secs), ...(side === 'B' && process.env.ORBIT_BENCH_B_JAVA ? { ORBIT_TEST_JAVA: process.env.ORBIT_BENCH_B_JAVA } : {}),   // secs IN the world (test-launch counts from 'joined the game')
     ORBIT_TEST_JVM: `-Dorbit.bench=true -Dorbit.bench.window=15 -Dorbit.bench.scenario=${scenario} ${process.env.ORBIT_BENCH_JVM || ""} ${side === 'B' ? process.env.ORBIT_BENCH_B_JVM || '' : ''}` + (scenario === 'cosmetics' ? ' -Dorbit.pets.force=wolf_pvp -Dorbit.capes.force=lightning' : '') };
   const r = spawnSync(process.execPath, [path.join(__dirname, 'test-launch.js'), 'opengl', String(secs + 120), BENCH_WORLD],   // + time to start and load
     { env, encoding: 'utf8', timeout: (secs + 200) * 1000, maxBuffer: 64 << 20 });
