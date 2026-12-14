@@ -4,7 +4,7 @@
 // package is matched to the jar that holds it, and mixin handler names carry their mod id ("$abc000$sodium$...").
 const fs = require('fs');
 const path = require('path');
-const { readModInfo, entryNames } = require('./modinfo');
+const { readModInfo, entryNames, readEntry } = require('./modinfo');
 
 // Frames that are never a mod's fault on their own (the game, Java, the loader, Mixin itself).
 const CORE = /^(net\.minecraft|com\.mojang|java\.|javax\.|jdk\.|sun\.|org\.lwjgl|net\.fabricmc\.loader|org\.spongepowered|com\.llamalad7|it\.unimi|com\.google|org\.apache|io\.netty|org\.slf4j|kotlin\.|knot\/\/net\.minecraft)/;
@@ -20,7 +20,7 @@ function newest(dir, re, since) {
 
 /** Package -> mod index for the enabled jars in modsDir (central directories only: fast). */
 function modIndex(modsDir) {
-  const byPkg = new Map(), byId = new Map();
+  const byPkg = new Map(), byId = new Map(), byMixin = new Map();
   let files = [];
   try { files = fs.readdirSync(modsDir).filter(n => /\.jar$/i.test(n)); } catch {}
   for (const n of files) {
@@ -28,6 +28,10 @@ function modIndex(modsDir) {
     const mod = { id: info?.id || n, name: info?.name || n, file: n };
     byId.set(mod.id, mod);
     for (const p of info?.provides || []) if (!byId.has(p)) byId.set(p, mod);
+    try {   // its mixin configs ("sodium.mixins.json"): Mixin errors name the config, not the mod
+      const j = JSON.parse(readEntry(file, 'fabric.mod.json').toString('utf8'));
+      for (const m of [].concat(j.mixins || [])) { const c = typeof m === 'string' ? m : m && m.config; if (c) byMixin.set(c, mod); }
+    } catch {}
     let names = [];
     try { names = entryNames(file); } catch {}
     for (const e of names) {
@@ -36,7 +40,7 @@ function modIndex(modsDir) {
       if (pkg && !byPkg.has(pkg)) byPkg.set(pkg, mod);
     }
   }
-  return { byPkg, byId };
+  return { byPkg, byId, byMixin };
 }
 
 /** The mod owning a class name, by its package or the nearest parent package. */
@@ -118,8 +122,15 @@ function diagnose({ exitCode, log = '', gameDir, modsDir, since = 0, joined = fa
   const epMod = ep && index().byId.get(ep[1]);
   if (epMod) return out(`${epMod.name} crashed`, `${headline(report || log) || 'It threw an error while starting.'}\nIt failed while starting up.`, [epMod], `Turn off or update ${epMod.name}.`);
   // 6. A Java crash report or exception: blame by stack.
-  const trace = report || (/(?:^|\n)((?:Exception in thread|Caused by|[\w.$]+(?:Exception|Error):)[\s\S]{0,8000})/.exec(log) || [])[1] || '';
+  // No crash report: the LAST exception in the log is the one that ended the game (earlier ones are usually harmless:
+  // a sign-in 401, a missing sound). Network and sign-in errors never close the game, so they are skipped.
+  const benign = /authlib|InvalidCredentials|UnknownHost|SocketTimeout|ConnectException|SSLHandshake|Status: 40[13]/;
+  const starts = [...log.matchAll(/(?:^|\n)((?:Exception in thread|[\w.$]+(?:Exception|Error)(?::|\r?\n))[^\n]*)/g)].filter(m => !benign.test(m[1]));
+  const last = starts.length ? starts[starts.length - 1] : null;
+  const trace = report || (last ? log.slice(last.index, last.index + 8000) : '');
   if (trace) {
+    const cfg = [...trace.slice(0, 4000).matchAll(/([\w.-]+\.json)/g)].map(m => index().byMixin.get(m[1])).find(Boolean);   // a Mixin config named in the fatal error
+    if (cfg) return out(`${cfg.name} failed to load`, `${headline(trace) || 'A Mixin error.'}\n${cfg.name} could not patch Minecraft. It is probably built for another version.`, [cfg], `Turn off or update ${cfg.name}.`);
     const mods = blameStack(trace, index());
     const what = headline(trace);
     if (mods[0] === ORBIT) return out('Orbit crashed', `${what}\nThe crash is in Orbit's own code.`, [ORBIT], 'Send the crash report to the Orbit owner (Console tab > Copy).');
@@ -172,6 +183,10 @@ if (require.main === module) {   // self-check: node src/crash.js
   assert.deepStrictEqual(blameStack(t, idx).map(m => m.id), ['architectury', 'sodium']);
   assert.strictEqual(blameStack('\tat knot//net.minecraft.OrbitPauseScreen.method_1(Unknown Source)\n', idx)[0], ORBIT);
   assert.strictEqual(headline(t), 'java.lang.IllegalStateException: boom');
+  const os = require('os'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-crash-'));   // the sign-in 401 earlier in the log is not the crash
+  const d = diagnose({ exitCode: 1, gameDir: dir, modsDir: dir, log: 'x\ncom.mojang.authlib.exceptions.InvalidCredentialsException: Status: 401\n\tat a.b(c)\nlater\njava.lang.IllegalStateException: real one\n\tat q.r(s)\n' });
+  assert.ok(d && /real one/.test(d.cause), JSON.stringify(d));
+  fs.rmSync(dir, { recursive: true, force: true });
   // bisect: 'bad' crashes; 'lib' is needed by 'bad' and 'x' (turning lib off turns them off too)
   const deps = { bad: ['lib'], x: ['lib'] }, ids = ['a', 'lib', 'b', 'x', 'c', 'bad', 'd', 'e', 'f'];
   const sim = async offIds => {
