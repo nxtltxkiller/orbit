@@ -258,6 +258,8 @@ function buildLaunch(account, opts) {
     // it fresh memory pages; and stop the JVM mirroring its counters to a disk-backed file.
     ...(fixed ? ['-XX:+AlwaysPreTouch'] : []),
     '-XX:+PerfDisableSharedMem',
+    // JVM crash dumps go to the game's logs, not whatever folder Orbit was started from (same as native).
+    `-XX:ErrorFile=${path.join(gameDir, 'logs', 'hs_err_%p.log')}`,
     // Java 25: 8-byte object headers instead of 12, so less memory to allocate and collect.
     ...(major >= 25 ? ['-XX:+UseCompactObjectHeaders'] : []),
     // Mods may not force a full collection (Litematica does on quit: a 1.4 s freeze).
