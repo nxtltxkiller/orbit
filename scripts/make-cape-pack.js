@@ -930,6 +930,9 @@ gears: ['gold', 'shadow', 'ocean', 'crimson', 'emerald'],
   kitty: ['rose', 'ocean', 'sunset', 'royal', 'emerald'],
 };
 
+// shared with scripts/make-legacy-capes.js (requiring this file draws nothing)
+module.exports = { PALETTES, P, bg, moon, shape, sdCircle, rot, T2, loopOff, G, mulc, sdRBox, isWarm, orbitPlanet, moonWolf, tide };
+if (require.main === module) {
 const out = path.join(__dirname, '..', 'assets', 'capes');
 const FRAMES = 8;   // a seamless loop, 8 frames at 6x (384x192)
 const ids = [];
@@ -960,3 +963,4 @@ for (const [motif, m] of Object.entries(MOTIFS)) for (const pal of (WAYS[motif] 
 }
 fs.writeFileSync(path.join(out, 'pack.txt'), ids.join('\n') + '\n');
 console.log(ids.length + ' capes');
+}

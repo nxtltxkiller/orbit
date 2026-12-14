@@ -84,8 +84,8 @@ public final class Capes {
     static final Set<String> RARE = Set.of("founder", "glacier", "aurora", "lightning", "trapper", "inferno", "nebula", "cyber", "bloodmoon", "sakura", "dragon", "serpent", "pack-centurion-gold", "pack-ceo-gold");
     // Animated capes: frame count (textures <id>_0.png ...). Must match frames in scripts/make-hd-capes.js.
     // Milliseconds per frame: storms flicker fast, the serpent and the blossoms move slowly, the stamp holds.
-    static final Map<String, Integer> FRAME_MS = new java.util.HashMap<>(Map.of("lightning", 80, "inferno", 75, "cyber", 85, "nebula", 160, "bloodmoon", 130,
-            "serpent", 150, "trapper", 120, "sakura", 140, "dragon", 140, "jobapp", 260));
+    // The 15 redesigned capes (scripts/make-legacy-capes.js) all move gently at the pack's 110 ms; serpent and the stamp keep theirs.
+    static final Map<String, Integer> FRAME_MS = new java.util.HashMap<>(Map.of("serpent", 150, "jobapp", 260));
     static final Map<String, Integer> FRAMES = new java.util.HashMap<>(Map.of("lightning", 12, "inferno", 12, "nebula", 12, "cyber", 12, "bloodmoon", 12, "serpent", 12, "trapper", 12, "sakura", 12, "dragon", 12, "jobapp", 12));
     static {   // base capes: the frame count comes from their sprite sheet when there is one (redesigns can add frames)
         for (String b : BASE) { int n = sheetFrames(b); if (n > 1) { FRAMES.put(b, n); FRAME_MS.putIfAbsent(b, 110); } }

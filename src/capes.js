@@ -11,13 +11,13 @@ const crypto = require('crypto');
 // The order is part of the skin marker (a cape is stored as its index): only ever append.
 // It must match CAPES in agent/src/orbit/agent/Capes.java.
 const CATALOG = [
-  { id: 'orbit', name: 'Orbit', rare: false },
-  { id: 'frost', name: 'Frost', rare: false },
-  { id: 'ember', name: 'Ember', rare: false },
-  { id: 'void', name: 'Void', rare: false },
-  { id: 'founder', name: 'Founder', rare: true },
-  { id: 'glacier', name: 'Glacier Crown', rare: true },
-  { id: 'aurora', name: 'Aurora', rare: true },
+  { id: 'orbit', name: 'Orbit', rare: false, frames: 12 },
+  { id: 'frost', name: 'Frost', rare: false, frames: 12 },
+  { id: 'ember', name: 'Ember', rare: false, frames: 12 },
+  { id: 'void', name: 'Void', rare: false, frames: 12 },
+  { id: 'founder', name: 'Founder', rare: true, frames: 12 },
+  { id: 'glacier', name: 'Glacier Crown', rare: true, frames: 12 },
+  { id: 'aurora', name: 'Aurora', rare: true, frames: 12 },
   // HD capes (2048x1024; animated ones have 12 frames at 1024x512, <id>_0.png ...): drawn by scripts/make-hd-capes.js.
   { id: 'lightning', name: 'Lightning', rare: true, frames: 12 },
   { id: 'trapper', name: 'Trapper', rare: true, frames: 12 },
@@ -171,7 +171,7 @@ function list(uuid, codes = {}) {
     data: c.pack ? fileUrl(path.join(DIR, c.id + '.png')) : 'data:image/png;base64,' + fs.readFileSync(path.join(DIR, c.id + '.png')).toString('base64'),   // pack: a file link keeps the list light
     frameUrls: c.frames ? Array.from({ length: c.frames }, (_, i) => fileUrl(path.join(DIR, `${c.id}_${i}.png`))) : null,
     glowUrl: fs.existsSync(path.join(DIR, `${c.id}_glow.png`)) ? fileUrl(path.join(DIR, `${c.id}_glow.png`)) : null,
-    glowFrameUrls: c.frames && !c.pack ? Array.from({ length: c.frames }, (_, i) => fileUrl(path.join(DIR, `${c.id}_${i}_glow.png`))) : null,
+    glowFrameUrls: c.frames && !c.pack && fs.existsSync(path.join(DIR, `${c.id}_0_glow.png`)) ? Array.from({ length: c.frames }, (_, i) => fileUrl(path.join(DIR, `${c.id}_${i}_glow.png`))) : null,
   }));
 }
 /** The bunny for one account: unlocked or not, and its looks with texture URLs for the 3D preview. */
