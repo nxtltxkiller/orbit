@@ -2022,3 +2022,9 @@ body.xmas .chip, body.xmas .xmas-btn { border-color: rgba(236, 242, 247, .2); }
 .wt-tag { font-family: 'Minecraft', monospace; font-weight: 800; font-size: 16px; color: #A9D4F0; padding: 8px 12px; border-radius: 10px; background: rgba(13,14,17,.7); opacity: .5; }
 .wt-rank.on .wt-tag { opacity: 1; box-shadow: 0 0 0 1px rgba(169,212,240,.35); }
 .wt-rank-day { font-size: 12px; color: #e8c38a; font-weight: 700; }
+
+/* Home side panels a size smaller (2026-12-15: the cards and the server list felt cramped next to the player).
+   zoom scales text, padding and icons together; the columns shrink to match so the player gets the room. */
+.home { grid-template-columns: 282px minmax(0, 1fr) 336px; gap: 28px; padding: 0 36px 64px; }
+.home-left, .home-launch { zoom: .88; }
+@media (max-width: 1200px) { .home { grid-template-columns: 256px minmax(0, 1fr) 306px; gap: 20px; padding: 0 24px 56px; } .home-left, .home-launch { zoom: .8; } }
