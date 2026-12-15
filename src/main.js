@@ -74,6 +74,7 @@ const DEFAULTS = {
   orbitPet: '',    // the bunny look in the skin Orbit last uploaded ('' = none)
   offlineName: '',
   overrides: {},
+  friends: [],   // [{ name, uuid }]: shown first on the Play page, online when the Orbit relay heard them recently
   clientId: '',
   history: [],
   playtime: null,   // { totalMin, sessions, longestMin, firstAt, days: { 'YYYY-MM-DD': minutes } } for the home Playtime card
@@ -227,6 +228,23 @@ ipcMain.handle('sys:mem', () => ({ free: os.freemem(), total: os.totalmem() }));
 function rankedMe() { const a = loadAccount(); return a ? { name: a.profile.name, uuid: a.profile.id } : { name: settings.offlineName || '', uuid: '' }; }
 ipcMain.handle('ranked:state', () => ranked.state(rankedMe()));
 ipcMain.handle('ranked:me', () => rankedMe());
+// Friends: a name is looked up on Mojang (exact name and UUID); status comes from the Orbit relay board (ranked.state).
+ipcMain.handle('friends:list', () => settings.friends || []);
+ipcMain.handle('friends:add', async (_e, name) => {
+  name = String(name || '').trim();
+  if (!/^[A-Za-z0-9_]{2,16}$/.test(name)) throw new Error('That is not a Minecraft name.');
+  const list = settings.friends || (settings.friends = []);
+  if (list.some(f => f.name.toLowerCase() === name.toLowerCase())) throw new Error(name + ' is already your friend.');
+  if (list.length >= 100) throw new Error('100 friends is the limit.');
+  const r = await fetch('https://api.mojang.com/users/profiles/minecraft/' + encodeURIComponent(name)).catch(() => null);
+  if (!r || r.status === 404 || r.status === 204) throw new Error(r ? `No Minecraft account is called ${name}.` : "Couldn't reach Mojang. Check your internet.");
+  if (!r.ok) throw new Error('Mojang said ' + r.status);
+  const p = await r.json();
+  list.push({ name: p.name, uuid: String(p.id).replace(/-/g, '') });
+  saveSettings();
+  return list;
+});
+ipcMain.handle('friends:remove', (_e, uuid) => { settings.friends = (settings.friends || []).filter(f => f.uuid !== uuid); saveSettings(); return settings.friends; });
 ipcMain.handle('coach:report', () => coach.report());
 // Tutorial links from the coach: only YouTube, opened in the user's browser.
 ipcMain.handle('coach:open', (_e, url) => { if (/^https:\/\/www\.youtube\.com\/results\?search_query=/.test(String(url))) shell.openExternal(String(url)); });

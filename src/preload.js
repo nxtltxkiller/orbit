@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('orbit', {
     send: msg => ipcRenderer.invoke('party:send', msg), state: snap => ipcRenderer.invoke('party:state', snap), onMessage: fn => ipcRenderer.on('party:msg', (_e, d) => fn(d)) },
   coach: { report: () => ipcRenderer.invoke('coach:report'), open: url => ipcRenderer.invoke('coach:open', url) },
   rankedMe: () => ipcRenderer.invoke('ranked:me'),
+  friends: { list: () => ipcRenderer.invoke('friends:list'), add: name => ipcRenderer.invoke('friends:add', name), remove: uuid => ipcRenderer.invoke('friends:remove', uuid) },
   openUrl: url => ipcRenderer.invoke('open:url', url),
   instances: { list: () => ipcRenderer.invoke('inst:list'), packs: q => ipcRenderer.invoke('inst:packs', q), installPack: id => ipcRenderer.invoke('inst:installPack', id),
     speedrunPreview: o => ipcRenderer.invoke('inst:speedrunPreview', o), createSpeedrun: o => ipcRenderer.invoke('inst:createSpeedrun', o), create: o => ipcRenderer.invoke('inst:create', o),

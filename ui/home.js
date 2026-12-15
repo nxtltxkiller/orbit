@@ -164,8 +164,11 @@
     const box = el('homePlayers');
     const me = ((await api.rankedMe().catch(() => null)) || {}).name || '';
     const ago = t => { const s = Date.now() / 1000 - t; return !t ? '' : s < 60 ? 'now' : s < 3600 ? Math.floor(s / 60) + 'm' : Math.floor(s / 3600) + 'h'; };
-    const list = (st.board || []).filter(p => p.name && p.name.toLowerCase() !== me.toLowerCase()).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 3);
-    box.classList.toggle('hidden', !list.length);
+    const friends = await api.friends.list().catch(() => []);
+    renderFriends(st, friends, ago);
+    const isFriend = p => friends.some(f => f.uuid === (p.uuid || '').replace(/-/g, '') || f.name.toLowerCase() === p.name.toLowerCase());
+    const list = (st.board || []).filter(p => p.name && p.name.toLowerCase() !== me.toLowerCase() && !isFriend(p)).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 3);
+    box.classList.toggle('hidden', !list.length || friends.length > 0);   // one social card at a time: the column is full
     if (!list.length) return;
     box.replaceChildren(
       h('div', { class: 'hc-head' }, h('span', {}, 'Orbit players'), h('span', { class: 'hc-tag' }, `${(st.board || []).length} seen today`)),
@@ -173,7 +176,37 @@
         h('img', { class: 'hp-face', alt: '', src: `https://mc-heads.net/avatar/${encodeURIComponent(p.uuid || p.name)}/32` }),
         h('span', { class: 'hp-name' }, p.name),
         h('span', { class: 'hp-tier num' }, p.tier === 'Unranked' ? '' : p.tier),
-        h('span', { class: 'hp-ago' }, ago(p.at)))));
+        h('span', { class: 'hp-ago' }, ago(p.at)),
+        h('button', { type: 'button', class: 'hp-act', title: 'Add friend', 'aria-label': 'Add ' + p.name + ' as a friend',
+          onclick: () => guard(async () => { await api.friends.add(p.name); toast(p.name + ' added to friends.'); renderPlayers(st); }) }, '+'))));
+  }
+
+  // Friends: online = heard on the Orbit relay in the last 10 minutes; anyone can be added by name (Mojang lookup).
+  function renderFriends(st, friends, ago) {
+    const box = el('homeFriends');
+    const seen = new Map((st.board || []).map(p => [(p.uuid || '').replace(/-/g, ''), p]));
+    const rows = friends.map(f => ({ f, p: seen.get(f.uuid) })).map(x => ({ ...x, on: !!(x.p && x.p.at && Date.now() / 1000 - x.p.at < 600) }))
+      .sort((a, b) => (b.on - a.on) || ((b.p && b.p.at || 0) - (a.p && a.p.at || 0)));
+    const online = rows.filter(r => r.on).length;
+    const input = h('input', { class: 'hf-input', type: 'text', maxlength: 16, placeholder: 'Add a friend by name', spellcheck: 'false',
+      onkeydown: e => { if (e.key === 'Enter') add(); } });
+    const addRow = h('div', { class: 'hf-add' + (friends.length ? ' hidden' : '') }, input, h('button', { type: 'button', class: 'hf-btn', onclick: () => add() }, 'Add'));
+    const add = () => guard(async () => { const n = input.value.trim(); if (!n) return; await api.friends.add(n); input.value = ''; toast(n + ' added to friends.'); renderPlayers(st); });
+    box.replaceChildren(
+      h('div', { class: 'hc-head' }, h('span', {}, 'Friends'), h('span', { class: 'hf-tools' },
+        h('span', { class: 'hc-tag' }, friends.length ? `${online} online` : ''),
+        h('button', { type: 'button', class: 'hp-act hf-plus', title: 'Add a friend', 'aria-label': 'Add a friend',
+          onclick: () => { addRow.classList.toggle('hidden'); if (!addRow.classList.contains('hidden')) input.focus(); } }, '+'))),
+      ...rows.slice(0, 3).map(({ f, p, on }) => h('div', { class: 'hp-row' + (on ? ' on' : '') },
+        h('img', { class: 'hp-face', alt: '', src: `https://mc-heads.net/avatar/${encodeURIComponent(f.uuid || f.name)}/32` }),
+        h('span', { class: 'hp-name' }, f.name),
+        h('span', { class: 'hp-tier num' }, p && p.tier && p.tier !== 'Unranked' ? p.tier : ''),
+        h('span', { class: 'hp-ago' }, on ? 'online' : p && p.at ? ago(p.at) : '—'),
+        h('button', { type: 'button', class: 'hp-act', title: 'Remove friend', 'aria-label': 'Remove ' + f.name,
+          onclick: () => guard(async () => { await api.friends.remove(f.uuid); renderPlayers(st); }) }, '×'))),
+      ...(rows.length > 3 ? [h('div', { class: 'hc-empty' }, `+${rows.length - 3} more`)] : []),
+      addRow);
+    box.classList.toggle('hidden', !friends.length && (st.board || []).length > 1);   // no friends yet: the Orbit players card (with its + buttons) shows instead
   }
 
   // ------------------------------------------------------------------ you: worn cape + pet, emotes

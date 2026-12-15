@@ -2028,3 +2028,17 @@ body.xmas .chip, body.xmas .xmas-btn { border-color: rgba(236, 242, 247, .2); }
 .home { grid-template-columns: 282px minmax(0, 1fr) 336px; gap: 28px; padding: 0 36px 64px; }
 .home-left, .home-launch { zoom: .88; }
 @media (max-width: 1200px) { .home { grid-template-columns: 256px minmax(0, 1fr) 306px; gap: 20px; padding: 0 24px 56px; } .home-left, .home-launch { zoom: .8; } }
+
+/* Friends card (home): online friends get a soft white dot; add/remove buttons appear on hover */
+.hp-row.on .hp-face { box-shadow: 0 0 0 2px rgba(232, 234, 237, .85); }
+.hp-row.on .hp-ago { color: rgba(255, 255, 255, .9); }
+.hp-act { flex: none; width: 20px; height: 20px; border: 0; border-radius: 6px; background: rgba(255, 255, 255, .06); color: rgba(255, 255, 255, .7); font-size: 13px; line-height: 20px; padding: 0; cursor: pointer; opacity: 0; transition: opacity .15s, background .15s; }
+.hp-row:hover .hp-act, .hp-act:focus-visible { opacity: 1; }
+.hp-act:hover { background: rgba(255, 255, 255, .14); color: #fff; }
+.hf-add { display: flex; gap: 6px; margin-top: 2px; }
+.hf-input { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .08); background: rgba(255, 255, 255, .04); color: #fff; font: inherit; font-size: 12.5px; outline: none; }
+.hf-input:focus { border-color: rgba(232, 234, 237, .45); }
+.hf-btn { height: 28px; padding: 0 12px; border-radius: 8px; border: 0; background: #e8eaed; color: #0b0c0f; font-weight: 700; font-size: 12.5px; cursor: pointer; }
+.hf-btn:hover { background: #fff; }
+.hf-tools { display: flex; align-items: center; gap: 8px; }
+.hf-plus { opacity: 1; }
