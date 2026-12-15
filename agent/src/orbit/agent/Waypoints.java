@@ -780,6 +780,33 @@ public final class Waypoints {
         } catch (Throwable t) { System.out.println("[Orbit] waypoint key: " + t); }
         return false;
     }
+    /** Minimap: one waypoint shown here (mirrored ones included). */
+    record MapPt(double x, double y, double z, int rgb, String name) {}
+    private static List<MapPt> mapPts = List.of(); private static List<Shown> mapFrom;
+    /** Minimap: the visible waypoints here. The list is rebuilt only when Waypoints rebuilds its own (4 times a second at most). */
+    static List<MapPt> mapPoints(Object player) {
+        try {
+            init(player); load();
+            if (opt("hideAll", false)) return List.of();
+            List<Shown> s = shownHere(place(player));
+            if (s != mapFrom) {
+                List<MapPt> l = new ArrayList<>(s.size());
+                for (Shown sh : s) if (visible(sh.w())) l.add(new MapPt(sh.x(), sh.y(), sh.z(), sh.w().color & 0xFFFFFF, sh.w().name));
+                mapPts = l; mapFrom = s;
+            }
+            return mapPts;
+        } catch (Throwable t) { return List.of(); }
+    }
+    /** Minimap's full map: the Waypoints screen with a new waypoint's editor at x y z. */
+    static void createAt(Object player, int x, int y, int z) {
+        try {
+            init(player); load();
+            view = V_HERE;
+            open(player);
+            openEditor(null, null);
+            ed[1].setLength(0); ed[1].append(x); ed[2].setLength(0); ed[2].append(y); ed[3].setLength(0); ed[3].append(z);
+        } catch (Throwable t) { System.out.println("[Orbit] waypoint from map: " + t); }
+    }
     private static void quickAdd(Object player) throws Exception {
         add(player, null, Math.floor(px(player)) + 0.5, Math.floor(py(player)), Math.floor(pz(player)) + 0.5, -1);
         flash = flash + "  ·  " + keyLabel(key()) + " to edit";

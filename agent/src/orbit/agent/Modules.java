@@ -76,6 +76,7 @@ final class Modules {
             c.gear = () -> { cfg = id; cfgAt = System.currentTimeMillis(); };   // its settings sheet (Move on screen is in it)
             if ("waypoints".equals(id)) c.gear = Waypoints::openSettings;   // its own screen: groups, keybinds, settings
             if ("stopwatch".equals(id)) { c.key = keyOf("stopwatch", Fx.SW_KEY); c.bindTo = "stopwatch"; }
+            if ("minimap".equals(id)) { c.key = keyOf("minimap", Minimap.KEY); c.bindTo = "minimap"; }   // the full map
             l.add(c);
         }
         // Visual
@@ -749,6 +750,18 @@ final class Modules {
             r.add(new Object[] { "Wrap width", "width", "n", 240f, 120f, 400f, 20f });
         }
         if (id.equals("deathrecap")) r.add(new Object[] { "Show for (seconds)", "secs", "n", 10f, 3f, 30f, 1f });
+        if (id.equals("minimap")) {
+            r.add(new Object[] { "Map size", "px", "n", 100f, 60f, 240f, 10f });
+            r.add(new Object[] { "Zoom", "zoom", "c", "1", new String[] { "1", "2", "4" }, new String[] { "1x", "2x", "4x" }, 0f });
+            r.add(new Object[] { "Shape", "shape", "c", "square", new String[] { "square", "round" }, new String[] { "Square", "Round" }, 0f });
+            r.add(new Object[] { "Turns with you", "rotate", "b", true, 0f, 0f, 0f });
+            r.add(new Object[] { "Coordinates", "coords", "b", true, 0f, 0f, 0f });
+            r.add(new Object[] { "Waypoints", "waypoints", "b", true, 0f, 0f, 0f });
+            r.add(new Object[] { "Players", "players", "b", true, 0f, 0f, 0f });
+            r.add(new Object[] { "Structures", "structures", "b", true, 0f, 0f, 0f });
+            r.add(new Object[] { "Cave view", "cave", "c", "auto", new String[] { "auto", "on", "off" }, new String[] { "Auto", "On", "Off" }, 0f });
+            r.add(new Object[] { "Opacity", "opacity", "c", "1", new String[] { "1", "0.85", "0.7", "0.5" }, new String[] { "100%", "85%", "70%", "50%" }, 0f });
+        }
         r.add(new Object[] { "Show on screen", "on", "b", Hud.defOn(id), 0f, 0f, 0f });
         r.add(new Object[] { "Size", "scale", "n", 1f, 0.5f, 2f, 0.1f });
         r.add(new Object[] { "Text shadow", "shadow", "b", true, 0f, 0f, 0f });

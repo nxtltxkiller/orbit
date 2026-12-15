@@ -37,8 +37,8 @@ public final class Hud {
     private static final Path FILE = Path.of("config", "orbit", "hud.properties");
     private static long stamp = Long.MIN_VALUE, nextCheck;
     static Properties cfg = new Properties();
-    static final String[] IDS = {"keystrokes", "cps", "fps", "ping", "coords", "armor", "totems", "day", "speed", "clock", "effects", "ring", "opparmor", "jr", "hittype", "waypoints", "server", "biome", "memory", "session", "rotation", "compass", "entities", "players", "target", "combo", "reach", "pots", "gapples", "pearls", "arrows", "crystals", "webs", "xp", "kd", "streak", "srhud", "kit", "lowhp", "lowarmor", "zoom", "sprint", "fullbright", "motionblur", "hunger", "cost", "net", "wind", "anchors", "glow", "obby", "timers", "frametime", "music", "fightcard", "deathrecap", "loadout", "cart", "topbar", "vitals", "perfgraph", "potions", "resources", "invgrid", "position", "stopwatch", "packs", "tracker", "pvpinfo", "waila", "cooldowns", "bedwars", "lyrics"};
-    static final String[] NAMES = {"Keystrokes", "CPS", "FPS", "Ping", "Coordinates", "Armor Status", "Totem Counter", "Day Counter", "Speed", "Clock", "Potion Effects", "Swing Ring", "Opponent Armor", "Jump Resets", "Hit Type", "Waypoints", "Server", "Biome", "Memory", "Session Time", "Rotation", "Compass", "Entities", "Players Online", "Target HUD", "Combo", "Reach", "Potions", "Golden Apples", "Pearls", "Arrows", "Crystals", "Cobwebs", "XP Bottles", "Session K/D", "Win Streak", "SR & Tier", "Kit", "Low HP Warning", "Armor Warning", "Zoom (C)", "Toggle Sprint", "Fullbright", "Motion Blur", "Hunger", "Orbit Cost", "Connection", "Wind Charges", "Respawn Anchors", "Glowstone", "Obsidian", "Combat Timers", "Frame Time", "Music & Lyrics", "Fight Card", "Death Recap", "Loadout Check", "Ride HUD", "Info Bar", "Vitals", "FPS Graph", "Potion Panel", "Resources", "Inventory Grid", "Position", "Stopwatch", "Pack Display", "Item Tracker", "PvP Info", "WAILA", "Cooldowns", "Bed Wars", "Lyrics"};
+    static final String[] IDS = {"keystrokes", "cps", "fps", "ping", "coords", "armor", "totems", "day", "speed", "clock", "effects", "ring", "opparmor", "jr", "hittype", "waypoints", "server", "biome", "memory", "session", "rotation", "compass", "entities", "players", "target", "combo", "reach", "pots", "gapples", "pearls", "arrows", "crystals", "webs", "xp", "kd", "streak", "srhud", "kit", "lowhp", "lowarmor", "zoom", "sprint", "fullbright", "motionblur", "hunger", "cost", "net", "wind", "anchors", "glow", "obby", "timers", "frametime", "music", "fightcard", "deathrecap", "loadout", "cart", "topbar", "vitals", "perfgraph", "potions", "resources", "invgrid", "position", "stopwatch", "packs", "tracker", "pvpinfo", "waila", "cooldowns", "bedwars", "lyrics", "minimap"};
+    static final String[] NAMES = {"Keystrokes", "CPS", "FPS", "Ping", "Coordinates", "Armor Status", "Totem Counter", "Day Counter", "Speed", "Clock", "Potion Effects", "Swing Ring", "Opponent Armor", "Jump Resets", "Hit Type", "Waypoints", "Server", "Biome", "Memory", "Session Time", "Rotation", "Compass", "Entities", "Players Online", "Target HUD", "Combo", "Reach", "Potions", "Golden Apples", "Pearls", "Arrows", "Crystals", "Cobwebs", "XP Bottles", "Session K/D", "Win Streak", "SR & Tier", "Kit", "Low HP Warning", "Armor Warning", "Zoom (C)", "Toggle Sprint", "Fullbright", "Motion Blur", "Hunger", "Orbit Cost", "Connection", "Wind Charges", "Respawn Anchors", "Glowstone", "Obsidian", "Combat Timers", "Frame Time", "Music & Lyrics", "Fight Card", "Death Recap", "Loadout Check", "Ride HUD", "Info Bar", "Vitals", "FPS Graph", "Potion Panel", "Resources", "Inventory Grid", "Position", "Stopwatch", "Pack Display", "Item Tracker", "PvP Info", "WAILA", "Cooldowns", "Bed Wars", "Lyrics", "Minimap"};
     static { if (NAMES.length != IDS.length) System.out.println("[Orbit] HUD error: " + IDS.length + " ids but " + NAMES.length + " names"); }
     // Which panel tab each module is listed under (Right Shift): PvP ones, everything else is HUD.
     static final String[] DESC = {
@@ -74,7 +74,8 @@ public final class Hud {
         "Reach and combo of your last hit, and the gap to the player you fight.",
         "The block or mob you look at: its name, mod, and health.",
         "Items on cooldown (pearls, wind charges, shields...) with the seconds left.",
-        "Hypixel Bed Wars: every team's bed and players, and the next upgrade.", "The song's words in time, big and movable (needs the Orbit launcher open)."
+        "Hypixel Bed Wars: every team's bed and players, and the next upgrade.", "The song's words in time, big and movable (needs the Orbit launcher open).",
+        "A map around you: waypoints, structures, nearby players. Comma opens the full map, which remembers where you have been."
     };
     static String desc(String id) { for (int i = 0; i < IDS.length; i++) if (IDS[i].equals(id)) return i < DESC.length ? DESC[i] : ""; return ""; }
     static final java.util.Set<String> PVP = java.util.Set.of("armor", "totems", "ring", "opparmor", "jr", "hittype", "target", "combo", "reach", "pots", "gapples",
@@ -106,7 +107,7 @@ public final class Hud {
             java.util.Map.entry("stopwatch", new String[] { "bottomRight", "-4", "-40" }), java.util.Map.entry("lyrics", new String[] { "bottomCenter", "0", "-62" }), java.util.Map.entry("packs", new String[] { "bottomRight", "-4", "-4" }),
             java.util.Map.entry("tracker", new String[] { "middleLeft", "4", "-60" }), java.util.Map.entry("pvpinfo", new String[] { "middleCenter", "-95", "-30" }),
             java.util.Map.entry("waila", new String[] { "topCenter", "0", "20" }), java.util.Map.entry("cooldowns", new String[] { "middleCenter", "0", "40" }),
-            java.util.Map.entry("bedwars", new String[] { "middleLeft", "4", "-20" }));
+            java.util.Map.entry("bedwars", new String[] { "middleLeft", "4", "-20" }), java.util.Map.entry("minimap", new String[] { "topRight", "-4", "4" }));
 
     /** Each drawn module's box this frame: {left, top, width, height, scale} in GUI pixels (for the editor). */
     static final Map<String, float[]> boxes = new LinkedHashMap<>();
@@ -422,6 +423,7 @@ public final class Hud {
                     case "cooldowns" -> cooldowns(id, player);
                     case "tracker" -> tracker(id, player);
                     case "bedwars" -> bedwars(id);
+                    case "minimap" -> { if (!cached || editing) minimap(id, player); }   // live, like the markers
                     default -> textModule(id, player);
                 }
                 Cost.end(id, m0);
@@ -446,6 +448,7 @@ public final class Hud {
             if (!ready) init(context);
             if (!cachedTried) { cachedTried = true; registerCached(client.getClass().getClassLoader()); }   // once, even when the title menu ran init first
             Playtime.tick(fWorld.get(client) != null);
+            if (fWorld.get(client) == null) Minimap.left();   // saves the explored map when you leave a world
             Warm.hud(client);
             Staff.any();
             Troll.tick();   // troll week: holds a freeze
@@ -483,9 +486,11 @@ public final class Hud {
             if (hudOn) Pets.killHud(ctx, W, H, player);
             if (hudOn) DeathScene.hud(ctx, W, H);
             if (hudOn) trackSpeed(player);
+            if (hudOn && isOn("minimap")) { long s0 = Cost.start(); Minimap.scan(player); Cost.end("minimap scan", s0); }
             if (hudOn && cached && !editing) {   // modules draw in Gnetum's cached pass (cachedRender); markers follow the camera so stay live
                 if (isOn("waypoints")) Waypoints.hud(ctx, W, H, player);
                 if (isOn("lyrics") && s("lyrics", "style", "world").equals("world")) LyricWorld.draw(ctx, W, H, player);   // hangs in the world: live like the markers
+                if (isOn("minimap")) { long m0 = Cost.start(); minimap("minimap", player); Cost.end("minimap", m0); }   // turns with you every frame: never cached
             } else if (hudOn) modules(player);
             if (hudOn) try { profileTick(player); } catch (Throwable ignored) {}
             if (botInv) try { botInventory(player); } catch (Throwable t) { botInv = false; System.out.println("[Orbit] bot inventory off: " + t); }
@@ -1238,6 +1243,14 @@ public final class Hud {
         String g = Math.abs(gap) < 0.25f ? "Even" : (gap > 0 ? "+" : "") + String.format("%.1f", gap) + " \u2764";
         text(g, w - 5 - tw(g), 24, gap >= 0 ? 0x7FD6A0 : 0xF0A070, sh);
         end();
+    }
+
+    // Minimap: placed like any module; Minimap draws the map, its marks and the coordinates in the module's space.
+    private static void minimap(String id, Object player) throws Exception {
+        if (Minimap.off()) { if (editing) placeholder(id, "Minimap", 60, 60); return; }
+        float[] sz = Minimap.box(), p = place(id, sz[0], sz[1]);
+        begin(p);
+        try { Minimap.draw(ctx, player, p[2]); } finally { end(); }
     }
 
     // Compass: a strip of headings that slides as you turn.
