@@ -52,11 +52,12 @@ public final class Cloth {
             // pinned at the top of the back; a chestplate (armor = 1 px out) pushes the cape and the body wall out with it
             float out = armored ? PX : 0, y0 = sneak ? 0.16f : 0f, z0 = (sneak ? 0.2f : 0f) + 2 * PX + out;
             final float[] sim = step(fId.getInt(state), pitch + (sneak ? 0.45f : 0), roll, move, age, y0, z0, z0 - 0.25f * PX);
-            Object cloth = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> draw(entry, vc, lightUv, sim, false)));
+            final float[] nrm = normalsOf(fId.getInt(state));
+            Object cloth = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> draw(entry, vc, lightUv, sim, nrm, false)));
             submitCustom.invoke(queue, matrices, solid.invoke(null, id), cloth);
             Object glow = glow(id);
             if (glow != NONE) {
-                Object shine = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> draw(entry, vc, 0xF000F0, sim, true)));
+                Object shine = Proxy.newProxyInstance(cl, new Class<?>[] { customIface }, handler((entry, vc) -> draw(entry, vc, 0xF000F0, sim, nrm, true)));
                 submitCustom.invoke(queue, matrices, glow, shine);
             }
             return true;
@@ -73,7 +74,7 @@ public final class Cloth {
     // back. Gravity pulls it along the angle Minecraft says the cape should hang at (that angle already swings up as you
     // run, jump or fall) and sideways with strafing, so it keeps vanilla's feel while folding, lagging and rippling like
     // cloth. It can't pass into the body (or the chestplate). Steps run at a fixed 240 Hz and the pose is interpolated.
-    static final int GW = 4, GH = 12, NX = GW + 1, NY = GH + 1, N = NX * NY;
+    static final int GW = 3, GH = 9, NX = GW + 1, NY = GH + 1, N = NX * NY;
     private static final float PX = 1 / 16f, HALF = 5 * PX, SX = 2 * HALF / GW, SY = 16 * PX / GH, STEP = 1 / 240f;
     private static final int[] LINKS;   // pairs of particle indices
     private static final float[] REST;
@@ -96,7 +97,7 @@ public final class Cloth {
         }
     }
     /** x/y/z = now, px/py/pz = one step ago (Verlet), acc = time not yet stepped, last = clock. */
-    private static final class Sim { final float[] x = new float[N], y = new float[N], z = new float[N], px = new float[N], py = new float[N], pz = new float[N]; float acc; long last; float y0, z0; }
+    private static final class Sim { final float[] x = new float[N], y = new float[N], z = new float[N], px = new float[N], py = new float[N], pz = new float[N], pose = new float[N * 3], nrm = new float[N * 3]; float acc; long last; float y0, z0; }
     private static final Map<Integer, Sim> sims = new ConcurrentHashMap<>();
 
     /** Steps this player's cloth and returns its pose (x, y, z per particle; model space: y down, +z behind). */
@@ -152,19 +153,21 @@ public final class Cloth {
                 }
             }
         }
-        float[] o2 = new float[N * 3];   // interpolate between the last two steps for smooth high-FPS motion
+        float[] o2 = s.pose;   // interpolate between the last two steps for smooth high-FPS motion (reused: no garbage per frame)
         float a = Math.min(1, s.acc / STEP);
         for (int p = 0; p < N; p++) {
             o2[3 * p] = s.px[p] + (s.x[p] - s.px[p]) * a;
             o2[3 * p + 1] = s.py[p] + (s.y[p] - s.py[p]) * a;
             o2[3 * p + 2] = s.pz[p] + (s.z[p] - s.pz[p]) * a;
         }
+        normals(o2, s.nrm);
         return o2;
     }
+    /** The sim's normals, for the pose step() just returned (filled in the same call). */
+    private static float[] normalsOf(int id) { Sim s = sims.get(id); return s == null ? null : s.nrm; }
 
-    private static void draw(Object e, Object vc, int lightUv, float[] q, boolean glowPass) throws Exception {
+    private static void normals(float[] q, float[] n) {
         // per-particle normals from the neighbours (outer face points back, +z, when hanging straight)
-        float[] n = new float[N * 3];
         for (int i = 0; i < NY; i++) for (int j = 0; j < NX; j++) {
             int l = i * NX + Math.max(0, j - 1), r = i * NX + Math.min(GW, j + 1), u = Math.max(0, i - 1) * NX + j, d = Math.min(GH, i + 1) * NX + j;
             float ax = q[3 * r] - q[3 * l], ay = q[3 * r + 1] - q[3 * l + 1], az = q[3 * r + 2] - q[3 * l + 2];
@@ -172,9 +175,12 @@ public final class Cloth {
             float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
             float len = (float) Math.sqrt(cx * cx + cy * cy + cz * cz);
             int p = i * NX + j;
-            if (len < 1e-7f) { n[3 * p + 2] = 1; continue; }
+            if (len < 1e-7f) { n[3 * p] = 0; n[3 * p + 1] = 0; n[3 * p + 2] = 1; continue; }
             n[3 * p] = cx / len; n[3 * p + 1] = cy / len; n[3 * p + 2] = cz / len;
         }
+    }
+
+    private static void draw(Object e, Object vc, int lightUv, float[] q, float[] n, boolean glowPass) throws Exception {
         float th = glowPass ? 0.56f * PX : 0.5f * PX;   // the glow floats a hair above the face (same depth flickered)
         for (int i = 0; i < GH; i++) for (int j = 0; j < GW; j++) {
             int a = i * NX + j, b = a + 1, c = a + NX + 1, d = a + NX;

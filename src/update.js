@@ -12,6 +12,16 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { cmpVer } = require('./game');
 
+// Every update must carry an Ed25519 signature (latest.json "sig", base64) over "version\nsha256" from the owner's update key
+// (~/.orbit-owner/update-signing-key.pem; scripts/release.ps1 signs). Unsigned or mis-signed updates are refused, so a
+// changed feed, a hijacked release or a swapped app.zip can't run code here. Same key and message as native/src/update.rs.
+const UPDATE_PUB = crypto.createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from('r3IEu3ob4OeSpqTeHYjpPGqCbRSaopiTvOkwZkKP7Ig=', 'base64')]), format: 'der', type: 'spki' });
+function signedOk(latest) {
+  try {
+    return /^[0-9a-f]{64}$/.test(latest.sha256) && typeof latest.sig === 'string'
+      && crypto.verify(null, Buffer.from(`${latest.version}\n${latest.sha256}`), UPDATE_PUB, Buffer.from(latest.sig, 'base64'));
+  } catch { return false; }
+}
 const FEED = process.env.ORBIT_UPDATE_FEED || 'https://github.com/nxtltxkiller/orbit-releases/releases/latest/download/latest.json';
 const APP = app.getAppPath();            // ...\resources\app
 const NEW = APP + '.new', OLD = APP + '.old';
@@ -61,6 +71,7 @@ async function check(say, manual) {
   fs.rmSync(OLD, { recursive: true, force: true });
   const { latest, zipUrl, headers } = await fetchRelease(readKey());
   if (cmpVer(latest.version, app.getVersion()) <= 0) { if (manual) say(`Orbit ${app.getVersion()} is the newest.`); return; }
+  if (!signedOk(latest)) throw new Error(`Orbit ${latest.version} is not signed by the Orbit owner: not installed.`);
   if (readVersion(NEW) === latest.version) return say(`Orbit ${latest.version} is ready: it installs when you close Orbit.`);
   if (manual) say(`Downloading Orbit ${latest.version}...`);
 
@@ -96,4 +107,4 @@ function apply() {
   } catch {}
 }
 
-module.exports = { check, apply, setKey, hasKey: () => !!readKey(), keyedOk };
+module.exports = { check, apply, setKey, hasKey: () => !!readKey(), keyedOk, signedOk };

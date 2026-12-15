@@ -22,7 +22,10 @@ $zip = Join-Path $dist 'app.zip'
 & "$env:SystemRoot\System32\tar.exe" -a -cf $zip -C $st *   # Windows' bsdtar, not Git's GNU tar
 if ($LASTEXITCODE -ne 0) { throw "zip failed ($LASTEXITCODE)" }
 $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-$json = [ordered]@{ version = $ver; url = "https://github.com/$repo/releases/download/v$ver/app.zip"; sha256 = $sha } | ConvertTo-Json
+# Ed25519 signature over "version`nsha256" with the owner's update key: installed Orbits refuse unsigned updates (src/update.js)
+$sig = & node -e "const c=require('crypto'),f=require('fs'),p=require('path'),o=require('os');process.stdout.write(c.sign(null,Buffer.from(process.argv[1]+'\n'+process.argv[2]),c.createPrivateKey(f.readFileSync(p.join(o.homedir(),'.orbit-owner','update-signing-key.pem')))).toString('base64'))" $ver $sha
+if ($LASTEXITCODE -ne 0 -or -not $sig) { throw "signing failed (needs ~/.orbit-owner/update-signing-key.pem)" }
+$json = [ordered]@{ version = $ver; url = "https://github.com/$repo/releases/download/v$ver/app.zip"; sha256 = $sha; sig = $sig } | ConvertTo-Json
 [IO.File]::WriteAllText("$dist\latest.json", $json, (New-Object Text.UTF8Encoding $false))
 '{0} app.zip {1:N1} MB sha256 {2}' -f $ver, ((Get-Item $zip).Length / 1MB), $sha
 
