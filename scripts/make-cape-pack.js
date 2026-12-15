@@ -6,7 +6,7 @@
 // Run: node scripts/make-cape-pack.js
 const fs = require('fs');
 const path = require('path');
-const { CAPES: HD, renderFace, draw, hex, mixc, lerp, clamp, smooth, fbm, hash, rng, distLine } = require('./make-hd-capes');
+const { serpentOver, renderFace, draw, hex, mixc, lerp, clamp, smooth, fbm, hash, rng, distLine } = require('./make-hd-capes');
 
 // Bright colourways: dark base, mid, bright accent, near-white highlight. Blacks are deep, whites are white.
 // Sleek colourways: muted, premium tones (no neon). dark base, mid, accent, light highlight.
@@ -104,73 +104,16 @@ const moon = (p, u, v, cx, cy, R, cream = isWarm(p) ? 0.85 : 0.45) => {
   return rim ? mixc(c, [255, 252, 244], 0.6) : mixc(c, dark, clamp((Math.sqrt(d2) - 0.9) * 8) * 0.4);   // bright lit limb, shaded far limb
 };
 
-// The Blades: Orbit's hand-made Serpent Blade (make-hd-capes.js) in each colourway. The same glossy black snake
-// sliding round a steel sword (12-frame loop, tongue flicking), on a dark backdrop with a glow in the palette colour,
-// gems and eyes in the accent colour. Rendered at 2x the other pack capes so the detail holds.
+// The Blades: the Serpent Blade render (scripts/models/serpent_blade.py, real steel, a real snake) on a dark studio
+// backdrop in the colourway: the gem and grip wrap take the palette, the snake's hue shifts toward it a little.
 const mulc = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
 function serpentBlade(p, u, v, f) {
-  const S = HD.serpent;
-  let c = bg(p, u, v, 1, f);
-  c = mixc(c, p[1], Math.exp(-Math.pow((u - 5) / 1.4, 2)) * smooth(15.5, 11, v) * smooth(1.5, 4, v) * (0.35 + 0.1 * Math.sin(f * T2)));   // glow behind the blade
-  const bwAt = vv => (0.82 - (vv - 3.4) * 0.012) * (1 - smooth(12.2, 14.9, vv));   // a broad blade, tapering to a long point
-  if (Math.abs(u - 0.3 - 5) < bwAt(v - 0.25) + 0.02 && v - 0.25 > 3.4 && v - 0.25 < 14.9) c = mulc(c, 0.55);   // drop shadow
-  const steel = lit => mixc(hex('#2C3037'), hex('#F2F5FA'), clamp(lit));
-  const mono = Math.abs(p[2][0] - p[2][2]) < 24 && Math.abs(p[2][0] - p[2][1]) < 24;   // the black & white colourway: silver fittings
-  const gold = lit => mono ? mixc(hex('#3A3D44'), hex('#FFFFFF'), clamp(lit)) : mixc(G[0], mixc(G[2], G[3], 0.4), clamp(lit));
-  const bw = bwAt(v);
-  let drew = null;
-  if (v > 3.4 && v < 14.9 && Math.abs(u - 5) < bw) {
-    const x = (u - 5) / Math.max(0.01, bw);
-    drew = steel(0.8 - x * 0.5 - Math.abs(x) * 0.1);                           // two lit/shaded faces
-    if (Math.abs(x) > 0.62 && Math.abs(x) <= 0.9) drew = steel(x < 0 ? 0.98 : 0.38);   // the bevelled cutting edges
-    if (Math.abs(x) > 0.9) drew = mixc(hex('#1E2025'), p[2], 0.3);              // a dark rim catching the glow
-    if (Math.abs(x) < 0.2 && v > 4 && v < 12.4) {                               // the fuller: a dark channel with glowing runes
-      drew = mixc(hex('#15171B'), p[1], 0.25);
-      const rv = (v - 4) * 2.1, cell = Math.floor(rv), fy = rv - cell, fx = x / 0.27, h = hash(cell, 3, 41);
-      const rune = (h < 0.33 ? Math.abs(fx) < 0.22 : h < 0.66 ? Math.abs(fx - (fy - 0.5)) < 0.22 : Math.abs(fy - 0.5) < 0.12 || Math.abs(fx) < 0.18) && fy > 0.15 && fy < 0.85;
-      const pulse = 0.35 + 0.65 * Math.exp(-Math.pow(((v - 4) / 8.4) - f, 2) * 12);   // energy running down the runes
-      if (rune) drew = mixc(mixc(p[2], p[3], 0.45 + 0.45 * pulse), [255, 255, 255], 0.2 * pulse);
-      else drew = mixc(drew, p[2], 0.25 * pulse);
-    }
-    const shine = Math.exp(-Math.pow(((v - 3.4) / 11.5) - f, 2) * 60);          // a glint running down the blade each loop
-    if (x < -0.25 && x > -0.9) drew = mixc(drew, [255, 255, 255], shine * 0.75);
-  }
-  // the winged crossguard: gold, sweeping up at the tips, with a gem in its boss
-  const gx = (u - 5) / 3.2, gyc = 3.15 - 0.55 * gx * gx * gx * gx - 0.15 * gx * gx, gth = 0.34 * (1 - 0.55 * Math.abs(gx));
-  if (Math.abs(gx) < 1 && Math.abs(v - gyc) < gth) drew = gold(0.85 - (v - gyc + gth) / (2 * gth) * 0.75 + 0.1 * Math.cos(gx * 9));
-  if (Math.abs(gx) < 1 && Math.abs(Math.abs(v - gyc) - gth) < 0.05) drew = mono ? hex('#16171B') : mixc(G[0], [20, 14, 4], 0.5);   // its engraved outline
-  if (Math.hypot(u - 5, v - 3.15) < 0.62) drew = gold(0.9 - Math.hypot(u - 4.8, v - 2.95) * 0.9);         // the boss
-  if (Math.hypot(u - 5, v - 3.15) < 0.4) { const g = Math.hypot(u - 4.88, v - 3.03); drew = mixc(mixc(p[1], p[0], 0.2), p[3], clamp(1 - g * 2.6)); if (g < 0.09) drew = [255, 255, 255]; }   // the gem
-  // grip: dark leather wrap with gold rings, a gold claw pommel holding a gem
-  if (v > 0.95 && v < 2.75 && Math.abs(u - 5) < 0.3) {
-    drew = ((v * 6 + (u - 5) * 3) % 1 < 0.5) ? (mono ? hex('#101012') : hex('#2A1C14')) : (mono ? hex('#3A3A40') : hex('#5A3A26'));
-    if ([1.25, 1.85, 2.45].some(ry => Math.abs(v - ry) < 0.08)) drew = gold(0.9 - Math.abs(u - 4.9) * 1.5);
-  }
-  if (v > 0.25 && v < 1.0 && Math.abs(u - 5) < 0.62 - (1 - v) * 0.4 && Math.abs(u - 5) > 0.2) drew = gold(0.8 - (v - 0.25));   // claws
-  if (Math.hypot(u - 5, v - 0.62) < 0.34) { const g = Math.hypot(u - 4.9, v - 0.52); drew = mixc(mixc(p[1], p[0], 0.2), p[3], clamp(1 - g * 3)); if (g < 0.07) drew = [255, 255, 255]; }
-  const sn = S.snake(v, f);
-  let snakeC = null, front = false;
-  if (sn) {
-    const d = Math.abs(u - sn.x) / Math.sqrt(1 + sn.slope * sn.slope);
-    if (d < sn.th) {
-      const across = d / sn.th, shade = 0.55 + 0.45 * sn.z;
-      snakeC = mixc(hex('#0C0C10'), hex('#4A4C58'), clamp(shade * (1 - across * 0.7)));   // glossy black
-      snakeC = mulc(snakeC, Math.sin(v * 22 + Math.sign(u - sn.x) * across * 6) > 0.55 ? 0.82 : 1);
-      if (across < 0.22 && sn.z > 0) snakeC = mixc(snakeC, mixc(hex('#E8ECF8'), p[3], 0.4), 0.45);   // highlight down the scales
-      if (across > 0.7 && across <= 0.88) snakeC = mixc(snakeC, p[2], 0.55);   // rim light in the palette colour
-      if (across > 0.88) snakeC = hex('#050507');
-      front = sn.z > 0;
-    }
-  }
-  const hx = (u - 6.0) / 0.62, hy = (v - 4.05) / 0.36;
-  if (hx * hx + hy * hy < 1 || (u > 5.1 && u < 6 && Math.abs(v - 4.25) < 0.22)) { snakeC = mixc(hex('#101014'), hex('#5A5C68'), clamp(0.6 - hy * 0.3)); front = true; }
-  if (Math.hypot(u - 6.05, v - 3.95) < 0.12) snakeC = mixc(p[2], p[3], 0.3);   // eye in the accent colour
-  const flick = [0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 1, 0][Math.floor(f * 12) % 12];
-  if (flick && u > 6.55 && u < 7.35 && Math.abs(v - 4.12 - (u > 7.0 ? (u - 7.0) * (Math.floor(u * 9) % 2 ? 0.5 : -0.5) : 0)) < 0.045) { snakeC = hex('#E0303A'); front = true; }
-  if (snakeC && !front) c = snakeC;
-  if (drew) c = drew;
-  if (snakeC && front) c = snakeC;
-  return c;
+  const grey = Math.max(...p[2]) - Math.min(...p[2]) < 24;   // graphite: charcoal backdrop, a steel-blue gem as its one accent
+  const base = grey ? [30, 30, 34] : mixc(p[0], p[1], 0.32), pool = grey ? [64, 64, 70] : mixc(p[1], p[2][0] > p[2][2] * 1.6 && p[2][1] > p[2][0] * 0.7 ? hex('#6A4A2A') : p[2], 0.12)   /* gold: bronze, not olive */;
+  const rad = clamp(1 - Math.hypot((u - 4.6) / 5.5, (v - 4.5) / 8.5));   // the light pool sits behind the hilt and falls off
+  let c = mixc(base, pool, rad * rad);
+  c = mulc(c, (0.97 + 0.06 * fbm(u * 2.2, v * 2.2, 33)) * (1 - 0.15 * Math.exp(-Math.pow((u - 5) / 1.2, 2))));   // a touch darker right behind the blade
+  return serpentOver(c, u, v, f, { gem: grey ? hex('#5C7C9C') : mixc(p[2], p[3], 0.15), grip: mixc(p[1], p[2], 0.45), skin: mixc(p[1], p[2], 0.6), skinK: 0.5 });
 }
 
 // Centurion (100 h of playtime): a black-and-gold pocket-watch face, roman ticks, hands sweeping round, gears turning
@@ -512,10 +455,8 @@ const MOTIFS = {
     let c = mixc(bg(this.p, u, v, 1, f), metal, Math.max(shape(ring, 0.3), inTooth));
     return mixc(c, p[1], shape(Math.abs(sdCircle(u, v, 5, 8, 0.6)), 0.25) * teeth * 0.6); }, glow: () => 0 },
   // ---------------- PvP
-  // The Blade: a proper sword like Serpent Blade (ridge, bevels, guard, wrapped grip, pommel) in coloured metal,
-  // runes pulsing up it, an energy serpent coiling round it (behind and in front of the blade), embers rising.
-  swords: { cat: 'pvp', name: 'Blade', hd: true, art(p, u, v, f = 0) { return serpentBlade(p, u, v, f); },
-    glow: (p, u, v) => (Math.hypot(u - 6.05, v - 3.95) < 0.14 || Math.hypot(u - 5, v - 3.15) < 0.4 || Math.hypot(u - 5, v - 0.62) < 0.34 ? 1 : 0) },
+  // The Blade: the real Serpent Blade (a Blender render) in each colourway.
+  swords: { cat: 'pvp', name: 'Blade', hd: true, raw: true, art(p, u, v, f = 0) { return serpentBlade(p, u, v, f); }, glow: () => 0 },
   centurion: { cat: 'reward', name: 'Centurion', hd: true, art(p, u, v, f = 0) { return centurion(p, u, v, f); }, glow: (p, u, v, c) => (c[0] > 200 && c[2] < 120 ? 0.6 : 0) },
   ceo: { cat: 'staff', name: 'CEO', hd: true, art(p, u, v, f = 0) { return ceo(p, u, v, f); }, glow: (p, u, v, c) => (c[0] > 200 && c[1] > 150 && c[2] < 130 ? 0.8 : 0) },
   planet: { cat: 'style', name: 'Orbit Planet', hd: true, art(p, u, v, f = 0) { return orbitPlanet(p, u, v, f); }, glow: (p, u, v, c) => clamp((c[0] + c[1] + c[2]) / 765 - 0.8) },
@@ -933,7 +874,7 @@ gears: ['gold', 'shadow', 'ocean', 'crimson', 'emerald'],
 // shared with scripts/make-legacy-capes.js (requiring this file draws nothing)
 module.exports = { PALETTES, P, bg, moon, shape, sdCircle, rot, T2, loopOff, G, mulc, sdRBox, isWarm, orbitPlanet, moonWolf, tide };
 if (require.main === module) {
-const out = path.join(__dirname, '..', 'assets', 'capes');
+const out = process.env.CAPE_OUT || path.join(__dirname, '..', 'assets', 'capes');   // CAPE_OUT=dir: a dry run elsewhere
 const FRAMES = 8;   // a seamless loop, 8 frames at 6x (384x192)
 const ids = [];
 const NAMES = {"web": "Spider Web", "chains": "Chains", "spider": "Spider", "beartrap": "Bear Trap", "skull": "Skull", "crystal": "End Crystal", "pearl": "Ender Pearl", "totem": "Totem", "shield": "Shield", "bricks": "Bricks", "blueprint": "Blueprint", "hammer": "Hammer", "xp": "XP Orbs", "jackpot": "Jackpot", "dice": "High Roller", "cards": "Ace of Spades", "chips": "Casino Chips", "cash": "Money Rain", "centurion": "Centurion", "planet": "Orbit Planet", "phoenix": "Phoenix", "oni": "Oni", "wolfmoon": "Moon Wolf", "reaper": "Reaper", "tide": "Tide", "ceo": "CEO", "ruin": "Ruin", "carbon": "Carbon", "coderain": "Code Rain", "glitchking": "Glitch King", "toriimoon": "Torii Moon", "kintsugi": "Kintsugi", "celestial": "Celestial", "kitty": "Cloud Kitty", "gears": "Gears", "emeralds": "Emeralds", "ores": "Ore Vein", "pickaxe": "Pickaxe", "galaxy": "Galaxy", "camo": "Camo", "waves": "Waves", "flames": "Inferno", "hex": "Hex Grid", "circuit": "Circuit", "aurora": "Aurora", "swords": "Blade"};
@@ -943,7 +884,7 @@ const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(',')) : null;
 for (const [motif, m] of Object.entries(MOTIFS)) for (const pal of (WAYS[motif] || [])) {   // no colourways = retired (Phoenix)
   if (ONLY && !ONLY.has(motif)) continue;
   const p = P(pal), id = `pack-${motif}-${pal}`;
-  const cape = { inner: PALETTES[pal][0], trim: CLEAN ? ['#202026', '#0A0A0D'] : [PALETTES[pal][2], PALETTES[pal][0]], shadow: PALETTES[pal][0], p,
+  const cape = { raw: m.raw, inner: PALETTES[pal][0], trim: CLEAN ? ['#202026', '#0A0A0D'] : [PALETTES[pal][2], PALETTES[pal][0]], shadow: PALETTES[pal][0], p,
     art(u, v, f) {
       const c = m.art.call({ p }, p, u, v, f);
       // a premium light sweep crossing the cape once per loop

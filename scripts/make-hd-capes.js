@@ -290,67 +290,14 @@ const CAPES = {
     },
   },
   serpent: {
-    // A steel sword with a snake coiling down it (after his reference): the coils slide around the blade, passing
-    // behind and in front of it, the head stays up by the guard and flicks its tongue. Light paper background.
-    frames: 12, inner: '#D8D4CA', trim: ['#3A3A40', '#1A1A1E'], shadow: '#2A2830',
-    snake(v, f) {   // centre x and depth (>0 in front of the blade) of the snake at height v
-      const top = 4.1, bottom = 14.4;
-      if (v < top || v > bottom) return null;
-      const k = (v - top) / (bottom - top), ph = v * 1.35 - f * 6.283;
-      const amp = 1.25 * (1 - 0.35 * k);
-      const neck = smooth(top + 1.3, top, v);   // the body flows into the head, which rests on the guard at x 5.6
-      const x = 5 + Math.sin(ph) * amp * (1 - neck) + 0.6 * neck;
-      const th = (0.42 * (1 - 0.75 * k) + 0.06) * smooth(bottom, bottom - 1.2, v);   // the tail tapers to a point
-      return { x, z: neck > 0.5 ? 1 : Math.cos(ph), slope: Math.cos(ph) * amp * 1.35 * (1 - neck), th, k };
-    },
-    glow(u, v, f) { return Math.hypot(u - 6.05, v - 3.95) < 0.12 ? 1 : 0; },   // the snake's eye
+    // A real longsword with a snake coiled round it: modelled and rendered in Blender (scripts/models/serpent_blade.py,
+    // 12 frames: light sweeping down the steel, coils breathing, a tongue flick) on light warm paper.
+    frames: 12, inner: '#D8D4CA', trim: ['#3A3A40', '#1A1A1E'], shadow: '#2A2830', raw: true,
+    glow: () => 0,
     art(u, v, f) {
-      // paper: warm off-white with a soft vignette and grain
-      let c = mixc(hex('#FBFAF6'), hex('#E6E2D8'), clamp(Math.hypot(u - 5, v - 8) / 9));
-      c = mul(c, 0.97 + 0.04 * fbm(u * 3, v * 3, 81));
-      // drop shadow of the sword on the paper
-      const sx = u - 0.25, sy = v - 0.2;
-      if (Math.abs(sx - 5) < 0.3 * (1 - smooth(13.2, 14.8, sy)) + 0.02 && sy > 3 && sy < 14.8) c = mul(c, 0.86);
-      const steel = (x, lit) => mixc(hex('#3E4248'), hex('#E8ECF2'), clamp(lit));
-      // blade: a ridge down the middle, bevelled edges, tapering to the tip
-      const bw = 0.32 * (1 - smooth(12.6, 14.8, v));
-      let drew = null;
-      if (v > 3.2 && v < 14.8 && Math.abs(u - 5) < bw) {
-        const x = (u - 5) / Math.max(0.01, bw);
-        drew = steel(x, 0.75 - x * 0.45 - Math.abs(x) * 0.15);
-        if (Math.abs(x) < 0.07) drew = hex('#9AA0A8');
-        if (Math.abs(x) > 0.86) drew = hex('#2A2C30');
-      }
-      // crossguard, grip (wrapped), pommel
-      if (v > 2.85 && v < 3.25 && Math.abs(u - 5) < 2.3 - Math.abs(v - 3.05) * 1.5) drew = steel(0, 0.85 - (v - 2.85) * 1.6);
-      if (Math.abs(u - 5) < 2.4 && Math.abs(u - 5) > 2.05 && v > 2.9 && v < 3.4) drew = hex('#5A5E66');   // guard tips
-      if (v > 1.15 && v < 2.85 && Math.abs(u - 5) < 0.24) drew = ((v * 6 + (u - 5) * 3) % 1 < 0.5) ? hex('#3A2A1E') : hex('#6A4A30');
-      if (Math.hypot(u - 5, v - 0.85) < 0.36) drew = steel(0, 0.9 - Math.hypot(u - 4.85, v - 0.7) * 1.4);
-      // the snake: draw the part behind the blade first, then the blade, then the part in front
-      const sn = this.snake(v, f);
-      let snakeC = null, front = false;
-      if (sn) {
-        const d = Math.abs(u - sn.x) / Math.sqrt(1 + sn.slope * sn.slope);
-        if (d < sn.th) {
-          const across = d / sn.th, shade = 0.55 + 0.45 * sn.z;
-          snakeC = mixc(hex('#0C0C10'), hex('#4A4C58'), clamp(shade * (1 - across * 0.7)));   // glossy black
-          const scale = (Math.sin(v * 22 + Math.sign(u - sn.x) * across * 6) > 0.55) ? 0.82 : 1;
-          snakeC = mul(snakeC, scale);
-          if (across < 0.22 && sn.z > 0) snakeC = mixc(snakeC, hex('#E8ECF8'), 0.45);   // a bright highlight down the scales
-          if (across > 0.88) snakeC = hex('#050507');
-          front = sn.z > 0;
-        }
-      }
-      // head, resting on the guard, facing right; the tongue flicks on some frames
-      const hx = (u - 6.0) / 0.62, hy = (v - 4.05) / 0.36;
-      if (hx * hx + hy * hy < 1 || (u > 5.1 && u < 6 && Math.abs(v - 4.25) < 0.22)) { snakeC = mixc(hex('#101014'), hex('#5A5C68'), clamp(0.6 - hy * 0.3)); front = true; }
-      if (Math.hypot(u - 6.05, v - 3.95) < 0.12) snakeC = hex('#FF3A2A');
-      const flick = [0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 1, 0][Math.floor(f * 12)];
-      if (flick && u > 6.55 && u < 7.35 && Math.abs(v - 4.12 - (u > 7.0 ? (u - 7.0) * (Math.floor(u * 9) % 2 ? 0.5 : -0.5) : 0)) < 0.045) { snakeC = hex('#E0303A'); front = true; }
-      if (snakeC && !front) c = snakeC;
-      if (drew) c = drew;
-      if (snakeC && front) c = snakeC;
-      return c;
+      let c = mixc(hex('#F6F3EC'), hex('#D9D3C6'), clamp(Math.hypot(u - 5, v - 7.5) / 8));
+      c = mul(c, 0.99 + 0.015 * fbm(u * 3, v * 3, 81));
+      return serpentOver(c, u, v, f, null);
     },
   },
   sakura: {
@@ -421,6 +368,36 @@ const CAPES = {
 };
 
 // ------------------------------------------------------------------ cape layout + finish
+// The Serpent Blade render (scripts/models/serpent_blade.py): per frame zlib( 320x512 RGBA, then 320x512 RGB tint mask:
+// R gem, G grip wrap, B snake skin ), 32 px per cape unit. serpentOver lays it over a background colour, bilinear, the
+// shadow included; tint (a 4-colour palette) recolours the gem and the grip and shifts the snake's hue a little.
+let SERPENT = null;
+const SW = 320, SH = 512;
+function serpentFrame(f) {
+  SERPENT = SERPENT || Array.from({ length: 12 }, (_, i) => require('zlib').inflateSync(fs.readFileSync(path.join(__dirname, 'models', 'serpent_cape', `f${i}.bin`))));
+  return SERPENT[Math.floor(((f % 1) + 1) % 1 * 12 + 1e-6) % 12];
+}
+function serpentOver(bgc, u, v, f, tint) {
+  const fr = serpentFrame(f), x = u * 32 - 0.5, y = v * 32 - 0.5, x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  const acc = [0, 0, 0, 0, 0, 0, 0];   // premultiplied rgb, alpha, mask rgb
+  for (const [dx, dy, w] of [[0, 0, (1 - fx) * (1 - fy)], [1, 0, fx * (1 - fy)], [0, 1, (1 - fx) * fy], [1, 1, fx * fy]]) {
+    const px = Math.min(SW - 1, Math.max(0, x0 + dx)), py = Math.min(SH - 1, Math.max(0, y0 + dy)), i = (py * SW + px) * 4, m = SW * SH * 4 + (py * SW + px) * 3;
+    const a = fr[i + 3] / 255 * w;
+    acc[0] += fr[i] * a; acc[1] += fr[i + 1] * a; acc[2] += fr[i + 2] * a; acc[3] += a;
+    acc[4] += fr[m] * w; acc[5] += fr[m + 1] * w; acc[6] += fr[m + 2] * w;
+  }
+  if (acc[3] < 1e-4) return bgc;
+  let c = [acc[0] / acc[3], acc[1] / acc[3], acc[2] / acc[3]];
+  if (tint) {
+    const [gem, grip, skin] = [acc[4] / 255, acc[5] / 255, acc[6] / 255].map(k => clamp(k));
+    const val = Math.max(...c) / 255, l = lum(c) / 255;
+    const ramp = (t, a, b, d) => t < 0.5 ? mixc(a, b, t * 2) : mixc(b, d, (t - 0.5) * 2);
+    if (gem > 0) c = mixc(c, ramp(clamp(val * 1.15), [4, 4, 6], tint.gem, mixc(tint.gem, [255, 255, 255], 0.75)), gem);
+    if (grip > 0) c = mixc(c, ramp(clamp(val * 1.5), [6, 5, 5], tint.grip, mixc(tint.grip, [255, 255, 255], 0.5)), grip * 0.85);
+    if (skin > 0) { const h = tint.skin, hl = Math.max(1, lum(h)); c = mixc(c, mul(h, l * 255 / hl), skin * tint.skinK * (1 - smooth(0.12, 0.45, l))); }   // highlights stay white
+  }
+  return mixc(bgc, c, acc[3]);
+}
 function finish(c, u, v) {
   // Fabric weave, a soft diagonal sheen and edge vignette: reads as cloth with depth in-game.
   const weave = ((Math.floor(u * 24) + Math.floor(v * 24)) % 2 ? 0.985 : 1.015) * (0.96 + 0.08 * hash(Math.floor(u * 48), Math.floor(v * 48), 99));
@@ -485,7 +462,7 @@ function renderFace(cape, S, f) {
   }
   // Premium grade: shadows lift into a deep indigo instead of pure black, colours get richer, a gentle S-curve.
   const lift = hexToLift(cape.shadow || '#0B0A12');
-  for (let i = 0; i < base.length; i += 3) {
+  if (!cape.raw) for (let i = 0; i < base.length; i += 3) {
     let r = base[i] / 255, g = base[i + 1] / 255, b = base[i + 2] / 255;
     const L = 0.3 * r + 0.59 * g + 0.11 * b, sat = 1.38;
     r = L + (r - L) * sat; g = L + (g - L) * sat; b = L + (b - L) * sat;
@@ -538,4 +515,4 @@ for (const [id, cape] of Object.entries(CAPES)) {
   console.log('drew', id, cape.frames ? `(${cape.frames} frames)` : '');
 }
 }
-module.exports = { CAPES, FRAMES: Object.fromEntries(Object.entries(CAPES).map(([k, c]) => [k, c.frames])), renderFace, draw, hex, mixc, lerp, clamp, smooth, fbm, vnoise, hash, rng, distLine, bolt };
+module.exports = { serpentOver, CAPES, FRAMES: Object.fromEntries(Object.entries(CAPES).map(([k, c]) => [k, c.frames])), renderFace, draw, hex, mixc, lerp, clamp, smooth, fbm, vnoise, hash, rng, distLine, bolt };
