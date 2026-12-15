@@ -34,3 +34,5 @@ pack-xmas-wreath 12 Wreath
 pack-xmas-village 12 Snowy Village
 pack-xmas-northstar 12 Christmas Star
 pack-xmas-newyear 12 New Year
+pack-sixseven-shadow 12 Steel 67
+pack-sixseven-gold 12 Gold 67

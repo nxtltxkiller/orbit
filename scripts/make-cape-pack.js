@@ -417,6 +417,39 @@ function tide(p, u, v, f) {
 
 // Motifs: art(p, u, v) on the 10x16 face (u right, v down) -> rgb, and glow(p, u, v) -> 0..1 (what shines).
 const MOTIFS = {
+  // 67: the "six seven" meme as a clean poster: brushed-steel 6 and 7 that bob up and down in turn, like hands
+  // weighing (the meme's gesture), each with a soft shadow on the cloth and a light glint crossing the steel.
+  sixseven: { cat: 'style', name: '67', hd: true, art(p, u, v, f = 0) {
+    let c = bg(p, u, v, 1, f);
+    c = mixc(c, mixc(p[0], [0, 0, 0], 0.5), clamp((v - 11) / 6) * 0.5);   // darker toward the hem
+    const bob = Math.sin(f * T2) * 0.55;
+    const six = (x, y) => {   // a 6: curved stem into a closed bowl
+      const stem = distLine(x, y, [[3.95, 4.95], [3.2, 4.55], [2.45, 4.8], [1.95, 5.8], [1.75, 7.4], [1.8, 9.4]]);
+      const bowl = Math.abs(Math.hypot(x - 2.85, y - 9.55) - 1.1);
+      return Math.min(stem, bowl);
+    };
+    const seven = (x, y) => distLine(x, y, [[5.75, 4.9], [8.2, 4.9], [7.85, 5.7], [6.55, 11.0]]);
+    const W = 0.56;   // bold strokes: a poster, readable at game size
+    const steel = (y, top, glint) => {
+      const t = clamp((y - top) / 6.4);
+      let k = mixc(mixc(p[3], [255, 255, 255], 0.35), mixc(p[2], p[1], 0.35), t);   // light at the top, deeper below
+      return mixc(k, [255, 255, 255], glint * 0.7);
+    };
+    const draw = (sd, dy, phase) => {
+      const ds = sd(u - 0.16, v - dy - 0.24);   // shadow, offset down-right
+      c = mixc(c, mixc(p[0], [0, 0, 0], 0.7), clamp(1 - (ds - W) / 0.55) * 0.55);
+      const d = sd(u, v - dy);
+      if (d < W + 0.06) {
+        const band = (u * 0.7 + (v - dy) * 0.5) - ((f + phase) % 1 * 18 - 4);
+        const glint = Math.exp(-band * band * 1.6);
+        let k = steel(v - dy, 4.6, glint);
+        if (d > W - 0.09) k = mixc(k, mixc(p[0], [0, 0, 0], 0.4), 0.55);   // a crisp dark edge so it reads at game size
+        c = mixc(c, k, clamp((W + 0.06 - d) / 0.1));
+      }
+    };
+    draw(six, bob, 0);
+    draw(seven, -bob, 0.5);
+    return c; }, glow: () => 0 },
   // ---------------- trapper
   web: { cat: 'trapper', art(p, u, v, f = 0) {
     const cx = 5, cy = 2.2, a = Math.atan2(v - cy, u - cx), r = Math.hypot(u - cx, v - cy);
@@ -869,6 +902,7 @@ gears: ['gold', 'shadow', 'ocean', 'crimson', 'emerald'],
   glitchking: ['shadow', 'crimson', 'royal', 'ocean', 'toxic'], toriimoon: ['crimson', 'ocean', 'royal', 'rose', 'gold'],
   kintsugi: ['gold', 'ice', 'rose', 'emerald', 'royal'], celestial: ['ocean', 'royal', 'crimson', 'emerald', 'shadow'],
   kitty: ['rose', 'ocean', 'sunset', 'royal', 'emerald'],
+  sixseven: ['shadow', 'gold'],
 };
 
 // shared with scripts/make-legacy-capes.js (requiring this file draws nothing)
@@ -877,7 +911,7 @@ if (require.main === module) {
 const out = process.env.CAPE_OUT || path.join(__dirname, '..', 'assets', 'capes');   // CAPE_OUT=dir: a dry run elsewhere
 const FRAMES = 8;   // a seamless loop, 8 frames at 6x (384x192)
 const ids = [];
-const NAMES = {"web": "Spider Web", "chains": "Chains", "spider": "Spider", "beartrap": "Bear Trap", "skull": "Skull", "crystal": "End Crystal", "pearl": "Ender Pearl", "totem": "Totem", "shield": "Shield", "bricks": "Bricks", "blueprint": "Blueprint", "hammer": "Hammer", "xp": "XP Orbs", "jackpot": "Jackpot", "dice": "High Roller", "cards": "Ace of Spades", "chips": "Casino Chips", "cash": "Money Rain", "centurion": "Centurion", "planet": "Orbit Planet", "phoenix": "Phoenix", "oni": "Oni", "wolfmoon": "Moon Wolf", "reaper": "Reaper", "tide": "Tide", "ceo": "CEO", "ruin": "Ruin", "carbon": "Carbon", "coderain": "Code Rain", "glitchking": "Glitch King", "toriimoon": "Torii Moon", "kintsugi": "Kintsugi", "celestial": "Celestial", "kitty": "Cloud Kitty", "gears": "Gears", "emeralds": "Emeralds", "ores": "Ore Vein", "pickaxe": "Pickaxe", "galaxy": "Galaxy", "camo": "Camo", "waves": "Waves", "flames": "Inferno", "hex": "Hex Grid", "circuit": "Circuit", "aurora": "Aurora", "swords": "Blade"};
+const NAMES = {"web": "Spider Web", "chains": "Chains", "spider": "Spider", "beartrap": "Bear Trap", "skull": "Skull", "crystal": "End Crystal", "pearl": "Ender Pearl", "totem": "Totem", "shield": "Shield", "bricks": "Bricks", "blueprint": "Blueprint", "hammer": "Hammer", "xp": "XP Orbs", "jackpot": "Jackpot", "dice": "High Roller", "cards": "Ace of Spades", "chips": "Casino Chips", "cash": "Money Rain", "centurion": "Centurion", "planet": "Orbit Planet", "phoenix": "Phoenix", "oni": "Oni", "wolfmoon": "Moon Wolf", "reaper": "Reaper", "tide": "Tide", "ceo": "CEO", "ruin": "Ruin", "carbon": "Carbon", "coderain": "Code Rain", "glitchking": "Glitch King", "toriimoon": "Torii Moon", "kintsugi": "Kintsugi", "celestial": "Celestial", "kitty": "Cloud Kitty", "gears": "Gears", "emeralds": "Emeralds", "ores": "Ore Vein", "pickaxe": "Pickaxe", "galaxy": "Galaxy", "camo": "Camo", "waves": "Waves", "flames": "Inferno", "hex": "Hex Grid", "circuit": "Circuit", "aurora": "Aurora", "swords": "Blade", "sixseven": "67"};
 const cap = w => w[0].toUpperCase() + w.slice(1);
 // ONLY=swords,toriimoon,... limits the run (and pack.txt) to those motifs: the rest are left out of the pack.
 const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(',')) : null;
