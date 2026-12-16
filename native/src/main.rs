@@ -402,6 +402,7 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
 impl App {
     fn new(cc: &eframe::CreationContext) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
+        cc.egui_ctx.set_zoom_factor(0.9);   // a size smaller everywhere (the user found the native UI too big)
         let mut fonts = egui::FontDefinitions::default();
         fonts.font_data.insert("poppins".into(), Arc::new(egui::FontData::from_static(include_bytes!("../../ui/fonts/Poppins-SemiBold.ttf"))));
         fonts.families.insert(FontFamily::Name("display".into()), vec!["poppins".into(), "Ubuntu-Light".into()]);
@@ -665,48 +666,72 @@ impl eframe::App for App {
 
         self.paint_background(ui, full, t);
 
-        // ---- nav bar
-        let nav = Rect::from_min_size(full.min, vec2(full.width(), 58.0));
-        let drag = ui.interact(nav, ui.scope_id().with("drag"), Sense::click_and_drag());
+        // ---- title strip (drag + window buttons) and the side bar: logo, every page, the account tile at the bottom
+        const SIDE: f32 = 188.0;
+        let strip = Rect::from_min_max(pos2(full.left() + SIDE, full.top()), pos2(full.right(), full.top() + 40.0));
+        let drag = ui.interact(strip, ui.scope_id().with("drag"), Sense::click_and_drag());
         if drag.drag_started() { ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag); }
         if drag.double_clicked() { let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false)); ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!m)); }
-        ui.scope_builder(egui::UiBuilder::new().max_rect(nav.shrink2(vec2(18.0, 0.0))).layout(Layout::left_to_right(Align::Center)), |ui| {
-            ui.add(egui::Image::from_bytes("bytes://logo.png", LOGO).fit_to_exact_size(vec2(26.0, 26.0)));
-            ui.label(RichText::new("O R B I T").font(display(14.0)).color(TEXT));
-            ui.add_space(26.0);
-            for page in Page::MAIN {
-                if nav_tab(ui, page.label(), self.page == page) { self.go(page, &ctx); }
+        ui.scope_builder(egui::UiBuilder::new().max_rect(strip.shrink2(vec2(12.0, 0.0))).layout(Layout::right_to_left(Align::Center)), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for close in [true, false] {
+                let (b, resp) = ui.allocate_exact_size(vec2(32.0, 28.0), Sense::click());
+                if resp.hovered() { ui.painter().rect_filled(b, CornerRadius::same(8), Color32::from_white_alpha(14)); }
+                let (c, st) = (b.center(), Stroke::new(1.3, if resp.hovered() { TEXT } else { MUTED }));
+                if close { ui.painter().line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], st); ui.painter().line_segment([c + vec2(5.0, -5.0), c + vec2(-5.0, 5.0)], st); }
+                else { ui.painter().line_segment([c + vec2(-5.0, 0.0), c + vec2(5.0, 0.0)], st); }
+                if resp.clicked() { ctx.send_viewport_cmd(if close { egui::ViewportCommand::Close } else { egui::ViewportCommand::Minimized(true) }); }
             }
-            let in_more = Page::MORE.contains(&self.page);
-            let more = nav_more(ui, in_more || self.more_menu);
-            if more { self.more_menu = !self.more_menu; self.account_menu = false; }
-            self.more_anchor = ui.min_rect().right();
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for close in [true, false] {
-                    let (b, resp) = ui.allocate_exact_size(vec2(34.0, 30.0), Sense::click());
-                    if resp.hovered() { ui.painter().rect_filled(b, CornerRadius::same(8), Color32::from_white_alpha(14)); }
-                    let (c, st) = (b.center(), Stroke::new(1.3, if resp.hovered() { TEXT } else { MUTED }));
-                    if close { ui.painter().line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], st); ui.painter().line_segment([c + vec2(5.0, -5.0), c + vec2(-5.0, 5.0)], st); }
-                    else { ui.painter().line_segment([c + vec2(-5.0, 0.0), c + vec2(5.0, 0.0)], st); }
-                    if resp.clicked() { ctx.send_viewport_cmd(if close { egui::ViewportCommand::Close } else { egui::ViewportCommand::Minimized(true) }); }
-                }
-                ui.add_space(8.0);
-                let (r, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-                ui.painter().circle_filled(r.center(), 16.0, Color32::from_white_alpha(20));
-                if let Some((_, face, _, _)) = &self.skin_tex {
-                    ui.painter().image(face.id(), Rect::from_center_size(r.center(), vec2(20.0, 20.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                }
-                if resp.hovered() { ui.painter().circle_stroke(r.center(), 16.0, Stroke::new(1.0, Color32::from_white_alpha(80))); }
-                if resp.clicked() { self.account_menu = !self.account_menu; self.more_menu = false; }
-                ui.add_space(4.0);
-                pages::party_dock(self, ui);
-            });
+            ui.add_space(6.0);
+            pages::party_dock(self, ui);
         });
-        if self.winter { self.paint_lights(ui, full, t); }
+        let side = Rect::from_min_max(full.min, pos2(full.left() + SIDE, full.bottom()));
+        ui.painter().rect_filled(side, CornerRadius::ZERO, Color32::from_black_alpha(110));
+        ui.painter().line_segment([side.right_top(), side.right_bottom()], Stroke::new(1.0, Color32::from_white_alpha(14)));
+        let side_drag = ui.interact(Rect::from_min_size(side.min, vec2(SIDE, 52.0)), ui.scope_id().with("sdrag"), Sense::click_and_drag());
+        if side_drag.drag_started() { ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag); }
+        let mut go = None;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(side.shrink2(vec2(10.0, 12.0))).layout(Layout::top_down(Align::Min)), |ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                ui.add(egui::Image::from_bytes("bytes://logo.png", LOGO).fit_to_exact_size(vec2(22.0, 22.0)));
+                ui.label(RichText::new("O R B I T").font(display(13.0)).color(TEXT));
+            });
+            ui.add_space(14.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let pages: Vec<Page> = Page::MAIN.into_iter().chain(Page::MORE.into_iter().filter(|p| *p != Page::Admin || self.owner_pc)).collect();
+            for (i, page) in pages.into_iter().enumerate() {
+                if i == Page::MAIN.len() { ui.add_space(6.0); let y = ui.cursor().top(); ui.painter().line_segment([pos2(side.left() + 18.0, y), pos2(side.right() - 18.0, y)], Stroke::new(1.0, Color32::from_white_alpha(12))); ui.add_space(6.0); }
+                let sel = self.page == page;
+                let (r, resp) = ui.allocate_exact_size(vec2(SIDE - 20.0, 30.0), Sense::click());
+                let h = ui.ctx().animate_bool_with_time(resp.id, sel || resp.hovered(), 0.12);
+                ui.painter().rect_filled(r, CornerRadius::same(8), Color32::from_white_alpha((h * if sel { 20.0 } else { 9.0 }) as u8));
+                if sel { ui.painter().rect_filled(Rect::from_min_size(pos2(r.left(), r.center().y - 7.0), vec2(2.5, 14.0)), CornerRadius::same(2), TEXT); }
+                ui.painter().text(r.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, page.label(), FontId::proportional(13.0), if sel { TEXT } else { MUTED });
+                if resp.clicked() { go = Some(page); }
+            }
+        });
+        if let Some(p) = go { self.go(p, &ctx); self.account_menu = false; }
+        // account tile: your skin's face and name; click to switch or add accounts
+        {
+            let tile = Rect::from_min_max(pos2(side.left() + 10.0, side.bottom() - 58.0), pos2(side.right() - 10.0, side.bottom() - 10.0));
+            let resp = ui.interact(tile, ui.scope_id().with("acct-tile"), Sense::click());
+            let h = ctx.animate_bool_with_time(resp.id, resp.hovered() || self.account_menu, 0.12);
+            ui.painter().rect_filled(tile, CornerRadius::same(12), Color32::from_white_alpha((8.0 + h * 10.0) as u8));
+            let face = Rect::from_min_size(tile.left_top() + vec2(8.0, 8.0), vec2(32.0, 32.0));
+            ui.painter().rect_filled(face, CornerRadius::same(7), Color32::from_white_alpha(20));
+            if let Some((_, f, _, _)) = &self.skin_tex {
+                ui.painter().image(f.id(), face.shrink(3.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            let name = self.account().and_then(|a| a["profile"]["name"].as_str().map(str::to_string)).unwrap_or_else(|| "Sign in".into());
+            ui.painter().text(pos2(face.right() + 10.0, tile.center().y - 7.0), Align2::LEFT_CENTER, &name, FontId::proportional(13.0), TEXT);
+            ui.painter().text(pos2(face.right() + 10.0, tile.center().y + 8.0), Align2::LEFT_CENTER, "Switch account", FontId::proportional(11.0), MUTED);
+            if resp.clicked() { self.account_menu = !self.account_menu; self.more_menu = false; }
+        }
+        if self.winter { self.paint_lights(ui, Rect::from_min_max(pos2(full.left() + SIDE, full.top()), full.max), t); }
 
         // ---- page
-        let content = Rect::from_min_max(pos2(full.left() + 28.0, full.top() + 84.0), pos2(full.right() - 28.0, full.bottom() - 20.0));
+        let content = Rect::from_min_max(pos2(full.left() + 188.0 + 22.0, full.top() + 44.0), pos2(full.right() - 22.0, full.bottom() - 16.0));
         // page change: fade + rise in over ~0.3 s (web page-fx), skipped with Reduce motion
         let k = (self.page_at.elapsed().as_secs_f32() / 0.3).min(1.0);
         let e = if self.motion() { 1.0 - (1.0 - k).powi(3) } else { 1.0 };
@@ -876,7 +901,7 @@ impl App {
             faces.push(tex);
         }
         let shown_cur = if demo { list.first().map(|a| a["profile"]["id"].as_str().unwrap_or("").to_string()).unwrap_or_default() } else { cur_id.clone() };
-        egui::Area::new(egui::Id::unique("acct")).fixed_pos(pos2(full.right() - 318.0, full.top() + 62.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("acct")).pivot(Align2::LEFT_BOTTOM).fixed_pos(pos2(full.left() + 196.0, full.bottom() - 10.0)).order(egui::Order::Foreground).show(ctx, |ui| {
             egui::Frame::new().fill(Color32::from_rgba_unmultiplied(17, 19, 24, 250)).shadow(egui::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(110) }).stroke(Stroke::new(1.0, Color32::from_white_alpha(22))).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(8)).show(ui, |ui| {
                 ui.set_width(270.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
