@@ -230,6 +230,22 @@ fn provides_or_is(m: &ModEntry, d: &str) -> bool { m.info.id == d || m.info.prov
 /// Enables/disables jars for the chosen renderer (renames *.jar <-> *.jar.disabled) and returns the list.
 /// overrides = { "vulkan:modid": false, ... } from settings.json.
 /// write=false only computes the list (safe while the game holds the jars open).
+/// Sodium Extra's fog hooks cost 5% of the render thread even with its fog settings off: not loaded until they are used (see instance.js).
+fn quiet_fog(instance: &Path) {
+    let dir = instance.join("config");
+    let Some(o) = fs::read_to_string(dir.join("sodium-extra-options.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return };
+    let f = &o["render_settings"]["fog_settings"];
+    let a = &f["atmospheric"];
+    let used = f["advanced"] == true || f["multi_dimension_fog_control"] == true || f["protected_gameplay"]["enabled_when_allowed"] == true
+        || a["distance_chunks"].as_f64().unwrap_or(0.0) != 0.0 || a["start_percent"].as_f64().unwrap_or(100.0) != 100.0
+        || a["cloud_fog_percent"].as_f64().unwrap_or(100.0) != 100.0 || a["shape_mode"].as_str().unwrap_or("VANILLA") != "VANILLA";
+    let file = dir.join("sodium-extra.properties");
+    let was = fs::read_to_string(&file).unwrap_or_default();
+    let mut now: String = was.lines().filter(|l| *l != "mixin.fog=false").collect::<Vec<_>>().join("\n").trim_end().to_string() + "\n";
+    if !used { now.push_str("mixin.fog=false\n"); }
+    if now != was { let _ = fs::write(&file, now); }
+}
+
 pub fn apply_renderer(mods_dir: &Path, instance: &Path, renderer: &str, overrides: &Map<String, Value>, write: bool) -> Vec<ModEntry> {
     let mut list: Vec<ModEntry> = Vec::new();
     let Ok(rd) = fs::read_dir(mods_dir) else { return list };
@@ -241,6 +257,7 @@ pub fn apply_renderer(mods_dir: &Path, instance: &Path, renderer: &str, override
             let _ = fs::write(&g, serde_json::to_string_pretty(&j).unwrap());
         }
     } }
+    if write { quiet_fog(instance); }
     let shaders_on = fs::read_to_string(instance.join("config").join("iris.properties"))
         .map(|t| t.lines().any(|l| l.split('=').next().is_some_and(|k| k.trim() == "enableShaders") && l.split('=').nth(1).is_some_and(|v| v.trim().starts_with("true"))))
         .unwrap_or(false);

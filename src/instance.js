@@ -139,6 +139,16 @@ function applyRenderer(renderer, overrides = {}) {
     const g = path.join(P.INSTANCE, 'config', 'gnetum.json'), j = JSON.parse(fs.readFileSync(g, 'utf8'));
     if (j.map && ((j.map._unknown_ || {}).enabled || {}).value !== 'ON') { j.map._unknown_ = { enabled: { value: 'ON' } }; fs.writeFileSync(g, JSON.stringify(j, null, 2)); }
   } catch {}
+  // Sodium Extra's fog hooks run a ThreadLocal lookup per chunk section, every frame, even with its fog settings off
+  // (2026-12-20: 5% of the render thread; without them 1% low 445 -> 485 turning on the spot). Off until they are used.
+  try {
+    const opts = path.join(P.INSTANCE, 'config', 'sodium-extra-options.json'), file = path.join(P.INSTANCE, 'config', 'sodium-extra.properties');
+    const fog = (JSON.parse(fs.readFileSync(opts, 'utf8')).render_settings || {}).fog_settings || {}, at = fog.atmospheric || {};
+    const used = !!(fog.advanced || fog.multi_dimension_fog_control || (fog.protected_gameplay || {}).enabled_when_allowed || at.distance_chunks || (at.start_percent ?? 100) !== 100 || (at.cloud_fog_percent ?? 100) !== 100 || (at.shape_mode || 'VANILLA') !== 'VANILLA');
+    const was = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '', rest = was.split(/\r?\n/).filter(l => !/^mixin\.fog=false$/.test(l)).join('\n').replace(/\n*$/, '\n');
+    const now = used ? rest : rest + 'mixin.fog=false\n';
+    if (now !== was) fs.writeFileSync(file, now);
+  } catch {}
   // Iris with shaders off still wraps the whole world render: bench 2026-12-05 (redstone world) +9% avg, +11% p10 FPS
   // without it. So Iris only loads while a shader pack is switched on (or the player turned it on in Mods).
   let shadersOn = false;
