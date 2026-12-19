@@ -38,6 +38,7 @@ final class Bench {
         togOn = !togOn;
         for (String k : TOGGLE) {
             if (k.equals("hitboxes")) { if (Fx.hitboxes() != togOn) Fx.toggleHitboxes(); continue; }   // F3+B (starts as the player left it)
+            if (k.equals("f1")) { try { Object o = Hud.client().getClass().getField("field_1690").get(Hud.client()); o.getClass().getField("field_1842").setBoolean(o, !togOn); } catch (ReflectiveOperationException e) { System.out.println("[Orbit] bench f1: " + e); } continue; }   // everything 2D and the hand: the most any HUD work could win
             int d = k.indexOf('.'); Hud.put(k.substring(0, d), k.substring(d + 1), togOn);
         }
         return " | toggle " + was;

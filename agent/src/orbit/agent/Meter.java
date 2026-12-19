@@ -44,6 +44,9 @@ public final class Meter {
 
     private Meter() {}
 
+    private static final boolean SPIKES = Boolean.getBoolean("orbit.bench.spikes");   // test only: every frame over 5 ms, with when and where
+    private static long gcs() { long n = 0; for (var g : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) n += g.getCollectionCount(); return n; }
+
     public static void frame() {
         if (!frameHooked) {
             frameHooked = true; render = Thread.currentThread();
@@ -101,6 +104,7 @@ public final class Meter {
         if (frameStartNs != 0) {
             double frameMs = (now - frameStartNs) / 1e6;
             String at = where(frameSamples);
+            if (SPIKES && frameMs > 5) System.out.println(String.format("[Orbit] spike %.1f ms at %d%s gc %d", frameMs, now / 1_000_000L % 1_000_000, at, gcs()));
             boolean limiter = at.contains("glfwWaitEventsTimeout") || at.contains("limitDisplayFPS");
             if (!limiter) minuteFrame(now, frameMs); else Exp.drop();   // tabbed-out / menu-capped frames would fake a bad 1% low
             if (frameMs >= 50 && avgFrameMs > 0 && avgFrameMs < 20 && !limiter) {
