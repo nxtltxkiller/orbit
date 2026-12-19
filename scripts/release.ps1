@@ -16,7 +16,7 @@ foreach ($d in 'src', 'ui', 'assets', 'ai') {
   robocopy "$root\$d" "$st\$d" /MIR /XF dev-mock.js *.pyc /XD dev-tex __pycache__ /NFL /NDL /NJH /NJS /NP | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "robocopy $d failed ($LASTEXITCODE)" }
 }
-Copy-Item "$root\agent\stutter-agent.jar" "$st\agent\"
+Copy-Item "$root\agent\stutter-agent.jar", "$root\agent\pocket-phone.jar" "$st\agent\"
 
 $zip = Join-Path $dist 'app.zip'
 & "$env:SystemRoot\System32\tar.exe" -a -cf $zip -C $st *   # Windows' bsdtar, not Git's GNU tar

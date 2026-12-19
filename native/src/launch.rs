@@ -295,6 +295,8 @@ pub fn build_launch_for(p: &Paths, acc: &Account, s: &Value, server: &str, bot: 
         jvm.push(format!("-javaagent:{}", agent.display()));
         jvm.push(format!("-Dfabric.systemLibraries={}", agent.display()));
         if s["stutterMeter"] == false { jvm.push("-Dorbit.meter=off".into()); }
+        let phone = agent.with_file_name("pocket-phone.jar"); // loaded from here, so only Orbit has it; off until switched on in Right Shift
+        if phone.exists() { jvm.push(format!("-Dfabric.addMods={}", phone.display())); }
     }
     if let Some(tier) = s["hw"]["tier"].as_str() { jvm.push(format!("-Dorbit.hw.tier={tier}")); jvm.push(format!("-Dorbit.hw.threads={}", s["hw"]["threads"].as_u64().unwrap_or(0))); }
     jvm.extend(split_args(s["extraJvmArgs"].as_str().unwrap_or("")));

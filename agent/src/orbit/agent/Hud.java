@@ -37,8 +37,8 @@ public final class Hud {
     private static final Path FILE = Path.of("config", "orbit", "hud.properties");
     private static long stamp = Long.MIN_VALUE, nextCheck;
     static Properties cfg = new Properties();
-    static final String[] IDS = {"keystrokes", "cps", "fps", "ping", "coords", "armor", "totems", "day", "speed", "clock", "effects", "ring", "opparmor", "jr", "hittype", "waypoints", "server", "biome", "memory", "session", "rotation", "compass", "entities", "players", "target", "combo", "reach", "pots", "gapples", "pearls", "arrows", "crystals", "webs", "xp", "kd", "streak", "srhud", "kit", "lowhp", "lowarmor", "zoom", "sprint", "fullbright", "motionblur", "hunger", "cost", "net", "wind", "anchors", "glow", "obby", "timers", "frametime", "music", "fightcard", "deathrecap", "loadout", "cart", "topbar", "vitals", "perfgraph", "potions", "resources", "invgrid", "position", "stopwatch", "packs", "tracker", "pvpinfo", "waila", "cooldowns", "bedwars", "lyrics", "minimap"};
-    static final String[] NAMES = {"Keystrokes", "CPS", "FPS", "Ping", "Coordinates", "Armor Status", "Totem Counter", "Day Counter", "Speed", "Clock", "Potion Effects", "Swing Ring", "Opponent Armor", "Jump Resets", "Hit Type", "Waypoints", "Server", "Biome", "Memory", "Session Time", "Rotation", "Compass", "Entities", "Players Online", "Target HUD", "Combo", "Reach", "Potions", "Golden Apples", "Pearls", "Arrows", "Crystals", "Cobwebs", "XP Bottles", "Session K/D", "Win Streak", "SR & Tier", "Kit", "Low HP Warning", "Armor Warning", "Zoom (C)", "Toggle Sprint", "Fullbright", "Motion Blur", "Hunger", "Orbit Cost", "Connection", "Wind Charges", "Respawn Anchors", "Glowstone", "Obsidian", "Combat Timers", "Frame Time", "Music & Lyrics", "Fight Card", "Death Recap", "Loadout Check", "Ride HUD", "Info Bar", "Vitals", "FPS Graph", "Potion Panel", "Resources", "Inventory Grid", "Position", "Stopwatch", "Pack Display", "Item Tracker", "PvP Info", "WAILA", "Cooldowns", "Bed Wars", "Lyrics", "Minimap"};
+    static final String[] IDS = {"keystrokes", "cps", "fps", "ping", "coords", "armor", "totems", "day", "speed", "clock", "effects", "ring", "opparmor", "jr", "hittype", "waypoints", "server", "biome", "memory", "session", "rotation", "compass", "entities", "players", "target", "combo", "reach", "pots", "gapples", "pearls", "arrows", "crystals", "webs", "xp", "kd", "streak", "srhud", "kit", "lowhp", "lowarmor", "zoom", "sprint", "fullbright", "motionblur", "hunger", "cost", "net", "wind", "anchors", "glow", "obby", "timers", "frametime", "music", "fightcard", "deathrecap", "loadout", "cart", "topbar", "vitals", "perfgraph", "potions", "resources", "invgrid", "position", "stopwatch", "packs", "tracker", "pvpinfo", "waila", "cooldowns", "bedwars", "lyrics", "minimap", "mend"};
+    static final String[] NAMES = {"Keystrokes", "CPS", "FPS", "Ping", "Coordinates", "Armor Status", "Totem Counter", "Day Counter", "Speed", "Clock", "Potion Effects", "Swing Ring", "Opponent Armor", "Jump Resets", "Hit Type", "Waypoints", "Server", "Biome", "Memory", "Session Time", "Rotation", "Compass", "Entities", "Players Online", "Target HUD", "Combo", "Reach", "Potions", "Golden Apples", "Pearls", "Arrows", "Crystals", "Cobwebs", "XP Bottles", "Session K/D", "Win Streak", "SR & Tier", "Kit", "Low HP Warning", "Armor Warning", "Zoom (C)", "Toggle Sprint", "Fullbright", "Motion Blur", "Hunger", "Orbit Cost", "Connection", "Wind Charges", "Respawn Anchors", "Glowstone", "Obsidian", "Combat Timers", "Frame Time", "Music & Lyrics", "Fight Card", "Death Recap", "Loadout Check", "Ride HUD", "Info Bar", "Vitals", "FPS Graph", "Potion Panel", "Resources", "Inventory Grid", "Position", "Stopwatch", "Pack Display", "Item Tracker", "PvP Info", "WAILA", "Cooldowns", "Bed Wars", "Lyrics", "Minimap", "Perfect Mend"};
     static { if (NAMES.length != IDS.length) System.out.println("[Orbit] HUD error: " + IDS.length + " ids but " + NAMES.length + " names"); }
     // Which panel tab each module is listed under (Right Shift): PvP ones, everything else is HUD.
     static final String[] DESC = {
@@ -75,11 +75,12 @@ public final class Hud {
         "The block or mob you look at: its name, mod, and health.",
         "Items on cooldown (pearls, wind charges, shields...) with the seconds left.",
         "Hypixel Bed Wars: every team's bed and players, and the next upgrade.", "The song's words in time, big and movable (needs the Orbit launcher open).",
-        "A map around you: waypoints, structures, nearby players. Comma opens the full map, which remembers where you have been."
+        "A map around you: waypoints, structures, nearby players. Comma opens the full map, which remembers where you have been.",
+        "XP bottles each armour piece still needs so they all break together, last and at once."
     };
     static String desc(String id) { for (int i = 0; i < IDS.length; i++) if (IDS[i].equals(id)) return i < DESC.length ? DESC[i] : ""; return ""; }
     static final java.util.Set<String> PVP = java.util.Set.of("armor", "totems", "ring", "opparmor", "jr", "hittype", "target", "combo", "reach", "pots", "gapples",
-            "pearls", "arrows", "crystals", "webs", "xp", "kd", "streak", "srhud", "kit", "lowhp", "lowarmor", "zoom", "sprint", "hunger", "wind", "anchors", "glow", "obby", "timers", "fightcard", "deathrecap", "loadout", "cart", "pvpinfo", "cooldowns");
+            "pearls", "arrows", "crystals", "webs", "xp", "kd", "streak", "srhud", "kit", "lowhp", "lowarmor", "zoom", "sprint", "hunger", "wind", "anchors", "glow", "obby", "timers", "fightcard", "deathrecap", "loadout", "cart", "pvpinfo", "cooldowns", "mend");
     // Where new modules start (anchor, x, y) so they don't all pile up in the top-left corner.
     private static final java.util.Map<String, String[]> DEF = java.util.Map.ofEntries(
             java.util.Map.entry("server", new String[] { "topRight", "-4", "60" }), java.util.Map.entry("sprint", new String[] { "topLeft", "4", "118" }), java.util.Map.entry("fullbright", new String[] { "topLeft", "4", "132" }), java.util.Map.entry("motionblur", new String[] { "topLeft", "4", "174" }), java.util.Map.entry("hunger", new String[] { "topLeft", "4", "146" }), java.util.Map.entry("biome", new String[] { "topRight", "-4", "74" }),
@@ -107,7 +108,7 @@ public final class Hud {
             java.util.Map.entry("stopwatch", new String[] { "bottomRight", "-4", "-40" }), java.util.Map.entry("lyrics", new String[] { "bottomCenter", "0", "-62" }), java.util.Map.entry("packs", new String[] { "bottomRight", "-4", "-4" }),
             java.util.Map.entry("tracker", new String[] { "middleLeft", "4", "-60" }), java.util.Map.entry("pvpinfo", new String[] { "middleCenter", "-95", "-30" }),
             java.util.Map.entry("waila", new String[] { "topCenter", "0", "20" }), java.util.Map.entry("cooldowns", new String[] { "middleCenter", "0", "40" }),
-            java.util.Map.entry("bedwars", new String[] { "middleLeft", "4", "-20" }), java.util.Map.entry("minimap", new String[] { "topRight", "-4", "4" }));
+            java.util.Map.entry("bedwars", new String[] { "middleLeft", "4", "-20" }), java.util.Map.entry("minimap", new String[] { "topRight", "-4", "4" }), java.util.Map.entry("mend", new String[] { "middleCenter", "112", "48" }));
 
     /** Each drawn module's box this frame: {left, top, width, height, scale} in GUI pixels (for the editor). */
     static final Map<String, float[]> boxes = new LinkedHashMap<>();
@@ -241,7 +242,7 @@ public final class Hud {
     // parsed colours, same lifetime as fmemo: a colour key was a substring + parseLong per module per frame
     private static final java.util.HashMap<String, java.util.HashMap<String, int[]>> imemo = new java.util.HashMap<>();
     private static final boolean IMEMO = !"off".equals(System.getProperty("orbit.hud.memo"));
-    private static int argb(String id, String k, int d) {
+    static int argb(String id, String k, int d) {
         if (IMEMO && onRender() && memoVersion == version && memoCfg == cfg) {
             java.util.HashMap<String, int[]> m = imemo.get(id);
             if (m == null) imemo.put(id, m = new java.util.HashMap<>());
@@ -261,13 +262,15 @@ public final class Hud {
 
     // ------------------------------------------------------------------ reflection
     private static boolean ready, failed;
-    private static Object client, options, head, chest, legs, feet, totem, totemStack;
+    static Object head, chest, legs, feet;
+    private static Object client, options, totem, totemStack;
     private static Field fPlayer, fText, fWorld, vx, vz;
     private static Field[] keys;
     private static Object[] keyObj; private static Object keyOpts; private static java.lang.invoke.MethodHandle hPressed;
-    private static Method getFps, getNet, fill, drawText, drawItem, getMatrices, scaledW, scaledH, width,
-            isPressed, keyText, getString, getX, getY, getZ, getYaw, equipped, mainHand, inventory, invSize, invGet,
-            isEmpty, damage, maxDamage, damageable, count, isOf, uuid, entry, latency, timeOfDay, button,
+    static Method drawItem, equipped, isEmpty, damage, maxDamage, damageable;
+    private static Method getFps, getNet, fill, drawText, getMatrices, scaledW, scaledH, width,
+            isPressed, keyText, getString, getX, getY, getZ, getYaw, mainHand, inventory, invSize, invGet,
+            count, isOf, uuid, entry, latency, timeOfDay, button,
             effectsOf, effType, effAmp, effDur, effInf, regValue, effName, effColor;
     private static Method push, pop, translate, scale;
 
@@ -336,7 +339,8 @@ public final class Hud {
     }
 
     // ------------------------------------------------------------------ drawing
-    private static Object ctx, tr, mat;
+    static Object ctx;
+    private static Object tr, mat;
     private static int W, H;
 
     // ------------------------------------------------------------------ cached HUD (Gnetum)
@@ -400,6 +404,7 @@ public final class Hud {
                     case "keystrokes" -> keystrokes(id);
                     case "armor" -> armor(id, player);
                     case "totems" -> totems(id, player);
+                    case "mend" -> Mend.draw(id, player);
                     case "effects" -> effects(id, player);
                     case "ring" -> ring(id, player);
                     case "opparmor" -> oppArmor(id, player);
@@ -636,7 +641,7 @@ public final class Hud {
     }
 
     /** Places a w x h box (unscaled) by its anchor, offset and scale; returns {left, top, scale}. */
-    private static float[] place(String id, float w, float h) {
+    static float[] place(String id, float w, float h) {
         float sc = Math.max(0.25f, f(id, "scale", 1f));
         String[] d = DEF.get(id);
         String a = s(id, "anchor", d != null ? d[0] : "topLeft");
@@ -699,10 +704,10 @@ public final class Hud {
         hTranslate = mh(translate, void.class, Object.class, float.class, float.class); hScale = mh(scale, void.class, Object.class, float.class, float.class);
     }
     private static RuntimeException wrap(Throwable t) { return t instanceof RuntimeException r ? r : new RuntimeException(t); }
-    private static void begin(float[] p) {
+    static void begin(float[] p) {
         try { hPush.invokeExact(mat); hTranslate.invokeExact(mat, p[0], p[1]); hScale.invokeExact(mat, p[2], p[2]); } catch (Throwable t) { throw wrap(t); }
     }
-    private static void end() { try { hPop.invokeExact(mat); } catch (Throwable t) { throw wrap(t); } }
+    static void end() { try { hPop.invokeExact(mat); } catch (Throwable t) { throw wrap(t); } }
     static Object ctxNow() { return ctx; }
     private static java.lang.invoke.MethodHandle hRotate;
     /** push; move to x,y; turn by rot radians; squash x by sx */
@@ -724,7 +729,7 @@ public final class Hud {
      * says otherwise; keys 2px apart keep separate outlines), and a faint glass line along the top.
      * The launcher's editor draws the same pixels (hud-editor.js panel()).
      */
-    private static void panel(String id, int x1, int y1, int x2, int y2, int bg, int defOutline) throws Exception {
+    static void panel(String id, int x1, int y1, int x2, int y2, int bg, int defOutline) throws Exception {
         int ol = argb(id, "outline", defOutline);
         if ((bg & 0xFFFFFF) == 0 && (bg >>> 24) != 0) bg = (Math.max(0x86, bg >>> 24) << 24) | 0x0D0F13;   // plain black -> Orbit slate glass
         boolean fillOn = (bg >>> 24) != 0, lineOn = (ol >>> 24) != 0;
@@ -1378,6 +1383,12 @@ public final class Hud {
     // 41 slots through reflection every frame (~4 us per module, bench 2026-12-06).
     private static final class Snap { final java.util.LinkedHashMap<String, Integer> n = new java.util.LinkedHashMap<>(); final java.util.HashMap<String, Object> first = new java.util.HashMap<>(); }
     private static volatile Snap snap; private static long snapAt; private static Object snapOf;
+    /** "minecraft:shield", or "" for an empty stack. */
+    static String itemId(Object st) throws Exception {
+        if ((Boolean) isEmpty.invoke(st)) return "";
+        if (stackItem == null) stackItem = Class.forName("net.minecraft.class_1799", false, client.getClass().getClassLoader()).getMethod("method_7909");
+        return String.valueOf(stackItem.invoke(st));
+    }
     private static Snap snap(Object player) throws Exception {
         long now = System.nanoTime();
         Snap sn = snap;

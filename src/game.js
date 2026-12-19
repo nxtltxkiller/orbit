@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const P = require('./paths');
+const PHONE = path.join(path.dirname(P.AGENT), 'pocket-phone.jar');
 
 const readJson = p => JSON.parse(fs.readFileSync(p, 'utf8'));
 // Mojang's name for this OS in library and argument rules (Orbit runs on Windows and on Submergeble OS).
@@ -272,7 +273,8 @@ function buildLaunch(account, opts) {
     // game classes reach it if the jar is declared a system library. It always loads, because
     // it also keeps world saves off the saves junction; the meter part can be switched off.
     ...(opts.agent !== false && fs.existsSync(P.AGENT) && mc === require('./versions').AGENT_MC   // the agent's hooks are built for one version
-      ? [`-javaagent:${P.AGENT}`, `-Dfabric.systemLibraries=${P.AGENT}`, ...(opts.stutterMeter === false ? ['-Dorbit.meter=off'] : [])]
+      ? [`-javaagent:${P.AGENT}`, `-Dfabric.systemLibraries=${P.AGENT}`, ...(opts.stutterMeter === false ? ['-Dorbit.meter=off'] : []),
+        ...(fs.existsSync(PHONE) ? [`-Dfabric.addMods=${PHONE}`] : [])]   // the Pocket Phone mod: loaded from here, so only Orbit has it; off until switched on in Right Shift
       : []),
     ...(opts.hw && opts.hw.tier ? [`-Dorbit.hw.tier=${opts.hw.tier}`, `-Dorbit.hw.threads=${opts.hw.threads | 0}`] : []),   // cached hardware profile (settings.hw), read by the agent
     ...splitArgs(opts.extraJvmArgs),

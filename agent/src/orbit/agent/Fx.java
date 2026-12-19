@@ -32,6 +32,7 @@ public final class Fx {
         if (flagsVersion == Hud.version) return;   // settings only change with the layout version
         flagsVersion = Hud.version;
         outline = Hud.b("outline", "on", false);
+        System.setProperty("orbit.phone", String.valueOf(Hud.b("phone", "on", Boolean.getBoolean("orbit.test.phone"))));   // the Pocket Phone mod only runs when this says true
         shiny = Hud.b("shinypots", "on", false);
         tabPing = Hud.b("tablist", "ping", false);
         chatTime = Hud.b("chat", "time", false); chatStack = Hud.b("chat", "stack", false); chatCopy = Hud.b("chat", "copy", false);

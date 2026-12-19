@@ -23,7 +23,7 @@ foreach ($d in 'src', 'ui', 'assets', 'ai') {   # assets: fonts, skins, capes, t
   robocopy "$root\$d" "$app\$d" /MIR /XF dev-mock.js /XD dev-tex /NFL /NDL /NJH /NJS /NP | Out-Null   # dev-mock/dev-tex: browser preview only
   if ($LASTEXITCODE -ge 8) { throw "robocopy $d failed ($LASTEXITCODE)" }
 }
-try { Copy-Item "$root\agent\stutter-agent.jar" "$app\agent\" -Force -ErrorAction Stop }
+try { Copy-Item "$root\agent\stutter-agent.jar", "$root\agent\pocket-phone.jar" "$app\agent\" -Force -ErrorAction Stop }
 catch { Write-Warning 'agent jar is in use by a running game; it updates on the next install after the game closes.' }
 
 $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Orbit.lnk'

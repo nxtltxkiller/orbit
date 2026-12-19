@@ -26,7 +26,10 @@ final class Modules {
     private static boolean layerWarned;
     static final int ACC = 0xFFE8EAED;   // soft white: the only accent here (no red in this menu)
     private static final int INK = 0xFF121317;
-    static final String[] CATS = { "All", "PvP", "HUD", "Visual", "Performance", "QoL", "Hypixel" };
+    static final String[] CATS = { "All", "PvP", "HUD", "Visual", "Performance", "QoL", "Hypixel", "Starred" };
+    private static final int STARRED = 7;
+    private static final int[] ORDER = { 0, STARRED, 1, 2, 3, 4, 5, 6 };   // how the sidebar lists them
+    private static int place(int c) { for (int i = 0; i < ORDER.length; i++) if (ORDER[i] == c) return i; return 0; }
     private static final int C_PVP = 1, C_HUD = 2, C_VISUAL = 3, C_PERF = 4, C_QOL = 5, C_HYP = 6;
 
     /** One card. on/toggle: the switch (null = none). value/step: a stepper. gear: settings action. key/bindTo: a key. */
@@ -99,6 +102,10 @@ final class Modules {
         pp.gear = () -> { Hud.save(); Looks.open(Looks.PACKS); }; l.add(pp);
         Card pm = new Card("x:packmaker", "Pack Maker", "Paint any item, or pick a quick look", C_VISUAL);
         pm.gear = () -> { Hud.save(); Looks.open(Looks.PAINT); }; l.add(pm);
+        if (phoneMod()) {
+            Card ph = flag("x:phone", "Pocket Phone", "A phone in your off hand: calls, reels, photos  ·  Z takes it out", C_QOL, "phone", "on", false);
+            ph.gear = Modules::phoneSettings; l.add(ph);
+        }
         // QoL
         Card knife = new Card("x:knife", "Knife inspect", "Inspect and slash with any axe", C_QOL);
         knife.key = keyOf("karambit", Slash.KEY_Y); knife.bindTo = "karambit"; l.add(knife);
@@ -285,17 +292,44 @@ final class Modules {
     static void requestClose() { if (closingAt == 0) { closingAt = System.currentTimeMillis(); Hud.save(); } }
     static boolean closing() { return closingAt != 0; }
 
+    // Starred modules (menu.stars, a comma list of card ids): their own tab, and first in "All"
+    private static java.util.LinkedHashSet<String> stars;
+    private static String starsFrom;
+    private static java.util.Set<String> stars() {
+        String s = Hud.s("menu", "stars", "");
+        if (stars == null || !s.equals(starsFrom)) { starsFrom = s; stars = new java.util.LinkedHashSet<>(); for (String i : s.split(",")) if (!i.isBlank()) stars.add(i); }
+        return stars;
+    }
+    private static void star(Card c) {
+        java.util.LinkedHashSet<String> n = new java.util.LinkedHashSet<>(stars());
+        if (!n.remove(c.id)) n.add(c.id);
+        Hud.put("menu", "stars", String.join(",", n)); Hud.save();
+    }
+
+    private static Class<?> phone;
+    private static boolean phoneLooked;
+    /** The Pocket Phone mod is in this game (Orbit's launcher puts it there). */
+    private static boolean phoneMod() {
+        if (!phoneLooked) { phoneLooked = true; try { phone = Class.forName("pocket.PhoneMod", false, Hud.client().getClass().getClassLoader()); } catch (Throwable ignored) {} }
+        return phone != null;
+    }
+    private static void phoneSettings() {
+        if (!Hud.b("phone", "on", false)) { HudEditor.hostMsg = "Turn the phone on first"; return; }
+        Hud.save(); HudEditor.close();
+        try { phone.getMethod("openSettings").invoke(null); } catch (Throwable t) { System.out.println("[Orbit] phone settings: " + t); }
+    }
+
     private static List<Card> shown() {
         String q = query.trim().toLowerCase();
         List<Card> out = new ArrayList<>();
         for (Card c : cards) {
-            boolean match = q.isEmpty() ? cat == 0 || c.cat == cat : c.name.toLowerCase().contains(q) || c.id.substring(c.id.indexOf(':') + 1).toLowerCase().contains(q) || c.desc.toLowerCase().contains(q) || CATS[c.cat].toLowerCase().contains(q);
+            boolean match = q.isEmpty() ? cat == 0 || (cat == STARRED ? stars().contains(c.id) : c.cat == cat) : c.name.toLowerCase().contains(q) || c.id.substring(c.id.indexOf(':') + 1).toLowerCase().contains(q) || c.desc.toLowerCase().contains(q) || CATS[c.cat].toLowerCase().contains(q);
             if (match) out.add(c);
         }
-        if (q.isEmpty() && cat == 0) out.sort((a, b) -> Integer.compare(a.cat, b.cat));
+        if (q.isEmpty() && cat == 0) out.sort((a, b) -> { boolean x = stars().contains(a.id), y = stars().contains(b.id); return x != y ? (x ? -1 : 1) : Integer.compare(a.cat, b.cat); });
         return out;
     }
-    private static int count(int k) { int n = 0; for (Card c : cards) if (k == 0 || c.cat == k) n++; return n; }
+    private static int count(int k) { int n = 0; for (Card c : cards) if (k == 0 || (k == STARRED ? stars().contains(c.id) : c.cat == k)) n++; return n; }
     static float ease(float t) { t = Math.max(0, Math.min(1, t)); return 1 - (t = 1 - t) * t * t; }
     static float approach(float cur, float to, float dt, float tau) { return cur + (to - cur) * (1 - (float) Math.exp(-dt / tau)); }
     static int mix(int a, int b, float t) {
@@ -370,17 +404,19 @@ final class Modules {
         Ui.text("Modules", x1 + 12 + Ui.width("Orbit ", 0.85f), y1 + 11, 0x80FFFFFF, 0.85f);
         float y = y1 + HEAD + 4, rh = 17;
         boolean searching = !query.isEmpty();
-        float target = y + cat * rh;
+        float target = y + place(cat) * rh;
         indY = indY < 0 ? target : approach(indY, target, dt, 0.05f);
         if (!searching) {
             Ui.rrect(x1 + 6, indY, x1 + SB - 6, indY + rh - 2, 4, 0x14FFFFFF);
             Ui.rrect(x1 + 6, indY + 4, x1 + 7.5f, indY + rh - 6, 0.75f, ACC);
         }
-        for (int i = 0; i < CATS.length; i++) {
-            float ry = y + i * rh;
+        for (int p = 0; p < ORDER.length; p++) {
+            int i = ORDER[p];
+            float ry = y + p * rh;
             boolean on = !searching && i == cat, over = ("cat:" + i).equals(hoverAct);
             if (over && !on) Ui.rrect(x1 + 6, ry, x1 + SB - 6, ry + rh - 2, 4, 0x0AFFFFFF);
-            icon(i, x1 + 13, ry + 3.5f, 8, on ? 0xFFFFFFFF : 0x80FFFFFF);
+            if (i == STARRED) Ui.text("★", x1 + 13, ry + 3.4f, on ? 0xFFFFFFFF : 0x80FFFFFF, 0.9f);
+            else icon(i, x1 + 13, ry + 3.5f, 8, on ? 0xFFFFFFFF : 0x80FFFFFF);
             Ui.text(CATS[i], x1 + 26, ry + 4.6f, on ? 0xFFFFFFFF : over ? 0xE6FFFFFF : 0x99FFFFFF, 0.7f);
             String n = String.valueOf(count(i));
             Ui.text(n, x1 + SB - 12 - Ui.width(n, 0.56f), ry + 5.4f, 0x59FFFFFF, 0.56f);
@@ -458,7 +494,7 @@ final class Modules {
         maxScroll = Math.max(0, rows * (ch + gap) - gap - (y2 - top));
         scrollTo = Math.max(0, Math.min(maxScroll, scrollTo));
         scroll = approach(scroll, scrollTo, dt, 0.06f);
-        if (list.isEmpty()) { Ui.text("Nothing matches “" + query + "”", x1, top + 6, 0x80FFFFFF, 0.68f); return; }
+        if (list.isEmpty()) { Ui.text(query.isEmpty() ? "Nothing starred yet: tap the ★ on any module to keep it here" : "Nothing matches “" + query + "”", x1, top + 6, 0x80FFFFFF, 0.68f); return; }
         float slide = (1 - contentIn) * 10 * catDir, prev = Ui.alpha;
         Ui.alpha = prev * contentIn;
         Ui.clip(x1 - 2, top, x2 + 2, y2);
@@ -508,6 +544,13 @@ final class Modules {
             Ui.rrect(kx, sy + 1, kx + sh - 2, sy + sh - 1, (sh - 2) / 2, mix(0xFF6B707C, INK, t));
             if (hy2 > hy1) hit(x, hy1, x + w, hy2, "card:" + c.id + ":toggle");
         } else if (hy2 > hy1) hit(x, hy1, x + w, hy2, "card:" + c.id + ":none");
+        // star (the icon's corner): shown when starred, or faintly while you hover the card
+        boolean starred = stars().contains(c.id), sover = ("card:" + c.id + ":star").equals(hoverAct);
+        if (starred || a[0] > 0.02f) {
+            int sc = starred ? 0xFFF0DFAE : mix(0x00FFFFFF, sover ? 0xFFFFFFFF : 0x80FFFFFF, a[0]);
+            Ui.text(starred ? "★" : "☆", x + 2.5f, y + 1.5f, sc, sover ? 0.95f : 0.8f);
+        }
+        if (y + 12 <= visBot && y >= visTop - 2) hit(x, y, x + 12, y + 12, "card:" + c.id + ":star");
         // settings (bottom right): stepper, key chip or gear
         float by = y + h - 13;
         if (c.value != null) {
@@ -616,6 +659,9 @@ final class Modules {
             Map.entry("pvpinfo", "shield"),
             Map.entry("waila", "knowledge_book"),
             Map.entry("cooldowns", "mace"),
+            Map.entry("mend", "anvil"),
+            Map.entry("minimap", "filled_map"),
+            Map.entry("x:phone", "shield"),
             Map.entry("bedwars", "red_bed"),
             Map.entry("x:pet", "carrot"),
             Map.entry("x:emotes", "goat_horn"),
@@ -749,6 +795,11 @@ final class Modules {
             r.add(new Object[] { "Sung line size", "big", "n", 1.3f, 1f, 2.5f, 0.1f });
             r.add(new Object[] { "Wrap width", "width", "n", 240f, 120f, 400f, 20f });
         }
+        if (id.equals("mend")) {
+            r.add(new Object[] { "Show", "when", "c", "hold", new String[] { "hold", "always" }, new String[] { "Holding XP", "Always" }, 0f });
+            r.add(new Object[] { "Plan for", "goal", "c", "bottles", new String[] { "bottles", "full" }, new String[] { "My bottles", "All even" }, 0f });
+            r.add(new Object[] { "Hide when even", "hideEven", "b", false, 0f, 0f, 0f });
+        }
         if (id.equals("deathrecap")) r.add(new Object[] { "Show for (seconds)", "secs", "n", 10f, 3f, 30f, 1f });
         if (id.equals("minimap")) {
             r.add(new Object[] { "Map size", "px", "n", 100f, 60f, 240f, 10f });
@@ -863,7 +914,7 @@ final class Modules {
         String act = hitAt(x, y);
         if (cfg != null) { if (act != null && act.startsWith("cfg:")) cfgClick(act); else { cfg = null; Hud.save(); } return true; }
         if (act == null) return true;
-        if (act.startsWith("cat:")) { int k = Integer.parseInt(act.substring(4)); if (k != cat || !query.isEmpty()) { catDir = k >= cat ? 1 : -1; cat = k; query = ""; scrollTo = scroll = 0; catAt = System.currentTimeMillis(); } return true; }
+        if (act.startsWith("cat:")) { int k = Integer.parseInt(act.substring(4)); if (k != cat || !query.isEmpty()) { catDir = place(k) >= place(cat) ? 1 : -1; cat = k; query = ""; scrollTo = scroll = 0; catAt = System.currentTimeMillis(); } return true; }
         if (act.equals("close")) { requestClose(); return true; }
         if (act.equals("search")) return true;
         if (act.equals("clear")) { query = ""; scrollTo = scroll = 0; return true; }
@@ -876,6 +927,7 @@ final class Modules {
             if (c == null) return true;
             switch (what) {
                 case "toggle" -> { if (button == 1 && c.bindTo != null) bind(c); else if (button == 1 && c.gear != null) c.gear.run(); else if (c.toggle != null) c.toggle.run(); }
+                case "star" -> star(c);
                 case "dec" -> c.step.accept(-1);
                 case "inc" -> c.step.accept(1);
                 case "key" -> bind(c);
