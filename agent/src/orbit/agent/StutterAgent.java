@@ -99,6 +99,7 @@ public final class StutterAgent {
     public static void premain(String args, Instrumentation inst) {
         Warm.inst = inst;   // warm start records/preloads Knot classes (Warm)
         final boolean meter = !"off".equals(System.getProperty("orbit.meter"));
+        Good.boot();   // a settings restore asked for with ".orbit restore <date>", before anything reads the files
         Perf.loadBoot();
         { Thread t = new Thread(() -> { try { Ranked.sr(); } catch (Throwable ignored) {} }, "Orbit ranked load"); t.setDaemon(true); t.start(); }   // the file is read before anything draws an SR (88+ ms on the render thread otherwise)
         Perf.applyModConfigs();

@@ -48,7 +48,7 @@ const launch = game.buildLaunch({ name, uuid: process.env.ORBIT_TEST_UUID || gam
   ramMb: +process.env.ORBIT_TEST_RAM || 4096, quickPlayWorld: world, quickPlayServer: process.env.ORBIT_TEST_SERVER || "", fixedHeap: process.env.ORBIT_TEST_FIXED_HEAP !== '0',
   // benchmarks: ORBIT_TEST_GC (g1|zgc), ORBIT_TEST_JAVA (javaw path), ORBIT_TEST_JVM (extra flags)
   gc: process.env.ORBIT_TEST_GC || 'g1', javaPath: process.env.ORBIT_TEST_JAVA || '', extraJvmArgs: process.env.ORBIT_TEST_JVM || '',
-  jvmArgs: process.env.ORBIT_TEST_AI ? [] : ['-Dorbit.ai.off=true'],   // Orbit's "No bot" launch (ORBIT_TEST_AI=1: the AI tuner's games keep the bot)
+  jvmArgs: [...(process.env.ORBIT_TEST_AI ? [] : ['-Dorbit.ai.off=true']), '-Dorbit.test=true'],   // orbit.test: never saved as "last known good" settings (Good.java)   // Orbit's "No bot" launch (ORBIT_TEST_AI=1: the AI tuner's games keep the bot)
 });
 console.log(`[launch] ${launch.java} (${launch.versionId}), ${launch.args.length} args`);
 

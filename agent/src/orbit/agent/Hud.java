@@ -213,6 +213,7 @@ public final class Hud {
     private static void profileTick(Object player) throws Exception {
         long now = System.currentTimeMillis();
         if (!editing) serverMemory(now);
+        Good.tick(now);
         if (streamSeen != Integer.MAX_VALUE) streamTick();
         if (!editing && b("profile", "auto", false) && now - autoAt > 500) {
             autoAt = now;
