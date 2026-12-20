@@ -112,6 +112,7 @@ public final class Meter {
             if (!limiter) minuteFrame(now, frameMs); else Exp.drop();   // tabbed-out / menu-capped frames would fake a bad 1% low
             if (frameMs >= 50 && avgFrameMs > 0 && avgFrameMs < 20 && !limiter) {
                 System.out.println("[Orbit] Hitch - " + Math.round(frameMs) + "ms" + at);
+                if (SPIKES) { StringBuilder all = new StringBuilder(); frameSamples.forEach((k, v) -> all.append("\n   ").append(v).append("x ").append(k)); System.out.println("[Orbit] hitch parts" + all); }
             } else if (!limiter && avgFrameMs > 0 && avgFrameMs < 8 && frameMs >= Math.max(8, avgFrameMs * 5)) {
                 dips++;
                 dipWorstMs = Math.max(dipWorstMs, frameMs);

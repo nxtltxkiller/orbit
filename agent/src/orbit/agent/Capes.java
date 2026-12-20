@@ -49,7 +49,7 @@ public final class Capes {
     /** "pack-web-crimson" -> "Web Crimson", "lightning" -> "Lightning". */
     static final Map<String, String> NAMES = new java.util.HashMap<>();   // pack display names (3rd column of pack.txt)
     /** True on the Orbit owner's PC: it holds the cape signing key, and that key really is PUBLIC_KEY's private half. */
-    private static Boolean owner;
+    private static volatile Boolean owner;
     private static PrivateKey ownerKey;
     static boolean isOwner() {
         if (owner == null) { ownerKey = Boolean.getBoolean("orbit.test.notOwner") ? null : ownerKey(java.nio.file.Path.of(System.getProperty("user.home"), ".orbit-owner", "cape-signing-key.pem")); owner = ownerKey != null; }
