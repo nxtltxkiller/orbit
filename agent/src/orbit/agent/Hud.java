@@ -368,7 +368,8 @@ public final class Hud {
                 }
                 return null;
             });
-            try { hRendering = java.lang.invoke.MethodHandles.lookup().findStaticGetter(Class.forName("me.decce.gnetum.Gnetum", false, cl), "rendering", boolean.class); }
+            try { hRendering = java.lang.invoke.MethodHandles.lookup().findStaticGetter(Class.forName("me.decce.gnetum.Gnetum", false, cl), "rendering", boolean.class);
+                hUncached = java.lang.invoke.MethodHandles.lookup().findStatic(Class.forName("me.decce.gnetum.Gnetum", false, cl), "isCurrentElementUncached", java.lang.invoke.MethodType.methodType(boolean.class)); }
             catch (Throwable t) { System.out.println("[Orbit] live markers also go into the cached layer: " + t); }
             reg.getMethod("addLast", idc, el).invoke(null, id, element);
             cached = true;
@@ -376,14 +377,17 @@ public final class Hud {
         } catch (Throwable t) { System.out.println("[Orbit] cached HUD off: " + t); }
     }
     /** The screen effects are in Gnetum's cached layer right now (60 draws a second are plenty for flames that move 20 times). */
-    static boolean fxCached() { return cached && !editing && System.nanoTime() - fxCachedAt < 500_000_000L; }
+    static boolean fxCached() { return !editing && layered(); }
+    /** Gnetum really keeps Orbit's modules in its layer (not just installed: it can be switched off, or told not to keep them). */
+    static boolean layered() { return cached && System.nanoTime() - fxCachedAt < 500_000_000L; }
     private static long fxCachedAt;
     private static void cachedRender(Object context) {
         if (!cached || editing || failed || !ready || context == null) return;
         if (Boolean.getBoolean("orbit.bench")) { cachedCalls++; long n = System.currentTimeMillis(); if (n - cachedLog > 5000) { System.out.println("[Orbit] cached HUD redraws/s " + cachedCalls * 1000 / Math.max(1, n - cachedLog)); cachedCalls = 0; cachedLog = n; } }
         try {
-            fxCachedAt = System.nanoTime();
-            for (int i = 0; i < 4; i++) Pets.screenFx(context, sW(context), sH(context), System.currentTimeMillis());   // the full glow: it was four layers deep before, when live drawing also ended up in this layer
+            boolean layer = intoLayer();
+            if (layer) fxCachedAt = System.nanoTime();
+            for (int i = layer ? 0 : 4; i < 4; i++) Pets.screenFx(context, sW(context), sH(context), System.currentTimeMillis());   // the full glow: it was four layers deep before, when live drawing also ended up in this layer
             boolean hudOn = Boolean.parseBoolean(cfg.getProperty("hud.enabled", "true")) && !cfg.isEmpty() && !Pets.wheelOpen();   // the emote wheel gets a clean screen
             if (!hudOn) return;
             Object player = fPlayer.get(client);
@@ -461,7 +465,8 @@ public final class Hud {
         liveLater = intoGnetum();
         if (!liveLater) draw(context);
     }
-    /** The whole HUD is done and the context goes to the screen again. */
+    /** Gnetum is about to put its layer on the screen (so this lands under chat and the tab list, as it always did), or
+     *  the whole HUD is done and it never got there. */
     public static void renderLive(Object context) {
         if (liveLater) { liveLater = false; draw(context); }
     }
@@ -471,6 +476,12 @@ public final class Hud {
         if (!cached || hRendering == null) return false;
         try { return (boolean) hRendering.invokeExact(); } catch (Throwable t) { hRendering = null; return false; }
     }
+    /** In cachedRender: is this going into the layer, or straight to the screen because Gnetum does not keep this element? */
+    private static boolean intoLayer() {
+        if (!intoGnetum() || hUncached == null) return false;
+        try { return !(boolean) hUncached.invokeExact(); } catch (Throwable t) { hUncached = null; return false; }
+    }
+    private static java.lang.invoke.MethodHandle hUncached;
     private static void draw(Object context) {
         if (failed || context == null) return;
         try {

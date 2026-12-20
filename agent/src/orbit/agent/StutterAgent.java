@@ -83,6 +83,19 @@ public final class StutterAgent {
     static final String OVERLAY = "net/minecraft/class_4603", FIRE = "method_23070", CONTEXT_BAR = "net/minecraft/class_11223", XP_TEXT = "method_70866";
     static final String SET_SCREEN = "method_1507", SPLASH = "net/minecraft/class_425", FPS_LIMITER = "net/minecraft/class_9919", LIMITER_UPDATE = "method_61937";
 
+    /** Orbit's live HUD parts go in right before Gnetum.framebuffers().blit(guiGraphics). */
+    private static MethodVisitor layerHook(MethodVisitor mv) {
+        return new MethodVisitor(Opcodes.ASM9, mv) {
+            @Override public void visitMethodInsn(int op, String owner, String to, String d, boolean itf) {
+                if (owner.equals("me/decce/gnetum/Framebuffers") && to.equals("blit") && d.equals("(Lnet/minecraft/class_332;)V")) {
+                    super.visitInsn(Opcodes.DUP);
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, "orbit/agent/Hud", "renderLive", "(Ljava/lang/Object;)V", false);
+                    System.out.println("[Orbit] live HUD parts go under Gnetum's layer");
+                }
+                super.visitMethodInsn(op, owner, to, d, itf);
+            }
+        };
+    }
     public static void premain(String args, Instrumentation inst) {
         Warm.inst = inst;   // warm start records/preloads Knot classes (Warm)
         final boolean meter = !"off".equals(System.getProperty("orbit.meter"));
@@ -95,7 +108,7 @@ public final class StutterAgent {
                                     ProtectionDomain domain, byte[] bytes) {
                 if (InvFix.ON && (InvFix.LORE.equals(name) || InvFix.MENU.equals(name))) try { return InvFix.LORE.equals(name) ? InvFix.lore(bytes) : InvFix.menu(bytes); } catch (Throwable t) { System.out.println("[Orbit] inventory fix off: " + t); return null; }
                 if (Fences.ON && Fences.RING.equals(name)) try { return Fences.patch(bytes); } catch (Throwable t) { System.out.println("[Orbit] shared fences off: " + t); return null; }
-                if (Shave.ON && Shave.wants(name)) try { return Shave.patch(name, bytes); } catch (Throwable t) { System.out.println("[Orbit] shave off for " + name + ": " + t); return null; }
+                if (Shave.ON && Shave.wants(name)) try { return Shave.patch(loader, name, bytes); } catch (Throwable t) { System.out.println("[Orbit] shave off for " + name + ": " + t); return null; }
                 final boolean glfw = meter && "org/lwjgl/glfw/GLFW".equals(name);
                 final boolean gl = meter && "org/lwjgl/opengl/GL32C".equals(name);   // fence waits (Exp present split)
                 final boolean render = "com/mojang/blaze3d/systems/RenderSystem".equals(name);
@@ -334,8 +347,9 @@ public final class StutterAgent {
                                     }
                                 };
                             }
+                            if (hud && method.contains("gnetum$wrapHudRender")) return layerHook(mv);
                             if (hud && "method_1753".equals(method) && desc.startsWith("(Lnet/minecraft/class_332;")) {   // Gui.render, Gnetum's wrapping included
-                                return new AdviceAdapter(Opcodes.ASM9, mv, access, method, desc) {
+                                return new AdviceAdapter(Opcodes.ASM9, layerHook(mv), access, method, desc) {
                                     @Override
                                     protected void onMethodExit(int opcode) {
                                         if (opcode == RETURN) {

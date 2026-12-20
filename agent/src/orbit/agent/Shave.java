@@ -65,8 +65,15 @@ public final class Shave {
     static boolean wants(String name) {
         return name != null && (name.equals(M4) || name.equals(M3) || name.equals(BOXES) || name.equals(QUADS) || name.equals(COUNTER));
     }
-    static byte[] patch(String name, byte[] bytes) {
+    static byte[] patch(ClassLoader loader, String name, byte[] bytes) throws java.io.IOException {
+        String mod = "me/flashyreese/mods/sodiumextra/client/", opts = mod + "config/SodiumExtraGameOptions";
+        if (name.equals(COUNTER) && !(new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1).contains("lastFrameTime")
+                && has(loader, mod + "SodiumExtraClientMod", "options") && has(loader, opts, "extraSettings") && has(loader, opts + "$ExtraSettings", "showFps"))) return null;   // another version of the mod
         return name.equals(COUNTER) ? counter(bytes) : name.equals(BOXES) || name.equals(QUADS) ? scratch(name, bytes) : sines(bytes);
+    }
+
+    private static boolean has(ClassLoader loader, String cls, String word) throws java.io.IOException {
+        try (java.io.InputStream in = loader.getResourceAsStream(cls + ".class")) { return in != null && new String(in.readAllBytes(), java.nio.charset.StandardCharsets.ISO_8859_1).contains(word); }
     }
 
     private static final String STACK = "org/lwjgl/system/MemoryStack", LSTACK = "Lorg/lwjgl/system/MemoryStack;", LTHREAD = "Ljava/lang/Thread;";

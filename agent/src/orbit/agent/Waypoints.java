@@ -1269,7 +1269,7 @@ public final class Waypoints {
     }
     /** Markers used to be drawn four layers deep with Gnetum on (see Hud.render); one layer this strong looks the same. */
     private static int deep(int a) {
-        if (!Hud.cached) return a;
+        if (!Hud.layered()) return a;
         float q = 1 - a / 255f;
         q *= q;
         return Math.round(255 * (1 - q * q));

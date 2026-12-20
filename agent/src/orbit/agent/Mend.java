@@ -97,7 +97,7 @@ final class Mend {
         Object[] slots = { Hud.head, Hud.chest, Hud.legs, Hud.feet };
         for (int i = 0; i < 4; i++) {
             Object st = Hud.equipped.invoke(player, slots[i]);
-            boolean ok = st != null && !(Boolean) Hud.isEmpty.invoke(st) && (Boolean) Hud.damageable.invoke(st);
+            boolean ok = st != null && !(Boolean) Hud.isEmpty.invoke(st) && (Boolean) Hud.damageable.invoke(st) && !Hud.itemId(st).contains("elytra");   // hits do not wear an elytra
             stacks[i] = ok ? st : null;
             max[i] = ok ? (Integer) Hud.maxDamage.invoke(st) : 0;
             left[i] = ok ? max[i] - (Integer) Hud.damage.invoke(st) : 0;

@@ -58,8 +58,7 @@ public final class Fences {
     static void frame() {
         live = true;
         if (open != null) try { seal(); } catch (Throwable e) { broken = true; System.out.println("[Orbit] shared fences off: " + e); }
-        Shared first = made.peek();   // one look a frame keeps up with one new fence a frame
-        if (first != null && (first.done || await(first, 0))) made.poll();
+        for (Shared s; (s = made.peek()) != null && (s.done || await(s, 0)); ) made.poll();   // normally one
     }
 
     private static void seal() throws Throwable {

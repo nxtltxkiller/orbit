@@ -273,14 +273,15 @@ pub fn build_launch_for(p: &Paths, acc: &Account, s: &Value, server: &str, bot: 
     let ram = s["ramMb"].as_u64().unwrap_or(4096).max(1024);
     let java = match s["javaPath"].as_str().filter(|j| !j.is_empty()) { Some(j) => PathBuf::from(j), None => find_java(p, v.java_major)? };
     let major = java_major(&java);
-    let gc: Vec<&str> = match s["gc"].as_str().unwrap_or("g1") {
-        "zgc" => if major >= 23 { vec!["-XX:+UseZGC"] } else { vec!["-XX:+UseZGC", "-XX:+ZGenerational"] },
-        "shenandoah" if major >= 25 => vec!["-XX:+UseShenandoahGC", "-XX:ShenandoahGCMode=generational"],
-        "g1x" => vec!["-XX:+UseG1GC", "-XX:MaxGCPauseMillis=30", "-XX:+ParallelRefProcEnabled", "-XX:G1HeapRegionSize=16M", "-XX:+UnlockExperimentalVMOptions", "-XX:G1NewSizePercent=40", "-XX:G1MaxNewSizePercent=60", "-XX:G1ReservePercent=15", "-XX:G1MixedGCCountTarget=4", "-XX:-G1UseAdaptiveIHOP", "-XX:InitiatingHeapOccupancyPercent=40"],
-        _ => vec!["-XX:+UseG1GC", "-XX:MaxGCPauseMillis=50", "-XX:+ParallelRefProcEnabled", "-XX:G1HeapRegionSize=16M", "-XX:-G1UseAdaptiveIHOP", "-XX:InitiatingHeapOccupancyPercent=40"],   // a fixed scan limit: see scans in game.js
-    };
     // A fixed, pre-touched heap kills the JVM at start when Windows can't commit it: only with room to spare.
     let fixed = s["fixedHeap"].as_bool().unwrap_or(false) && crate::sys::mem_mb().0 > ram + 3072;
+    let mut gc: Vec<&str> = match s["gc"].as_str().unwrap_or("g1") {
+        "zgc" => if major >= 23 { vec!["-XX:+UseZGC"] } else { vec!["-XX:+UseZGC", "-XX:+ZGenerational"] },
+        "shenandoah" if major >= 25 => vec!["-XX:+UseShenandoahGC", "-XX:ShenandoahGCMode=generational"],
+        "g1x" => vec!["-XX:+UseG1GC", "-XX:MaxGCPauseMillis=30", "-XX:+ParallelRefProcEnabled", "-XX:G1HeapRegionSize=16M", "-XX:+UnlockExperimentalVMOptions", "-XX:G1NewSizePercent=40", "-XX:G1MaxNewSizePercent=60", "-XX:G1ReservePercent=15", "-XX:G1MixedGCCountTarget=4"],
+        _ => vec!["-XX:+UseG1GC", "-XX:MaxGCPauseMillis=50", "-XX:+ParallelRefProcEnabled", "-XX:G1HeapRegionSize=16M"],
+    };
+    if fixed && gc[0] == "-XX:+UseG1GC" { gc.extend(["-XX:-G1UseAdaptiveIHOP", "-XX:InitiatingHeapOccupancyPercent=40"]); }   // see scans in game.js
     let mut jvm: Vec<String> = vec![format!("-Xmx{ram}M"), format!("-Xms{}M", if fixed { ram } else { ram.min(1024) })];
     jvm.extend(gc.iter().map(|g| g.to_string()));
     jvm.push("-XX:+UseStringDeduplication".into());
