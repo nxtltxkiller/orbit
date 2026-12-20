@@ -68,6 +68,7 @@ final class Mend {
 
     static void draw(String id, Object player) throws Exception {
         long now = System.nanoTime();
+        if (beside(id)) return;   // the armour HUD shows it
         if (plan == null || now - at > 100_000_000L || Hud.editing) { at = now; read(id, player); }
         int worn = 0;
         for (int i = 0; i < 4; i++) if (max[i] > 0) worn++;
@@ -92,6 +93,23 @@ final class Mend {
         }
         Hud.end();
     }
+
+    private static boolean beside(String id) { return Hud.s(id, "where", "armor").equals("armor") && Hud.b("armor", "on", false); }
+
+    /** For the armour HUD: what to write beside this piece ("+12 xp"), or null for nothing. {@link #color} goes with it. */
+    static String beside(Object player, Object stack) throws Exception {
+        if (!Hud.b("mend", "on", false) || !beside("mend")) return null;
+        long now = System.nanoTime();
+        if (plan == null || now - at > 100_000_000L || Hud.editing) { at = now; read("mend", player); }
+        if (!Hud.editing && (plan.total == 0 && Hud.b("mend", "hideEven", false) || !holding && Hud.s("mend", "when", "hold").equals("hold"))) return null;
+        for (int i = 0; i < 4; i++) if (stacks[i] == stack) {
+            int n = plan.need[i];
+            color = n == -2 ? 0xE8C38A : n <= 0 ? 0x7FD6A0 : i == plan.next ? 0xE8D98A : 0xF4F5F8;
+            return n == -2 ? "no mending" : n <= 0 ? "even" : "+" + n + " xp";
+        }
+        return null;
+    }
+    static int color;
 
     private static void read(String id, Object player) throws Exception {
         Object[] slots = { Hud.head, Hud.chest, Hud.legs, Hud.feet };

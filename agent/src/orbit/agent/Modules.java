@@ -796,6 +796,7 @@ final class Modules {
             r.add(new Object[] { "Wrap width", "width", "n", 240f, 120f, 400f, 20f });
         }
         if (id.equals("mend")) {
+            r.add(new Object[] { "Where", "where", "c", "armor", new String[] { "armor", "own" }, new String[] { "Beside armor", "Own box" }, 0f });
             r.add(new Object[] { "Show", "when", "c", "hold", new String[] { "hold", "always" }, new String[] { "Holding XP", "Always" }, 0f });
             r.add(new Object[] { "Plan for", "goal", "c", "bottles", new String[] { "bottles", "full" }, new String[] { "My bottles", "All even" }, 0f });
             r.add(new Object[] { "Hide when even", "hideEven", "b", false, 0f, 0f, 0f });

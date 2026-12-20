@@ -1802,6 +1802,8 @@ public final class Hud {
             drawItem.invoke(ctx, shown[i], ix, y);
             String t = armorTxt[i];
             if (t != null) text(t, leftText ? w - 18 - tw(t) : 18, y + 4, armorCol[i], shadow);
+            String xp = Mend.beside(player, shown[i]);   // Perfect Mend: bottles this piece needs, on the side away from the screen's edge
+            if (xp != null) text(xp, p[0] + w * p[2] / 2 > W / 2f ? -5 - tw(xp) : w + 5, y + 4, Mend.color, shadow);
         }
         end();
     }
