@@ -379,11 +379,16 @@ final class Ui {
         float ax = Math.max(qx, 0), ay = Math.max(qy, 0);
         return (float) Math.sqrt(ax * ax + ay * ay) + Math.min(Math.max(qx, qy), 0) - r;   // sqrt, not hypot: hypot is StrictMath-slow
     }
+    private static long bakedAt;
     static Object panelImage(int w, int h, int bg, int ol) throws Exception {
         if (w <= 2 || h <= 2 || w > 340 || h > 340) return null;
         long k = ((long) w << 52) ^ ((long) h << 40) ^ ((long) bg * 0x9E3779B1L) ^ ((long) ol << 7);
         Object id = panels.get(k);
         if (id != null) { int[] kk = panelKeys.get(k); if (kk[0] == w && kk[1] == h && kk[2] == bg && kk[3] == ol) return id; }
+        // joining a world asks for ~25 of these in one frame (a 140 ms freeze): one at a time, the plain box until then
+        long t0 = System.nanoTime();
+        if (t0 - bakedAt < 25_000_000L) return null;
+        bakedAt = t0;
         if (panels.size() > 256) { clearPanels(); }
         texInit();
         if (hSetArgb == null) hSetArgb = mh(setColor, void.class, Object.class, int.class, int.class, int.class);
