@@ -108,6 +108,7 @@ public final class Meter {
             String at = where(frameSamples);
             if (SPIKES && frameMs > 5) System.out.println(String.format("[Orbit] spike %.1f ms at %d%s gc %d", frameMs, now / 1_000_000L % 1_000_000, at, gcs()));
             boolean limiter = at.contains("glfwWaitEventsTimeout") || at.contains("limitDisplayFPS");
+            if (!limiter && frameMs > 4 && frameMs < 250) spike(frameMs, at);
             if (!limiter) minuteFrame(now, frameMs); else Exp.drop();   // tabbed-out / menu-capped frames would fake a bad 1% low
             if (frameMs >= 50 && avgFrameMs > 0 && avgFrameMs < 20 && !limiter) {
                 System.out.println("[Orbit] Hitch - " + Math.round(frameMs) + "ms" + at);
@@ -135,6 +136,26 @@ public final class Meter {
     // Once a minute of play: "[Orbit] fps 60s avg N, 1% low N, worst N ms" so a real session's numbers are in the log
     // (the dip lines alone never said what normal was). A 50 us frame-time histogram gives an exact 1% low with no
     // per-frame allocation. Frames over 250 ms (loading, alt-tab) are left out.
+    // The slow frames of that minute by cause, so one real session names what to fix: "ms x count @ code".
+    private static final Map<String, double[]> spikes = new java.util.HashMap<>();
+    /** A collection ended during the last {@code ms}. Only asked for slow frames. */
+    private static boolean gcWithin(double ms) {
+        long up = java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime();
+        for (var g : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans())
+            if (g instanceof com.sun.management.GarbageCollectorMXBean b && b.getLastGcInfo() != null && b.getLastGcInfo().getEndTime() >= up - ms - 2) return true;
+        return false;
+    }
+    private static void spike(double ms, String at) {
+        String why = gcWithin(ms) ? " @ garbage collection" : at.isEmpty() ? " @ ?" : at.replaceAll(" \\(\\d+/\\d+\\)$", "");
+        double[] v = spikes.computeIfAbsent(why, k -> new double[2]);
+        v[0] += ms; v[1]++;
+    }
+    private static void spikeReport() {
+        spikes.entrySet().stream().sorted((a, b) -> Double.compare(b.getValue()[0], a.getValue()[0])).limit(6)
+            .forEach(e -> System.out.println(String.format("[Orbit] slow frames: %.0f ms x%.0f%s", e.getValue()[0], e.getValue()[1], e.getKey())));
+        spikes.clear();
+    }
+
     private static final int[] hist = new int[1000];   // 50 us buckets up to 50 ms; longer frames land in the last
     private static long minuteStart, minuteFrames;
     private static double minuteMs, minuteWorst;
@@ -154,6 +175,7 @@ public final class Meter {
         long want = Math.max(1, minuteFrames / 100), got = 0; double sum = 0;   // the slowest 1% of frames, averaged
         for (int i = hist.length - 1; i >= 0 && got < want; i--) { long take = Math.min(hist[i], want - got); sum += take * (i + 0.5) / 20.0; got += take; }
         if (minuteFrames >= 1800) System.out.println(String.format("[Orbit] fps 60s avg %d, 1%% low %d, worst %.1f ms (%d frames)", Math.round(minuteFrames * 1000 / minuteMs), Math.round(1000 / (sum / got)), minuteWorst, minuteFrames));
+        spikeReport();
         java.util.Arrays.fill(hist, 0);
         minuteStart = now; minuteFrames = 0; minuteMs = 0; minuteWorst = 0;
     }
