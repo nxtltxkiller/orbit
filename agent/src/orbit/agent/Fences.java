@@ -91,7 +91,8 @@ public final class Fences {
         Class<?> mine = MethodHandles.privateLookupIn(Class.forName(RING.replace('/', '.'), false, cl), l).defineClass(fenceClass());
         make = l.unreflectConstructor(mine.getConstructor()).asType(MethodType.methodType(Object.class));
         create = l.unreflect(ce.getMethod("createFence")).asType(MethodType.methodType(Object.class, Object.class));
-        System.out.println("[Orbit] one GPU fence per frame");
+        broken = !enc.getClass().getName().equals("net.minecraft.class_10860");   // Minecraft's OpenGL encoder only: flush() is OpenGL
+        System.out.println("[Orbit] one GPU fence per frame: " + (broken ? "off, not OpenGL" : "on"));
     }
 
     /** class OrbitFence extends Fences.Shared implements GpuFence {} */
