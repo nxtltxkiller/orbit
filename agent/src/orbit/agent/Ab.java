@@ -26,13 +26,29 @@ public final class Ab {
     static final boolean TIMED = TIME.length() > 2;
     private static final java.util.LinkedHashMap<String, long[]> spent = new java.util.LinkedHashMap<>();
     private static long frames, since;
-    public static void end(long t0, String key) { long d = System.nanoTime() - t0; if (Thread.currentThread() == Meter.renderThread()) { long[] a = spent.computeIfAbsent(key, k -> new long[2]); a[0] += d; a[1]++; } }
+    public static void end(long t0, String key) { long d = System.nanoTime() - t0; if (Thread.currentThread() == Meter.renderThread()) { long[] a = spent.computeIfAbsent(key, k -> new long[2]); a[0] += d; a[1]++; now1.merge(key, d, Long::sum); } }
+    private static final java.util.HashMap<String, Long> now1 = new java.util.HashMap<>();   // this frame
+    private static final java.util.HashMap<String, long[]> slowSum = new java.util.HashMap<>();  // the frames over SLOW: {ns, how often it was over 150 us}
+    private static final long SLOW = Long.getLong("orbit.bench.slow", 900) * 1000;
+    private static long lastT, slowN, slowNs;
     static void timeFrame() {
         long now = System.nanoTime(); frames++;
+        long len = now - lastT; lastT = now;
+        if (len > SLOW && len < 20_000_000) {
+            slowN++; slowNs += len;
+            now1.forEach((k, v) -> { long[] a = slowSum.computeIfAbsent(k, x -> new long[2]); a[0] += v; if (v > 150_000) a[1]++; });
+        }
+        now1.clear();
         if (now - since < 5_000_000_000L) return;
         StringBuilder b = new StringBuilder(String.format(java.util.Locale.ROOT, "[Orbit] TIME frame %.1f us", (now - since) / 1e3 / frames));
         spent.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue()[0], x.getValue()[0])).forEach(e -> b.append(String.format(java.util.Locale.ROOT, " | %s %.1f x%.1f (%.0f us a call)", e.getKey(), e.getValue()[0] / 1e3 / frames, (double) e.getValue()[1] / frames, e.getValue()[0] / 1e3 / e.getValue()[1])));
         System.out.println(b.toString());
+        if (slowN > 0) {
+            StringBuilder s = new StringBuilder(String.format(java.util.Locale.ROOT, "[Orbit] SLOW %d of %d, avg %.0f us", slowN, frames, slowNs / 1e3 / slowN));
+            slowSum.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue()[0], x.getValue()[0])).forEach(e -> s.append(String.format(java.util.Locale.ROOT, " | %s %.0f (big in %d)", e.getKey(), e.getValue()[0] / 1e3 / slowN, e.getValue()[1])));
+            System.out.println(s.toString());
+            slowSum.clear(); slowN = 0; slowNs = 0;
+        }
         spent.clear(); frames = 0; since = now;
     }
     static byte[] time(String self, byte[] bytes) {
