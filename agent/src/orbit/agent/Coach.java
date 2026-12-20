@@ -41,12 +41,22 @@ final class Coach {
         }
     }
 
-    private static Report cached;
+    private static volatile Report cached;
+    private static volatile boolean reading;
     private static long cachedAt;
-    /** The report from the last 40 fights, re-read at most every 20 s. */
-    static synchronized Report report() {
-        if (cached != null && System.currentTimeMillis() - cachedAt < 20_000) return cached;
-        cachedAt = System.currentTimeMillis();
+    /** The report from the last 40 fights, re-read at most every 20 s in the background (it takes over a second, and the
+     *  Ranked screen asks while drawing). null until the first one is ready. */
+    static Report report() {
+        long now = System.currentTimeMillis();
+        if (!reading && now - cachedAt >= 20_000) {
+            reading = true; cachedAt = now;
+            Thread t = new Thread(() -> { try { cached = read(); } catch (Throwable e) { System.out.println("[Orbit] coach: " + e); } finally { reading = false; } }, "Orbit coach");
+            t.setDaemon(true); t.setPriority(Thread.MIN_PRIORITY); t.start();
+        }
+        return cached;
+    }
+    static final class Empty { static final Report REPORT = measure(new ArrayList<>(), 0, 0); }
+    private static Report read() {
         List<List<String>> fights = new ArrayList<>();
         int wins = 0, losses = 0;
         try (Stream<Path> files = Files.list(Path.of("fights"))) {
@@ -61,8 +71,7 @@ final class Coach {
                 if (fights.size() >= 40) break;
             }
         } catch (Exception e) { /* no fights yet */ }
-        cached = measure(fights, wins, losses);
-        return cached;
+        return measure(fights, wins, losses);
     }
 
     private static final Pattern NUM = Pattern.compile("\"([a-z]+)\":(-?[0-9.]+)");

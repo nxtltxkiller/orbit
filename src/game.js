@@ -241,13 +241,16 @@ function buildLaunch(account, opts) {
   const java = opts.javaPath || findJava(v.javaVersion?.majorVersion || 21), major = javaMajor(java);   // newer Minecraft needs newer Java (26.x: 25)
   // Generational ZGC keeps GC pauses near zero (measured 0.02 ms worst vs G1's 35-64 ms here) at the
   // cost of some extra RAM; from Java 23 it is the only ZGC, so the switch is only needed before that.
+  // G1 scans the whole heap once the long-lived part passes a limit, and each scan stops the game for 11-14 ms. Left to
+  // itself G1 put that limit (27%) just above what the game always uses, so it scanned every ~5 s without end.
+  const scans = ['-XX:-G1UseAdaptiveIHOP', '-XX:InitiatingHeapOccupancyPercent=40'];
   const gc = opts.gc === 'zgc'
     ? ['-XX:+UseZGC', ...(major >= 23 ? [] : ['-XX:+ZGenerational'])]
     : opts.gc === 'shenandoah' && major >= 25   // generational Shenandoah (product in Java 25): benchmarked in scripts/bench-sweep.js
     ? ['-XX:+UseShenandoahGC', '-XX:ShenandoahGCMode=generational']
     : opts.gc === 'g1x'   // G1 with a bigger young generation (fewer, cheaper collections for Minecraft's short-lived garbage)
-    ? ['-XX:+UseG1GC', '-XX:MaxGCPauseMillis=30', '-XX:+ParallelRefProcEnabled', '-XX:G1HeapRegionSize=16M', '-XX:+UnlockExperimentalVMOptions', '-XX:G1NewSizePercent=40', '-XX:G1MaxNewSizePercent=60', '-XX:G1ReservePercent=15', '-XX:G1MixedGCCountTarget=4', '-XX:InitiatingHeapOccupancyPercent=20']
-    : ['-XX:+UseG1GC', '-XX:MaxGCPauseMillis=50', '-XX:+ParallelRefProcEnabled', '-XX:G1HeapRegionSize=16M'];
+    ? ['-XX:+UseG1GC', '-XX:MaxGCPauseMillis=30', '-XX:+ParallelRefProcEnabled', '-XX:G1HeapRegionSize=16M', '-XX:+UnlockExperimentalVMOptions', '-XX:G1NewSizePercent=40', '-XX:G1MaxNewSizePercent=60', '-XX:G1ReservePercent=15', '-XX:G1MixedGCCountTarget=4', ...scans]
+    : ['-XX:+UseG1GC', '-XX:MaxGCPauseMillis=50', '-XX:+ParallelRefProcEnabled', '-XX:G1HeapRegionSize=16M', ...scans];
   // A fixed, pre-touched heap claims all of it from Windows at startup; with too little free memory the
   // JVM dies before Minecraft starts (ERROR_COMMITMENT_LIMIT 1455, exit 1). Only fix it when there's room.
   const fixed = opts.fixedHeap && os.freemem() / 1048576 > ram + 3072;

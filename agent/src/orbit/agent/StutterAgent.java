@@ -94,6 +94,7 @@ public final class StutterAgent {
             public byte[] transform(ClassLoader loader, String name, Class<?> redefined,
                                     ProtectionDomain domain, byte[] bytes) {
                 if (InvFix.ON && (InvFix.LORE.equals(name) || InvFix.MENU.equals(name))) try { return InvFix.LORE.equals(name) ? InvFix.lore(bytes) : InvFix.menu(bytes); } catch (Throwable t) { System.out.println("[Orbit] inventory fix off: " + t); return null; }
+                if (Shave.ON && Shave.wants(name)) try { return Shave.patch(name, bytes); } catch (Throwable t) { System.out.println("[Orbit] shave off for " + name + ": " + t); return null; }
                 final boolean glfw = meter && "org/lwjgl/glfw/GLFW".equals(name);
                 final boolean gl = meter && "org/lwjgl/opengl/GL32C".equals(name);   // fence waits (Exp present split)
                 final boolean render = "com/mojang/blaze3d/systems/RenderSystem".equals(name);

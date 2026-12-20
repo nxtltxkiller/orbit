@@ -1902,6 +1902,7 @@ public final class Pets {
                     }
                 }
                 if (hands > 0) {
+                    armsWanted = true;
                     final float[] arms = armAngles.get(state);
                     final float[] rH = cameraRight(state);
                     Object fire = pooled(((entry, vc) -> drawHands(entry, vc, now, tint(HAND_RGB[hands], now), swing, amp, arms, rH)));
@@ -2220,6 +2221,7 @@ public final class Pets {
     private static Field mHead, mBody, mRArm, mLArm, mRLeg, mLLeg;
     /** Poses the player model for player emotes: Kamehameha stance, backflip tuck, spin with arms out, aura power-up. */
     // Each player's arm angles as the model last posed them (right pitch/yaw/roll, left pitch/yaw/roll): the fire hands follow them.
+    private static volatile boolean armsWanted;   // set once somebody with flaming hands is drawn; until then nobody's arms are noted
     private static final Map<Object, float[]> armAngles = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     // Slap impact: where and when a slap landed (slapper position + facing); the player in front gets a head snap.
     private static volatile long slapAt; private static volatile double slapX, slapY, slapZ, slapFx, slapFz; private static volatile Object slapFxDone, slapper;
@@ -2261,7 +2263,7 @@ public final class Pets {
     public static void pose(Object model, Object state) {
         poseEmote(model, state);
         try { if (ready && !failed && slapAt != 0) slapHit(model, state); } catch (Throwable ignored) {}
-        if (failed || !ready || model == null || state == null) return;
+        if (!armsWanted || failed || !ready || model == null || state == null) return;
         try {
             if (mRArm == null) {
                 Class<?> biped = c("class_572");

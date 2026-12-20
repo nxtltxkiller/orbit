@@ -118,12 +118,13 @@ public final class RankedView {
             Ui.text(fit("Singleplayer never counts · max 6 a day vs one player", colW, T), cx1, y2 - 14, 0xFF5E6372, T);
 
             // column 2: coach
-            Coach.Report r = Coach.report();
+            Coach.Report read = Coach.report(), r = read == null ? Coach.Empty.REPORT : read;
             label("COACH · WORK ON", cx2, top);
             watch.clear();
             int[] focus = r.focus();
             float fy = top + 10;
-            if (r.fights() == 0) wrap("No fights recorded yet. Fight a few players and the coach reads them here.", cx2, fy, colW, 0xFF8A8F9C);
+            if (read == null) wrap("Reading your last fights...", cx2, fy, colW, 0xFF8A8F9C);
+            else if (r.fights() == 0) wrap("No fights recorded yet. Fight a few players and the coach reads them here.", cx2, fy, colW, 0xFF8A8F9C);
             int fit = (int) ((y2 - 20 - fy + 4) / 62);   // only whole cards: the third used to run under the footer
             for (int k = 0; k < Math.min(focus.length, fit); k++) {
                 int i = focus[k];
