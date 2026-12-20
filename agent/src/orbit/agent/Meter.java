@@ -48,6 +48,8 @@ public final class Meter {
     private static long gcs() { long n = 0; for (var g : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) n += g.getCollectionCount(); return n; }
 
     public static void frame() {
+        if (Fences.ON) Fences.frame();
+        if (Ab.RUN) Ab.frame();
         if (!frameHooked) {
             frameHooked = true; render = Thread.currentThread();
             // experiment (-Dorbit.rtprio=true): the render thread at Windows THREAD_PRIORITY_HIGHEST, so chunk builders and
