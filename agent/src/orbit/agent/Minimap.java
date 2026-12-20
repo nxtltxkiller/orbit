@@ -879,7 +879,7 @@ public final class Minimap {
             }
             // you: an arrow in the middle (turns with you on a north-up map)
             arrow(ctx, cx, cy, 9, rot ? 0 : (float) Math.toRadians(camYaw - 180));
-            if (Hud.b(ID, "coords", true)) {
+            if (Hud.b(ID, "coords", true) && !Hud.streamSafe()) {
                 long k = ((long) Math.floor(camX) * 31 + (long) Math.floor(camY)) * 1_000_003L + (long) Math.floor(camZ) * 8 + Math.floorMod(Math.round(camYaw / 45f), 8);
                 if (k != coordKey) {
                     coordKey = k;

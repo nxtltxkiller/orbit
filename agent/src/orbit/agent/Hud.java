@@ -171,8 +171,49 @@ public final class Hud {
         return p.length == 2 && ids.contains(p[0]) && !p[1].toLowerCase().endsWith("key") && !(p[0].equals("loadout") && p[1].contains("_")) && !(p[0].equals("loadout") && (p[1].equals("obsidian") || p[1].equals("arrow")));
     }
     /** Each frame: auto profile (twice a second) and the "HUD: <profile>" note for 1.5 s after a switch. */
+    // Per-server memory: the HUD layout and Performance profile you last used on a server come back when you join it
+    // again (srvprof.<address>=<HUD profile>|<performance profile>, kept up to date while you play there). Nothing to set up.
+    // Stream-safe mode (stream.on): coordinates, the server address and F3's position lines are hidden while you record or
+    // stream. F3 uses Minecraft's own "Reduced Debug Info" option; your setting is put back when the mode goes off.
+    static boolean streamSafe() { return b("stream", "on", false); }
+    private static int streamSeen = -1;
+    private static void streamTick() {
+        if (streamSeen == version) return;
+        streamSeen = version;
+        try {
+            Object opts = Refl.field(client, "field_1690").get(client), opt = Refl.method(opts, "method_42442").invoke(opts);   // Reduced Debug Info
+            boolean on = streamSafe(), cur = (Boolean) Refl.method(opt, "method_41753").invoke(opt);
+            String saved = s("stream", "savedDebug", "");
+            Boolean want = on ? (saved.isEmpty() ? null : Boolean.TRUE) : saved.isEmpty() ? null : Boolean.valueOf(saved);
+            if (on && saved.isEmpty()) { put("stream", "savedDebug", cur); save(); want = Boolean.TRUE; }
+            if (!on && !saved.isEmpty()) { cfg.remove("stream.savedDebug"); save(); }
+            if (want != null && want != cur) { Refl.method(opt, "method_41748", Object.class).invoke(opt, want); Refl.method(opts, "method_1640").invoke(opts); System.out.println("[Orbit] stream-safe: reduced F3 " + want); }
+        } catch (Throwable t) { System.out.println("[Orbit] stream-safe F3 off: " + t); streamSeen = Integer.MAX_VALUE; }
+    }
+    private static String lastSrv = "";
+    private static long srvAt;
+    private static void serverMemory(long now) {
+        if (now - srvAt < 1000) return;
+        srvAt = now;
+        String srv = Fight.server().toLowerCase(java.util.Locale.ROOT).trim();
+        if (srv.isEmpty() || srv.contains("=") || srv.contains(":") && !srv.matches("[a-z0-9.\\-]+:\\d+")) { lastSrv = srv; return; }
+        String mine = profile() + "|" + s("perf", "profile", "balanced");
+        if (!srv.equals(lastSrv)) {
+            lastSrv = srv;
+            String[] v = s("srvprof", srv, "").split("\\|");
+            if (v.length == 2) {
+                if (!b("profile", "auto", false) && java.util.Arrays.asList(PROFILES).contains(v[0])) switchProfile(v[0]);
+                if (java.util.Arrays.asList(Director.PROFILES).contains(v[1]) && !v[1].equals(s("perf", "profile", "balanced"))) { put("perf", "profile", v[1]); save(); }
+                System.out.println("[Orbit] " + srv + ": HUD " + profile() + ", performance " + s("perf", "profile", "balanced") + " (remembered)");
+            }
+            return;
+        }
+        if (!mine.equals(s("srvprof", srv, ""))) { put("srvprof", srv, mine); save(); }
+    }
     private static void profileTick(Object player) throws Exception {
         long now = System.currentTimeMillis();
+        if (!editing) serverMemory(now);
+        if (streamSeen != Integer.MAX_VALUE) streamTick();
         if (!editing && b("profile", "auto", false) && now - autoAt > 500) {
             autoAt = now;
             Object st = Refl.method(player, "method_6047").invoke(player), item = stackItemOf(st);
@@ -911,6 +952,7 @@ public final class Hud {
                 out.add((e == null ? 0 : (Integer) latency.invoke(e)) + " ms");
             }
             case "coords" -> {
+                if (streamSafe()) { out.add("Coords hidden"); break; }
                 out.add("X: " + (long) Math.floor((Double) getX.invoke(player)));
                 out.add("Y: " + (long) Math.floor((Double) getY.invoke(player)));
                 out.add("Z: " + (long) Math.floor((Double) getZ.invoke(player)));
@@ -918,7 +960,7 @@ public final class Hud {
             }
             case "day" -> { Object w = fWorld.get(client); if (w != null) out.add("Day " + ((Long) timeOfDay.invoke(w) / 24000L + 1)); }
             case "speed" -> out.add(String.format("%.2f m/s", speed));
-            case "server" -> { String sv = Fight.ready ? Fight.server() : ""; out.add(sv.isEmpty() ? "Singleplayer" : sv); }
+            case "server" -> { String sv = Fight.ready ? Fight.server() : ""; out.add(sv.isEmpty() ? "Singleplayer" : streamSafe() ? "Server hidden" : sv); }
             case "biome" -> out.add(biome(player));
             case "sprint" -> out.add(sprintingNow() ? "Sprinting (Toggled)" : "Sprint (Toggled)");
             case "fullbright" -> out.add("Fullbright");
@@ -945,7 +987,7 @@ public final class Hud {
             case "deathrecap" -> { String[] c = Fight.recap; if (editing) java.util.Collections.addAll(out, "Killed by Opponent (Netherite Sword)", "Armour left 34%  \u00B7  Unused: 3 pearls, 1 totem", "Death waypoint saved (N to see it)"); else if (c != null && System.currentTimeMillis() - Fight.recapAt < f(id, "secs", 10) * 1000) java.util.Collections.addAll(out, c); }
             case "loadout" -> loadout(player, out);
             case "cart" -> ride(player, out);
-            case "frametime" -> { out.add(String.format("%d fps  ·  worst %.1f ms", Meter.secFps, Meter.secWorst)); if (Stats.low1 > 0) out.add("1% low " + Stats.low1 + "  ·  0.1% " + Stats.low01 + (Stats.top().isEmpty() ? "" : "  ·  " + Stats.top())); }
+            case "frametime" -> { out.add(String.format("%d fps  ·  worst %.1f ms  ·  %d drops", Meter.secFps, Meter.secWorst, Meter.drops60)); if (Stats.low1 > 0) out.add("1% low " + Stats.low1 + "  ·  0.1% " + Stats.low01 + (Stats.top().isEmpty() ? "" : "  ·  " + Stats.top())); }
             case "stopwatch" -> out.add(Fx.stopwatch() + (Fx.stopwatchRunning() || Fx.stopwatch().equals("0:00.00") ? "" : "  ·  paused"));
             case "packs" -> packs(id, out);
             case "pvpinfo" -> pvpInfo(player, out);

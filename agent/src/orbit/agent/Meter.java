@@ -58,7 +58,8 @@ public final class Meter {
         }
         Stats.renderThread(render);
         endFrame(System.nanoTime());
-        Director.pace();   // after the frame is measured: the wait counts toward the next frame, as Minecraft's own limiter does
+        frames++;
+        if (Ab.paceOld()) Director.pace(); else toShow = true;
         AiFrames.frame();   // the AI's frame recorder shoots finished frames only
         Exp.tick();   // FPS experiments: settings changes, A/B flips (render thread: GLFW + the core hint need it)
         Pets.testShot();
@@ -68,8 +69,20 @@ public final class Meter {
     }
 
     private static long flipStart;
+    private static boolean toShow;
+    private static long frames, swapped;   // the pace test sees each swap once, whichever order runs
+    /** Right after the buffer swap (Exp.swapOut): the cap waits here, when the finished frame is already on its way to the
+     *  screen and before the game reads the mouse for the next one. Waiting before the swap held every frame back. */
+    static void shown() {
+        long t = System.nanoTime();
+        if (Ab.PACE != null && swapped != frames) { swapped = frames; Ab.shown(t); }
+        if (!toShow) return;
+        toShow = false;
+        Director.pace();
+        flipStart += System.nanoTime() - t;   // present time never includes the cap's wait
+    }
     /** End of RenderSystem.flipFrame: how long presenting the frame (swap + poll) took. */
-    public static void flipped() { if (flipStart != 0) { long ns = System.nanoTime() - flipStart; Stats.present(ns); Exp.present(ns); } }
+    public static void flipped() { shown(); if (flipStart != 0) { long ns = System.nanoTime() - flipStart; Stats.present(ns); Exp.present(ns); } }
     static Thread renderThread() { return render; }
 
     public static void enter() {
@@ -109,6 +122,7 @@ public final class Meter {
             if (SPIKES && frameMs > 5) System.out.println(String.format("[Orbit] spike %.1f ms at %d%s gc %d", frameMs, now / 1_000_000L % 1_000_000, at, gcs()));
             boolean limiter = at.contains("glfwWaitEventsTimeout") || at.contains("limitDisplayFPS");
             if (!limiter && frameMs > 4 && frameMs < 250) spike(frameMs, at);
+            if (!limiter && frameMs < 250) drop(frameMs, at);
             if (!limiter) minuteFrame(now, frameMs); else Exp.drop();   // tabbed-out / menu-capped frames would fake a bad 1% low
             if (frameMs >= 50 && avgFrameMs > 0 && avgFrameMs < 20 && !limiter) {
                 System.out.println("[Orbit] Hitch - " + Math.round(frameMs) + "ms" + at);
@@ -157,6 +171,29 @@ public final class Meter {
         spikes.clear();
     }
 
+    // Drops: frames longer than one refresh of the monitor. At any FPS above the refresh rate these are the only frames
+    // you can see: the screen shows the same picture twice. Counted per minute (logged with their main cause) and over
+    // the last 60 s for the Frame Time HUD ("0 drops" is the goal).
+    static volatile int drops60;
+    private static final int[] dropSec = new int[60];
+    private static int dropMinute, dropAt; private static long dropSecStart;
+    private static final Map<String, Integer> dropWhy = new java.util.HashMap<>();
+    private static void drop(double ms, String at) {
+        long now = System.nanoTime();
+        if (dropSecStart == 0) dropSecStart = now;
+        while (now - dropSecStart >= 1_000_000_000L) { dropSecStart += 1_000_000_000L; dropAt = (dropAt + 1) % 60; drops60 -= dropSec[dropAt]; dropSec[dropAt] = 0; }
+        int hz = Perf.refreshCached();
+        if (hz <= 0 && ms > 4) hz = Perf.refreshHz();   // first read only (the FPS guard and the director refresh it later)
+        if (hz <= 0 || ms <= 1000.0 / hz) return;
+        dropSec[dropAt]++; drops60++; dropMinute++;
+        dropWhy.merge(gcWithin(ms) ? "garbage collection" : at.isEmpty() ? "?" : at.replaceAll(" \\(\\d+/\\d+\\)$", "").replaceFirst("^ @ ", ""), 1, Integer::sum);
+    }
+    private static void dropReport() {
+        if (dropMinute > 0) System.out.println("[Orbit] drops 60s: " + dropMinute + " frames over one refresh (" + Perf.refreshCached() + " Hz) | "
+            + dropWhy.entrySet().stream().sorted((a, b) -> b.getValue() - a.getValue()).limit(3).map(e -> e.getValue() + "x " + e.getKey()).collect(java.util.stream.Collectors.joining(" | ")));
+        dropMinute = 0; dropWhy.clear();
+    }
+
     private static final int[] hist = new int[1000];   // 50 us buckets up to 50 ms; longer frames land in the last
     private static long minuteStart, minuteFrames;
     private static double minuteMs, minuteWorst;
@@ -177,6 +214,7 @@ public final class Meter {
         for (int i = hist.length - 1; i >= 0 && got < want; i--) { long take = Math.min(hist[i], want - got); sum += take * (i + 0.5) / 20.0; got += take; }
         if (minuteFrames >= 1800) System.out.println(String.format("[Orbit] fps 60s avg %d, 1%% low %d, worst %.1f ms (%d frames)", Math.round(minuteFrames * 1000 / minuteMs), Math.round(1000 / (sum / got)), minuteWorst, minuteFrames));
         spikeReport();
+        dropReport();
         java.util.Arrays.fill(hist, 0);
         minuteStart = now; minuteFrames = 0; minuteMs = 0; minuteWorst = 0;
     }

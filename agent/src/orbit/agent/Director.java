@@ -197,18 +197,18 @@ public final class Director {
         java.util.Arrays.fill(hist, 0); histN = 0; histSum = 0; histWorst = 0; histStart = now;
     }
 
-    /** Meter.frame, after the frame is shown: measures the frame's work, then holds it to the director's cap. */
+    /** Meter.shown, right after the swap: measures the frame's work, then holds the next one to the director's cap. */
     static void pace() {
         if (capOff) return;
-        long now = System.nanoTime();
+        long now = System.nanoTime(), workEnd = Exp.lastSwapStart > lastEnd ? Exp.lastSwapStart : now;   // the swap waits on the GPU or vsync: not the frame's work
         if (lastEnd != 0 && !inMenu()) {   // menus run under Minecraft's own 60 fps limiter: not the PC's work
-            double ms = (now - lastEnd) / 1e6;
+            double ms = (workEnd - lastEnd) / 1e6;
             if (ms < 1000) { hist[Math.min(hist.length - 1, (int) (ms * 10))]++; histN++; histSum += ms; if (ms > histWorst) histWorst = ms; }
         }
         if (histStart == 0) histStart = now;
         if (now - histStart >= 10_000_000_000L) decide(now);
-        int c = cap;
-        if (c <= 0) { next = 0; lastEnd = System.nanoTime(); return; }
+        int c = Ab.PACE == null ? cap : Ab.paceCap();
+        if (c <= 0) { next = 0; lastEnd = System.nanoTime(); Ab.begun(lastEnd); return; }
         if (!fineTimer) {   // HotSpot asks Windows for 1 ms timers during a sleep that isn't a multiple of 10 ms: one that never ends keeps parkNanos precise
             fineTimer = true;
             Thread fine = new Thread(() -> { try { Thread.sleep(Integer.MAX_VALUE); } catch (InterruptedException ignored) { } }, "Orbit 1ms timer (director)");
@@ -223,6 +223,7 @@ public final class Director {
         while (System.nanoTime() < t) Thread.onSpinWait();
         next = t + period;
         lastEnd = System.nanoTime();
+        Ab.begun(lastEnd);
     }
     private static Field fScreenD;
     private static boolean inMenu() {

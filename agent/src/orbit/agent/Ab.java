@@ -118,4 +118,39 @@ public final class Ab {
         }
         last = now;
     }
+
+    // -Dorbit.bench.pace=0,-1000,1000,500 : one game, a different frame cap every 2 s (0 = none, minus = wait before the
+    // swap, the old order). Plays a virtual monitor (-Dorbit.bench.hz, 100) over it: at every refresh, how old the newest
+    // finished frame is (age = delay you feel) and how far the world moved compared with one even step (step error =
+    // judder you see). Counts real frames, so it needs no screen and works in a hidden window.
+    static final int[] PACE = System.getProperty("orbit.bench.pace") == null ? null : java.util.Arrays.stream(System.getProperty("orbit.bench.pace").split(",")).mapToInt(Integer::parseInt).toArray();
+    private static final long REFRESH = 1_000_000_000L / Integer.getInteger("orbit.bench.hz", 100);
+    private static int mode, rounds; private static long modeAt, begun, vblank, content, lastContent, lastShown;
+    private static final java.util.List<java.util.List<int[]>> ages = new java.util.ArrayList<>(), times = new java.util.ArrayList<>();
+    static boolean paceOld() { return PACE != null && PACE[mode] < 0; }
+    static int paceCap() { return Math.abs(PACE[mode]); }
+    /** The next frame starts here: what it shows is the world as of now. */
+    static void begun(long now) { if (PACE != null) begun = now; }
+    static void shown(long now) {
+        if (PACE == null) return;
+        if (modeAt == 0) { modeAt = now + 22_000_000_000L; for (int i = 0; i < PACE.length; i++) { ages.add(new java.util.ArrayList<>()); times.add(new java.util.ArrayList<>()); } }
+        boolean count = now - modeAt > 300_000_000L;
+        if (count && vblank != 0) {
+            for (; vblank < now; vblank += REFRESH) {   // refreshes before this frame was ready showed the one before it
+                if (lastContent != 0) ages.get(mode).add(new int[] { (int) ((vblank - content) / 1000), (int) (Math.abs(content - lastContent - REFRESH) / 1000) });
+                lastContent = content;
+            }
+            times.get(mode).add(new int[] { (int) ((now - lastShown) / 1000) });
+        } else { vblank = now + REFRESH; lastContent = 0; }
+        content = begun; lastShown = now;
+        if (now - modeAt < 2_000_000_000L) return;
+        modeAt = now; mode = (mode + 1) % PACE.length; vblank = 0;
+        if (mode == 0 && ++rounds % 3 == 0) for (int i = 0; i < PACE.length; i++)
+            System.out.println(String.format(java.util.Locale.ROOT, "[Orbit] PACE %5d: frame p50 %d p99 %d p99.9 %d us | age avg %d p99 %d us | step error avg %d p99 %d us (%d refreshes)", PACE[i],
+                pct(times.get(i), 0, .5), pct(times.get(i), 0, .99), pct(times.get(i), 0, .999), pct(ages.get(i), 0, -1), pct(ages.get(i), 0, .99), pct(ages.get(i), 1, -1), pct(ages.get(i), 1, .99), ages.get(i).size()));
+    }
+    private static int pct(java.util.List<int[]> l, int k, double p) {
+        int[] a = l.stream().mapToInt(x -> x[k]).sorted().toArray();
+        return a.length == 0 ? 0 : p < 0 ? (int) java.util.Arrays.stream(a).average().getAsDouble() : a[(int) Math.min(a.length - 1, a.length * p)];
+    }
 }

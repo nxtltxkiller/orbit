@@ -38,8 +38,9 @@ public final class Exp {   // public: GLFW/GL32C (Knot's loader) call into it
     private static long swapT, fenceT, swapAcc, pollAcc, fenceAcc, presAcc;
     private static long wSwap, wPoll, wFence, wFrames;
     private static boolean onRender() { return Thread.currentThread() == Meter.renderThread(); }
-    public static void swapIn() { if (onRender()) swapT = System.nanoTime(); }
-    public static void swapOut() { if (swapT != 0 && onRender()) { swapAcc += System.nanoTime() - swapT; swapT = 0; } }
+    public static void swapIn() { if (onRender()) swapT = lastSwapStart = System.nanoTime(); }
+    static long lastSwapStart;   // Director.pace: a frame's work ends where its swap begins
+    public static void swapOut() { if (swapT != 0 && onRender()) { swapAcc += System.nanoTime() - swapT; swapT = 0; Meter.shown(); } }
     public static void fenceIn() { if (onRender()) fenceT = System.nanoTime(); }
     public static void fenceOut() { if (fenceT != 0 && onRender()) { fenceAcc += System.nanoTime() - fenceT; fenceT = 0; } }
     static void poll(long ns) { pollAcc += ns; }       // Meter.exit, render thread

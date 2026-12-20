@@ -111,6 +111,7 @@ final class Modules {
         knife.key = keyOf("karambit", Slash.KEY_Y); knife.bindTo = "karambit"; l.add(knife);
         Card troll = new Card("x:troll", "Troll week", "Let the Orbit owner prank you (online servers)", C_QOL);
         troll.on = Troll::on; troll.toggle = () -> { Hud.put("troll", "optin", !Troll.on()); Hud.save(); }; l.add(troll);
+        l.add(flag("x:stream", "Stream-safe mode", "Hides coordinates, the server address and F3 positions while you record", C_QOL, "stream", "on", false));
         l.add(flag("x:autohud", "Auto HUD preset", "Mace, crystals or blocks pick the layout", C_QOL, "profile", "auto", false));
         lunar(l);
         // Performance
@@ -712,6 +713,7 @@ final class Modules {
             Map.entry("p:guard", "shield"),
             Map.entry("p:precise", "repeater"),
             Map.entry("p:fastsplash", "sugar"),
+            Map.entry("x:stream", "ender_eye"),
             Map.entry("p:lite", "feather"),
             Map.entry("p:entitydist", "spyglass"),
             Map.entry("p:particles", "firework_star"),

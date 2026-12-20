@@ -561,10 +561,11 @@ public final class Ranked {
     }
 
     // ------------------------------------------------------------------ tiny JSON helpers (no library in the game)
+    private static final Map<String, Pattern> PAT = new ConcurrentHashMap<>();   // compiled once: load() asks for ~10 per match, 88 ms on the render thread with his history
     private static String q(String s) { return '"' + s.replace("\\", "\\\\").replace("\"", "\\\"") + '"'; }
-    private static int num(String s, String key, int def) { Matcher m = Pattern.compile("\"" + key + "\":(-?\\d+)").matcher(s); return m.find() ? Integer.parseInt(m.group(1)) : def; }
+    private static int num(String s, String key, int def) { Matcher m = PAT.computeIfAbsent("n" + key, k -> Pattern.compile("\"" + key + "\":(-?\\d+)")).matcher(s); return m.find() ? Integer.parseInt(m.group(1)) : def; }
     private static String str(String s, String key, String def) {
-        Matcher m = Pattern.compile("\"" + key + "\":(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^,}]+))").matcher(s);
+        Matcher m = PAT.computeIfAbsent("s" + key, k -> Pattern.compile("\"" + key + "\":(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^,}]+))")).matcher(s);
         if (!m.find()) return def;
         return m.group(1) != null ? m.group(1).replace("\\\"", "\"").replace("\\\\", "\\") : m.group(2);
     }

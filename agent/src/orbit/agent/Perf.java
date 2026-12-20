@@ -142,6 +142,8 @@ public final class Perf {
     }
     private static volatile int refreshNow; private static volatile long refreshAt;
     /** The refresh rate of the monitor the game window is on, re-read every 2 s (window moved, mode changed). */
+    /** The last value refreshHz() read, without asking GLFW (render-thread hot paths). 0 = not read yet. */
+    static int refreshCached() { return refreshNow; }
     static int refreshHz() {
         long now = System.currentTimeMillis();
         if (refreshNow <= 0 || now - refreshAt > 2000) { refreshNow = refreshRate(); refreshAt = now; }

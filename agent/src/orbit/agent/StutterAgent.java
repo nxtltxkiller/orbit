@@ -100,6 +100,7 @@ public final class StutterAgent {
         Warm.inst = inst;   // warm start records/preloads Knot classes (Warm)
         final boolean meter = !"off".equals(System.getProperty("orbit.meter"));
         Perf.loadBoot();
+        { Thread t = new Thread(() -> { try { Ranked.sr(); } catch (Throwable ignored) {} }, "Orbit ranked load"); t.setDaemon(true); t.start(); }   // the file is read before anything draws an SR (88+ ms on the render thread otherwise)
         Perf.applyModConfigs();
         final boolean splashLook = Perf.boot("menu", "splash", true);
         inst.addTransformer(new ClassFileTransformer() {
