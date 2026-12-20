@@ -197,6 +197,7 @@ public final class Hud {
         srvAt = now;
         String srv = Fight.server().toLowerCase(java.util.Locale.ROOT).trim();
         if (srv.isEmpty() || srv.contains("=") || srv.contains(":") && !srv.matches("[a-z0-9.\\-]+:\\d+")) { lastSrv = srv; return; }
+        srv = srv.replace(':', '_');   // hud.properties keys: ':' would split key and value
         String mine = profile() + "|" + s("perf", "profile", "balanced");
         if (!srv.equals(lastSrv)) {
             lastSrv = srv;
