@@ -31,7 +31,7 @@ public final class Ab {
         long now = System.nanoTime(); frames++;
         if (now - since < 5_000_000_000L) return;
         StringBuilder b = new StringBuilder(String.format(java.util.Locale.ROOT, "[Orbit] TIME frame %.1f us", (now - since) / 1e3 / frames));
-        spent.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue()[0], x.getValue()[0])).forEach(e -> b.append(String.format(java.util.Locale.ROOT, " | %s %.1f x%.1f", e.getKey(), e.getValue()[0] / 1e3 / frames, (double) e.getValue()[1] / frames)));
+        spent.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue()[0], x.getValue()[0])).forEach(e -> b.append(String.format(java.util.Locale.ROOT, " | %s %.1f x%.1f (%.0f us a call)", e.getKey(), e.getValue()[0] / 1e3 / frames, (double) e.getValue()[1] / frames, e.getValue()[0] / 1e3 / e.getValue()[1])));
         System.out.println(b.toString());
         spent.clear(); frames = 0; since = now;
     }
