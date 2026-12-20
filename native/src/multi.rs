@@ -83,13 +83,28 @@ pub fn record(settings: &mut Value, report: &Value, code: i32, day: &str, starte
 // threads of one. History and playtime are written ONLY by record_file, under a cross-process lock, as a
 // read-merge-write of the file; every other save keeps the file's copy of them, so nothing can erase a recorded game.
 pub const RECORDED: [&str; 2] = ["history", "playtime"];
-fn read_json(file: &Path) -> Value { std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({})) }
+/// {} only when there is no file. One that is held open or half written is tried again for a moment; damaged for good, it
+/// is kept as settings.json.bad. An Err means: do not write, or everything in it is lost.
+pub fn read_json(file: &Path) -> Result<Value, String> {
+    let mut err = String::new();
+    for i in 0..6 {
+        if i > 0 { std::thread::sleep(std::time::Duration::from_millis(50)); }
+        match std::fs::read_to_string(file) {
+            Ok(t) => match serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')) { Ok(v) if v.is_object() => return Ok(v), Ok(_) => err = "damaged".into(), Err(e) => err = format!("damaged: {e}") },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => err = "damaged: not text".into(),
+            Err(e) => err = e.to_string(),
+        }
+    }
+    if err.starts_with("damaged") { std::fs::copy(file, file.with_extension("json.bad")).map_err(|e| e.to_string())?; return Ok(json!({})); }
+    Err(format!("{}: {err}", file.display()))
+}
 fn write_json(file: &Path, v: &Value) -> Result<(), String> { crate::net::write_atomic(file, serde_json::to_string_pretty(v).unwrap().as_bytes()) }
 
 /// Saves `s`, keeping the file's history and playtime.
 pub fn save_merged(file: &Path, s: &Value) -> Result<(), String> {
     let _lock = crate::sys::named_lock("Settings");
-    let disk = read_json(file);
+    let disk = read_json(file)?;
     let mut out = s.clone();
     for k in RECORDED { if disk.get(k).is_some() { out[k] = disk[k].clone(); } }
     write_json(file, &out)
@@ -98,7 +113,7 @@ pub fn save_merged(file: &Path, s: &Value) -> Result<(), String> {
 /// Sets a few keys in the file (read-modify-write under the lock).
 pub fn patch_file(file: &Path, patches: &[(String, Value)]) -> Result<(), String> {
     let _lock = crate::sys::named_lock("Settings");
-    let mut disk = read_json(file);
+    let mut disk = read_json(file)?;
     for (k, v) in patches { if !RECORDED.contains(&k.as_str()) { disk[k] = v.clone(); } }
     write_json(file, &disk)
 }
@@ -106,7 +121,7 @@ pub fn patch_file(file: &Path, patches: &[(String, Value)]) -> Result<(), String
 /// Finished games (report, exit code, day, start ms) into the file; returns the file as written.
 pub fn record_file(file: &Path, done: &[(Value, i32, String, i64)]) -> Result<Value, String> {
     let _lock = crate::sys::named_lock("Settings");
-    let mut disk = read_json(file);
+    let mut disk = read_json(file)?;
     for (report, code, day, at) in done { record(&mut disk, report, *code, day, *at); }
     write_json(file, &disk)?;
     Ok(disk)
@@ -182,7 +197,7 @@ mod tests {
                 save_merged(f, &json!({ "ramMb": 8192, "history": [] })).unwrap();
             });
         });
-        let s = read_json(&f);
+        let s = read_json(&f).unwrap();
         assert_eq!(s["history"].as_array().unwrap().len(), 8);
         assert_eq!(s["playtime"]["sessions"], 8);
         assert_eq!(s["ramMb"], 8192);

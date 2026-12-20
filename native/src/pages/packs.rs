@@ -252,7 +252,7 @@ fn library(app: &mut App, st: &mut St, ui: &mut egui::Ui, job: &str) {
     ui.add_space(8.0);
     let own: Vec<Inst> = st.list.clone().unwrap_or_default().into_iter().filter(|i| i.kind != "speedrun").collect();
     if st.list.is_some() && own.is_empty() { look::note(ui, "No other instances yet: install a modpack from Browse, make a speedrun setup, or create an empty one."); ui.add_space(6.0); }
-    let (winter, locked) = (app.winter, app.busy());
+    let (winter, locked) = (app.winter, app.busy() || !job_text().is_empty()); // not while its mods still download
     let mut hit: Option<(Option<usize>, Act)> = None;
     look::grid(ui, "inst-grid", own.len() + 1, 420.0, 10.0, 86.0, |ui, rect, i| {
         let inst = if i == 0 { None } else { Some(&own[i - 1]) };

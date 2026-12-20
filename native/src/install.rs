@@ -69,12 +69,13 @@ fn install_vanilla(p: &Paths, mc: &str, say: &(dyn Fn(String) + Sync)) -> Result
     let index = net::get_json(ai["url"].as_str().unwrap_or(""))?;
     let idx_dir = p.mc.join("assets").join("indexes");
     std::fs::create_dir_all(&idx_dir).map_err(|e| e.to_string())?;
-    std::fs::write(idx_dir.join(format!("{}.json", ai["id"].as_str().unwrap_or(mc))), index.to_string()).map_err(|e| e.to_string())?;
     let assets: Vec<Job> = index["objects"].as_object().into_iter().flatten().filter_map(|(_, o)| {
         let h = o["hash"].as_str().filter(|h| net::sha1_ok(h))?;
         Some(Job { url: format!("{RESOURCES}/{}/{h}", &h[..2]), file: p.mc.join("assets").join("objects").join(&h[..2]).join(h), sha1: Some(h.into()) })
     }).collect();
-    pool(assets, 16, &|n, all| if n % 50 == 0 || n == all { say(format!("Downloading sounds and textures {n}/{all}")) })
+    pool(assets, 16, &|n, all| if n % 50 == 0 || n == all { say(format!("Downloading sounds and textures {n}/{all}")) })?;
+    // last: its presence says the assets are all there
+    std::fs::write(idx_dir.join(format!("{}.json", ai["id"].as_str().unwrap_or(mc))), index.to_string()).map_err(|e| e.to_string())
 }
 
 fn install_fabric(p: &Paths, mc: &str, version: Option<String>, say: &(dyn Fn(String) + Sync)) -> Result<(), String> {

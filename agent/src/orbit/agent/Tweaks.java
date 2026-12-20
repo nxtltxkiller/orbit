@@ -105,19 +105,28 @@ public final class Tweaks {
     static void frame(Object ctx, int W, int H) {
         if (TEST_APPLY && !testApplied) { testApplied = true; apply(null); }   // test only
         if (reloadReady) pollReload();
-        boolean time = Hud.b(SKY, "timeOn", false), bar = on("barrier");
+        time();
+        boolean bar = on("barrier");
         barrierWanted = bar;
-        if (!time && !bar) return;
+        if (!bar) return;
         try {
             Object mc = Hud.client();
             if (worldF == null) worldF = Refl.field(mc, "field_1687");
             Object world = worldF.get(mc);
             if (world == null) return;
-            if (time) {
-                if (props == null) { props = world.getClass().getMethod("method_28104"); Object p = props.invoke(world); setTod = p.getClass().getMethod("method_165", long.class); getTod = p.getClass().getMethod("method_217"); }
-                setTod.invoke(props.invoke(world), (long) Hud.f(SKY, "time", 6000));
-            }
             if (bar) { scanner(); float[] e = edges; if (e.length > 0) drawBarriers(ctx, W, H, e); }
+        } catch (Throwable t) { if (!frameWarned) { frameWarned = true; System.out.println("[Orbit] tweaks frame: " + t); } }
+    }
+    /** Your own time of day: every HUD frame, and every tick for when the HUD is hidden. */
+    static void time() {
+        if (!Hud.b(SKY, "timeOn", false)) return;
+        try {
+            Object mc = Hud.client();
+            if (worldF == null) worldF = Refl.field(mc, "field_1687");
+            Object world = worldF.get(mc);
+            if (world == null) return;
+            if (props == null) { props = world.getClass().getMethod("method_28104"); Object p = props.invoke(world); setTod = p.getClass().getMethod("method_165", long.class); getTod = p.getClass().getMethod("method_217"); }
+            setTod.invoke(props.invoke(world), (long) Hud.f(SKY, "time", 6000));
         } catch (Throwable t) { if (!frameWarned) { frameWarned = true; System.out.println("[Orbit] tweaks frame: " + t); } }
     }
     private static final boolean TEST_APPLY = Boolean.getBoolean("orbit.test.applytweaks");

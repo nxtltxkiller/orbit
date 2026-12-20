@@ -204,6 +204,16 @@ public final class Pets {
     private static final Pattern RAW = Pattern.compile("\"message\":\"([^\"\\\\]*)\"");
     private static final Pattern MSG = Pattern.compile("\"event\":\"message\".*?\"message\":\"([0-9a-f]{32}) ([a-z]+)\"");
 
+    private static volatile java.util.stream.Stream<String> relayBody; private static volatile long relayLine;
+    /** Every tick: the relay says something every 45 s. Two silent minutes (PC slept, network changed) = a dead line: hang up, the reader reconnects. */
+    static void relayCheck() {
+        java.util.stream.Stream<String> b = relayBody;
+        if (b == null || System.currentTimeMillis() - relayLine < 120_000) return;
+        relayBody = null;
+        try { b.close(); } catch (Throwable ignored) {}
+    }
+    /** Emotes and kill effects of players who went out of sight before they ended. */
+    private static void expire() { long t = System.currentTimeMillis() - 15_000; playing.values().removeIf(f -> f.start < t); killFx.values().removeIf(k -> k[0] < t); }
     static synchronized void relay() {
         if (relayOn) return;
         relayOn = true;
@@ -213,8 +223,11 @@ public final class Pets {
                 try {
                     HttpRequest req = HttpRequest.newBuilder(URI.create("https://ntfy.sh/" + TOPIC + "/json?since=12h")).header("User-Agent", "Orbit").build();
                     HttpResponse<java.util.stream.Stream<String>> r = http.send(req, HttpResponse.BodyHandlers.ofLines());
+                    if (r.statusCode() != 200) { r.body().close(); throw new java.io.IOException("HTTP " + r.statusCode()); }
                     wait = 2000;
+                    relayLine = System.currentTimeMillis(); relayBody = r.body();
                     r.body().forEach(raw -> {
+                        relayLine = System.currentTimeMillis();
                         // signed messages (Relay): check the signature and the player's pinned key, then read the payload
                         Matcher rm = RAW.matcher(raw);
                         if (!rm.find()) return;
@@ -239,6 +252,7 @@ public final class Pets {
                         Matcher m = MSG.matcher(line);
                         if (!m.find()) return;
                         UUID u = uuid(m.group(1));
+                        expire();
                         if ("killfx".equals(m.group(2))) { killFx.put(u, new long[] { System.currentTimeMillis(), 0 }); return; }   // an older Orbit's kill effect (on the killer)
                         if (m.group(2).length() == 4 && m.group(2).startsWith("kfx")) { killFx.put(u, new long[] { System.currentTimeMillis(), m.group(2).charAt(3) - 'a' }); return; }   // a kill effect on its victim
                         int e = java.util.Arrays.asList(EMOTES).indexOf(m.group(2));
@@ -516,6 +530,7 @@ public final class Pets {
         Hud.save();
         publishCos();
     }
+    private static volatile long cosRetryAt;
     private static void publishCos() {
         UUID me = self();
         if (me == null) return;
@@ -524,7 +539,8 @@ public final class Pets {
         body = Relay.sign(body);
         HttpRequest req = HttpRequest.newBuilder(URI.create("https://ntfy.sh/" + TOPIC)).header("User-Agent", "Orbit")
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-        http.sendAsync(req, HttpResponse.BodyHandlers.discarding()).exceptionally(e -> null);
+        cosRetryAt = 0;
+        http.sendAsync(req, HttpResponse.BodyHandlers.discarding()).whenComplete((r, e) -> { if (e != null || r.statusCode() != 200) cosRetryAt = System.currentTimeMillis() + 300_000; });   // not sent: again in 5 minutes
         String sig = c[9] >= 0 && c[9] < Capes.CAPES.length ? Capes.sigFor(me, Capes.CAPES[c[9]]) : null;
         if (sig != null) {   // a rare cape: others only draw it with the owner's signature for our UUID
             String m = Relay.sign(me.toString().replace("-", "") + " capesig " + Capes.CAPES[c[9]] + " " + sig);
@@ -1716,7 +1732,7 @@ public final class Pets {
                 if (e >= 0) { lastPlay = 0; play(e); if (e < 4 && savedPersp == null) { savedPersp = getPersp.invoke(options); setPersp.invoke(options, perspective3rd); restoreAt = now + 6000; } }
                 System.out.println("[Orbit] demo emote " + (e >= 0 ? EMOTES[e] : "?"));
             }
-            if (!cosSent && self() != null) publishCos();
+            if ((!cosSent || cosRetryAt != 0 && now > cosRetryAt) && self() != null) publishCos();
             if (!Hud.fxCached()) screenFx(ctx, w, h, now);
             if (WHEEL_TEST && !wheel && now - wheelAt > 4000) { wheel = true; wheelAt = 0; pick = (pick + 1) % 4; }   // test only: open, pick moves
             if (!wheel) return;

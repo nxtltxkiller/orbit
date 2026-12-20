@@ -77,7 +77,7 @@ public final class Ranked {
     }
     private static int sr = START, wins, losses;
     private static final List<Match> matches = new ArrayList<>();
-    private static boolean loaded;
+    private static boolean loaded, loadFailed;   // loadFailed: the file is there but could not be read, so never write over it
     // The skill model: what Orbit has worked out about each unranked opponent from fighting them, { sr, rounds seen }.
     private static final Map<String, int[]> skill = new ConcurrentHashMap<>();
 
@@ -86,7 +86,7 @@ public final class Ranked {
         loaded = true;
         try {
             if (!Files.exists(FILE)) return;
-            String s = Files.readString(FILE);
+            String s = read(FILE);
             if (num(s, "season", 1) != SEASON) {   // a new season: everyone starts again from Unranked
                 System.out.println("[Orbit] ranked: season " + SEASON + " - ratings reset");
                 save();
@@ -103,9 +103,14 @@ public final class Ranked {
             while (kk.find()) kits.put(kk.group(1), new int[] { Integer.parseInt(kk.group(2)), Integer.parseInt(kk.group(3)), Integer.parseInt(kk.group(4)) });
             Matcher k = Pattern.compile("\\{\"n\":\"([A-Za-z0-9_]{1,16})\",\"sr\":(\\d+),\"c\":(\\d+)\\}").matcher(s);
             while (k.find()) skill.put(k.group(1).toLowerCase(), new int[] { Integer.parseInt(k.group(2)), Integer.parseInt(k.group(3)) });
-        } catch (Exception e) { System.out.println("[Orbit] ranked: could not read " + FILE + ": " + e); }
+        } catch (Exception e) { loadFailed = true; System.out.println("[Orbit] ranked: could not read " + FILE + ": " + e); }
+    }
+    /** Reads a small file, trying again for a moment when something else (antivirus, the launcher) has it open. */
+    static String read(java.nio.file.Path f) throws Exception {
+        for (int i = 0; ; i++) try { return Files.readString(f); } catch (java.io.IOException e) { if (i >= 3) throw e; Thread.sleep(40); }
     }
     private static synchronized void save() {
+        if (loadFailed) return;
         StringBuilder b = new StringBuilder("{\"season\":").append(SEASON).append(",\"sr\":").append(sr).append(",\"tier\":\"").append(tierOf(sr)).append("\",\"wins\":").append(wins).append(",\"losses\":").append(losses).append(",\"matches\":[\n");
         for (int i = 0; i < matches.size(); i++) {
             Match x = matches.get(i);
@@ -156,6 +161,7 @@ public final class Ranked {
                 String why = seconds < 4 ? "too short" : hits < 2 ? "too few hits" : recentAgainst(oppName, now) >= CAP ? CAP + " matches vs " + oppName + " today" : "";
                 int[] opp = opponentSr(oppName, oppId, kitNow);
                 final boolean verified = opp[1] != 0;
+                if (!verified && opp.length > 2 && why.isEmpty()) why = "tier lists not reachable";   // don't rate an HT2 as a nobody
                 if (!verified) opp[0] = UNVERIFIED;   // strict: no guessing an unknown player's skill from one fight
                 Match m;
                 synchronized (Ranked.class) {
@@ -174,6 +180,8 @@ public final class Ranked {
                     while (matches.size() > 300) matches.remove(0);
                     save();
                 }
+                String[] c = Fight.card;
+                if (c != null && m.delta != 0) { c = c.clone(); c[2] += "  \u00B7  SR " + (m.delta > 0 ? "+" : "") + m.delta; Fight.card = c; }
                 popup = m; popupAt = System.currentTimeMillis();
                 if (m.counted) publish();
                 System.out.println("[Orbit] ranked: " + (won ? "won" : "lost") + " vs " + oppName + " (" + opp[0] + " SR from " + SOURCE_NAMES[opp[1]] + ") " + (m.counted ? (m.delta >= 0 ? "+" : "") + m.delta + " -> " + sr : "not counted: " + why));
@@ -220,18 +228,20 @@ public final class Ranked {
         }
         String key = name.toLowerCase() + "|" + kit;
         long[] c = lookups.get(key);
-        if (c != null && System.currentTimeMillis() - c[2] < 3_600_000L) return new int[] { (int) c[0], (int) c[1] };
+        if (c != null && System.currentTimeMillis() - c[2] < 3_600_000L) return c[3] != 0 ? new int[] { (int) c[0], 0, 1 } : new int[] { (int) c[0], (int) c[1] };
         double best = Double.NEGATIVE_INFINITY, bestKit = Double.NEGATIVE_INFINITY;
         int src = 0, srcKit = 0;
+        boolean bad = false;
         for (int s = 2; s < SOURCE_NAMES.length; s++) {
             double[] lv;
-            try { lv = levels(s, name, kit); } catch (Exception e) { lv = new double[] { Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY }; }
+            try { lv = levels(s, name, kit); } catch (Exception e) { bad = true; lv = new double[] { Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY }; }
             if (lv[0] > best) { best = lv[0]; src = s; }
             if (lv[1] > bestKit) { bestKit = lv[1]; srcKit = s; }
         }
         int[] r = srcKit != 0 ? new int[] { srOfLevel(bestKit), srcKit } : src == 0 ? new int[] { kit.isEmpty() ? sr() : kitSr(kit), 0 } : new int[] { srOfLevel(best), src };
-        lookups.put(key, new long[] { r[0], r[1], System.currentTimeMillis() });
-        return r;
+        bad &= r[1] == 0;   // nothing found, but a list did not answer: ask again in a minute
+        lookups.put(key, new long[] { r[0], r[1], System.currentTimeMillis() - (bad ? 3_540_000L : 0), bad ? 1 : 0 });
+        return bad ? new int[] { r[0], 0, 1 } : r;
     }
     private static final Map<String, Object[]> pages = new ConcurrentHashMap<>();   // name|source -> { body, when }
     private static String page(int source, String name) throws Exception {
@@ -302,6 +312,7 @@ public final class Ranked {
     private static String get(String url) throws Exception {
         HttpRequest req = HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "Mozilla/5.0 (Orbit)").timeout(Duration.ofSeconds(8)).build();
         HttpResponse<String> r = http.send(req, HttpResponse.BodyHandlers.ofString());
+        if (r.statusCode() == 429 || r.statusCode() == 408 || r.statusCode() >= 500) throw new java.io.IOException("HTTP " + r.statusCode());   // not "unknown player"
         return r.statusCode() == 200 ? r.body() : "";
     }
     static double bestTier(String json) {
@@ -351,7 +362,7 @@ public final class Ranked {
     private static UUID me;
     private static String myName = "";
     static String myName() { return myName; }
-    private static long publishedAt;
+    private static volatile long publishedAt;
     private static void publish() {
         if (me == null) return;
         publishedAt = System.currentTimeMillis();
@@ -363,11 +374,12 @@ public final class Ranked {
         String body = me.toString().replace("-", "") + " sr2 " + sr()   // "sr2" = season 2: older Orbits ignore it, and old-season ranks are ignored here
  + " " + myName + (kl.length() > 0 ? " " + kl : "");
         HttpRequest req = HttpRequest.newBuilder(URI.create("https://ntfy.sh/" + Pets.TOPIC)).header("User-Agent", "Orbit").POST(HttpRequest.BodyPublishers.ofString(Relay.sign(body))).build();
-        http.sendAsync(req, HttpResponse.BodyHandlers.discarding()).exceptionally(e -> null);
+        http.sendAsync(req, HttpResponse.BodyHandlers.discarding()).whenComplete((r, e) -> { if (e != null || r.statusCode() != 200) publishedAt = System.currentTimeMillis() - 6 * 3_600_000L + 300_000; });   // not sent: again in 5 minutes
     }
     /** Every client tick with a player (from Fight): start listening, and publish your SR now and then (the relay forgets after 12 h). */
     static void tick(UUID id, String name) {
         if (id == null) return;
+        Pets.relayCheck();
         if (!id.equals(me)) { me = id; myName = name; publishedAt = 0; Pets.relay(); }
         if (System.currentTimeMillis() - publishedAt > 6 * 3_600_000L) publish();
     }

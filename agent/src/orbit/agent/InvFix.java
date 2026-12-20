@@ -108,4 +108,20 @@ final class InvFix {
         System.out.println("[Orbit] lore fix: item descriptions compare by their lines only");
         return w.toByteArray();
     }
+
+    static final String BUFFER = "walksy/clientprojectiles/EventBuffer";
+    /** Client Projectiles fills this on the network thread and empties it on the render thread without a lock: crashed
+     *  mid-duel with a ConcurrentModificationException (2026-12-20). Its fields are private, so locking the methods covers it. */
+    static byte[] projectiles(byte[] bytes) {
+        ClassReader r = new ClassReader(bytes);
+        ClassWriter w = new ClassWriter(r, 0);
+        r.accept(new ClassVisitor(Opcodes.ASM9, w) {
+            @Override public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+                boolean lock = (access & Opcodes.ACC_PUBLIC) != 0 && (access & Opcodes.ACC_STATIC) == 0 && !name.equals("<init>");
+                return super.visitMethod(lock ? access | Opcodes.ACC_SYNCHRONIZED : access, name, desc, sig, ex);
+            }
+        }, 0);
+        System.out.println("[Orbit] Client Projectiles: thread crash fixed");
+        return w.toByteArray();
+    }
 }

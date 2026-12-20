@@ -59,8 +59,9 @@ function listen(topic, key, emit) {
   };
   const connect = () => {
     if (stopped) return;
+    let once = false; const again = () => { if (!once) { once = true; retry(); } };   // a cut connection gives 'close' only
     req = https.get({ host: RELAY, path: `/${topic}/json`, headers: { 'User-Agent': 'Orbit' } }, res => {
-      if (res.statusCode !== 200) { res.resume(); res.on('end', retry); return; }
+      if (res.statusCode !== 200) { res.resume(); res.on('close', again); res.on('error', () => {}); return; }
       let buf = '';
       res.setEncoding('utf8');
       kick();
@@ -79,10 +80,10 @@ function listen(topic, key, emit) {
           emit(obj);
         }
       });
-      res.on('end', retry);
+      res.on('close', again);
       res.on('error', () => {});
     });
-    req.on('error', retry);
+    req.on('error', again);
   };
   connect();
   return () => { stopped = true; clearTimeout(idle); if (req) req.destroy(); };
@@ -141,7 +142,7 @@ async function send(msg) {
   return true;
 }
 
-module.exports = { join, leave, send, state, newCode, normalize, topicOf, keyOf };
+module.exports = { active: () => !!cur, join, leave, send, state, newCode, normalize, topicOf, keyOf };
 
 // ------------------------------------------------------------------ self-check: node src/party.js
 if (require.main === module) {

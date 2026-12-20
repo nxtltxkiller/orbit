@@ -16,7 +16,7 @@
 
   async function play(inst) {
     toast(`Starting ${inst.name} (Minecraft ${inst.mc})`);
-    const r = await guard(() => api.launch({ instance: inst.id }));
+    const r = await guard(() => api.launch({ instance: inst.id, offline: S.mode === 'offline' || !S.account }));
     if (r && r.needsLunarClosed) toast('Close Lunar Client first.', 'error');
     refresh();
   }

@@ -130,7 +130,7 @@ pub fn apply() {
     if !new.exists() || !installed(&e) { return; }
     let stamp = with_ext(&e, ".new.version");
     // re-checked at the last moment: a .new swapped on disk since the download is thrown away, not run
-    if staged(&new, &stamp).is_none() { let _ = std::fs::remove_file(&new); let _ = std::fs::remove_file(&stamp); return; }
+    if staged(&new, &stamp).is_none_or(|v| crate::mods::cmp_ver(&v, VERSION) <= 0) { /* also one older than what runs now */ let _ = std::fs::remove_file(&new); let _ = std::fs::remove_file(&stamp); return; }
     let _ = std::fs::remove_file(&old);
     if std::fs::rename(&e, &old).is_ok() {
         if std::fs::rename(&new, &e).is_err() { let _ = std::fs::rename(&old, &e); }

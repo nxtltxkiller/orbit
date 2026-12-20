@@ -53,6 +53,10 @@ function read() {
 
 function write(layout) {
   const lines = ['# Orbit HUD layout. Edit it in Orbit > HUD; the game picks up changes within half a second.', `hud.enabled=${layout.enabled !== false}`];
+  // The game keeps much more in this file (cosmetics, keys, waypoints, other modules and options): all of it stays.
+  const mine = new Set();
+  for (const [id, mod] of Object.entries(layout.modules || {})) if (DEFAULTS[id]) for (const k of Object.keys(mod)) mine.add(id + '.' + k);
+  try { for (const l of fs.readFileSync(FILE, 'utf8').split(/\r?\n/)) { const m = /^([^=#]+)=/.exec(l); if (m && m[1] !== 'hud.enabled' && !mine.has(m[1])) lines.push(l); } } catch (e) { if (e.code !== 'ENOENT') throw e; }
   for (const [id, mod] of Object.entries(layout.modules || {})) {
     if (!DEFAULTS[id]) continue;
     for (const [k, v] of Object.entries(mod)) {

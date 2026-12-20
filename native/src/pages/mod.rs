@@ -23,6 +23,13 @@ mod tune;
 mod winter;
 
 pub(crate) use play::prepare_menu_background;
+pub(crate) use party::in_party;
+pub(crate) use mods_page::modrinth::set_mc;
+/// One mod from Modrinth into the instance, with what it needs.
+pub(crate) fn install_mod(instance: &std::path::Path, data: &std::path::Path, slug: &str) -> Result<(), String> {
+    let mut have = mods_page::modrinth::installed(instance).unwrap_or_default();
+    mods_page::modrinth::install(instance, data, slug, "mod", &mut have, 0).map(|_| ())
+}
 pub(crate) use party::{dock as party_dock, popup as party_popup, tick as party_tick};
 pub(crate) use tune::pack::install_starter;
 

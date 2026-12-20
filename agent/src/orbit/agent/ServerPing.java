@@ -47,7 +47,9 @@ final class ServerPing {
             varint(out, hs.size()); out.write(hs.toByteArray());
             out.write(new byte[] { 1, 0 }); out.flush();
             readVarint(in); readVarint(in);
-            byte[] json = new byte[readVarint(in)];
+            int n = readVarint(in);
+            if (n < 0 || n > 1 << 20) throw new Exception("length " + n);
+            byte[] json = new byte[n];
             in.readFully(json);
             long ms = (System.nanoTime() - t0) / 1_000_000;
             String j = new String(json, StandardCharsets.UTF_8);

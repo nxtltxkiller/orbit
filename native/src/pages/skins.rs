@@ -165,13 +165,17 @@ fn load_cape_tex(st: &mut St, ctx: &egui::Context, id: &str) {
 fn fresh(sh: &Arc<Mutex<crate::Shared>>, file: &Path) -> Result<Value, String> {
     let a = sh.lock().unwrap().account.clone().ok_or("Sign in with Microsoft to change your skin.")?;
     let f = auth::ensure_fresh(a.clone())?;
-    if f != a { auth::save(file, Some(&f))?; sh.lock().unwrap().account = Some(f.clone()); }
+    if f != a {
+        let mut s = sh.lock().unwrap();
+        // switched to another account meanwhile: that one stays active
+        if s.account.as_ref().is_some_and(|n| n["profile"]["id"] == a["profile"]["id"]) { auth::save(file, Some(&f))?; s.account = Some(f.clone()); }
+    }
     Ok(f)
 }
 fn store_profile(app: &App, p: &Profile) {
     let mut sh = app.shared.lock().unwrap();
     let mut err = None;
-    if let Some(a) = sh.account.as_mut() {
+    if let Some(a) = sh.account.as_mut().filter(|a| a["profile"]["id"].as_str() == Some(p.id.as_str())) { // a late answer for an account you switched away from
         let np = json!({ "id": p.id, "name": p.name, "skinUrl": p.skin_url, "slim": p.slim });
         if a["profile"] != np { a["profile"] = np; err = auth::save(&app.paths.data.join("account.bin"), Some(a)).err(); }
     }

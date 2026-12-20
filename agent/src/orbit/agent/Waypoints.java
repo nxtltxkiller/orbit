@@ -326,7 +326,11 @@ public final class Waypoints {
         String dim = "?";
         try { dim = String.valueOf(keyValue.invoke(worldKey.invoke(worldField.get(Hud.client())))); } catch (Throwable ignored) {}
         String server = Fight.ready ? Fight.server() : "";
-        return (server.isEmpty() ? "local" : server) + "|" + dim;
+        if (server.isEmpty()) {   // each singleplayer world is its own place
+            server = "local";
+            try { Object s = Refl.method(Hud.client(), "method_1576").invoke(Hud.client()), ses = Refl.field(s, "field_23784").get(s); server = "local:" + ses.getClass().getMethod("method_27005").invoke(ses); } catch (Throwable ignored) {}
+        }
+        return server + "|" + dim;
     }
 
     /** Where a waypoint is drawn: its point, or the middle of its blocks. */
@@ -348,6 +352,7 @@ public final class Waypoints {
         return r;
     }
     private static List<Shown> shownHere0(String here) {
+        String legacy = here.startsWith("local:") ? "local" + here.substring(here.lastIndexOf('|')) : null;   // saved before worlds were told apart (and Xaero imports): shown in every world
         List<Shown> out = new ArrayList<>();
         boolean mirror = opt("mirror", true);
         int bar = here.lastIndexOf('|');
@@ -355,7 +360,7 @@ public final class Waypoints {
         String pair = dim.endsWith("overworld") ? server + "|minecraft:the_nether" : dim.endsWith("the_nether") ? server + "|minecraft:overworld" : null;
         double k = dim.endsWith("the_nether") ? 1 / 8.0 : 8.0;
         for (Wp w : all) {
-            if (w.place.equals(here)) out.add(at(w));
+            if (w.place.equals(here) || legacy != null && w.place.equals(legacy)) out.add(at(w));
             else if (mirror && pair != null && w.place.equals(pair) && !isDeath(w) && !w.isBlock()) out.add(new Shown(w, Math.floor(w.x * k) + 0.5, w.y, Math.floor(w.z * k) + 0.5, true));
         }
         return out;
@@ -1503,7 +1508,7 @@ public final class Waypoints {
         int bar = place.lastIndexOf('|');
         String server = bar < 0 ? place : place.substring(0, bar), dim = bar < 0 ? "" : place.substring(bar + 1);
         String d = dim.endsWith("overworld") ? "Overworld" : dim.endsWith("the_nether") ? "Nether" : dim.endsWith("the_end") ? "End" : dim.replace("minecraft:", "");
-        return ("local".equals(server) ? "Singleplayer" : server) + ", " + d;
+        return ("local".equals(server) ? "Singleplayer" : server.startsWith("local:") ? "Singleplayer: " + server.substring(6) : server) + ", " + d;
     }
 
     private static void layout() {

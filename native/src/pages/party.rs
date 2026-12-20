@@ -80,6 +80,7 @@ fn me(app: &App) -> Value {
     })
 }
 
+pub(crate) fn in_party(app: &mut App) -> bool { !st(app).code.is_empty() }
 fn st(app: &mut App) -> &mut Party { app.state::<Party>() }
 
 /// Everyone, sorted by time in the party: the first is the leader (the same on every PC).

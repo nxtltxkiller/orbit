@@ -175,7 +175,7 @@ fn page(app: &mut App, st: &mut St, ui: &mut egui::Ui) {
             ui.add_space(18.0);
             ui.label(RichText::new("Your speedrun instances").font(display(14.0)).color(MUTED));
             ui.add_space(4.0);
-            let (winter, locked) = (app.winter, app.busy());
+            let (winter, locked) = (app.winter, app.busy() || !packs::job_text().is_empty());
             let w = ui.available_width();
             let cols = if w > 860.0 { 2 } else { 1 };
             let cw = (w - 10.0 * (cols - 1) as f32) / cols as f32;

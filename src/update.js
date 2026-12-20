@@ -66,7 +66,9 @@ async function fetchRelease(key) {   // { latest, zipUrl, headers }
   return { latest, zipUrl: asset('app.zip').url, headers: dl };
 }
 
-async function check(say, manual) {
+let checking = null;   // the startup check and the button share one run
+function check(say, manual) { return checking || (checking = checkOnce(say, manual).finally(() => { checking = null; })); }
+async function checkOnce(say, manual) {
   if (!installed()) { if (manual) say('Updates only work in the installed Orbit.'); return; }
   fs.rmSync(OLD, { recursive: true, force: true });
   const { latest, zipUrl, headers } = await fetchRelease(readKey());
@@ -82,9 +84,11 @@ async function check(say, manual) {
   fs.writeFileSync(tmp, buf);
   fs.rmSync(NEW, { recursive: true, force: true });
   fs.mkdirSync(NEW);
+  try {
   await new Promise((ok, fail) => execFile(path.join(process.env.SystemRoot, 'System32', 'tar.exe'),['-xf', tmp, '-C', NEW], { windowsHide: true }, e => (e ? fail(e) : ok())));
   fs.rmSync(tmp, { force: true });
   if (readVersion(NEW) !== latest.version) throw new Error('update package has the wrong version');
+  } catch (e) { fs.rmSync(NEW, { recursive: true, force: true }); throw e; }   // apply() installs whatever is there
   say(`Orbit ${latest.version} downloaded: it installs when you close Orbit.`);
 }
 

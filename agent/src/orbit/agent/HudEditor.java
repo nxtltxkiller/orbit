@@ -37,11 +37,12 @@ public final class HudEditor {
         Fx.key(action, keyInput);   // Snaplook (hold), Stopwatch, Auto Text, F2 screenshot copy
         Pets.key(action, keyInput);
         Slash.key(action, keyInput);   // karambit inspect   // the emote wheel needs presses and releases
+        if (action == 0 && Hud.zooming && ready && keyInput != null) try { if ((Integer) keyCode.invoke(keyInput) == 67) Hud.zoomKey(false); } catch (Throwable ignored) {}   // C let go, also under a screen
         if (action != 1 || keyInput == null || broken || !Hud.ready()) return;
         try {
             if (!ready) init(keyInput.getClass().getClassLoader());
             int key = (Integer) keyCode.invoke(keyInput);
-            if (key == 67 && (currentScreen.get(Hud.client()) == null || action == 0)) Hud.zoomKey(action != 0);   // C: hold to zoom (Zoom module)
+            if (key == 67 && currentScreen.get(Hud.client()) == null) Hud.zoomKey(true);   // C: hold to zoom (Zoom module)
             if (currentScreen.get(Hud.client()) == null && Music.key(key)) return;   // Now Playing: numpad play/pause/next/prev
             if (currentScreen.get(Hud.client()) == null && key == (int) Hud.f("profile", "key", 334)) { Hud.cycleProfile(); return; }   // Numpad +: next HUD profile
             int abKey = (int) Hud.f("fpsab", "key", 0);   // FPS A/B test (Exp): unbound until set on its card

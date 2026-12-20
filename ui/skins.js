@@ -368,7 +368,7 @@
     if (!r) return;
     $('skCode').value = '';
     await loadOrbitCapes(r);
-    K.ocape = r.id;
+    if (r.id !== 'bunny') K.ocape = r.id;
     renderOrbitCapes(); renderModel(); renderWear();
     if (r.ids && r.ids.length > 1) { toast(`Unlocked ${r.ids.length} capes. Pick one and hit Wear it.`, 'good'); return; }
     if (r.id === 'bunny') { K.petWant = (K.pet && K.pet.variant) || 'storm'; await guard(() => api.petSet(true, K.petWant)); renderPets(); renderModel(); renderWear(); toast('Unlocked the shoulder bunny. Hit Wear it to put it on.', 'good'); return; }

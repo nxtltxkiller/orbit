@@ -96,14 +96,15 @@ const logLines = [];
 let pendingLog = [];
 
 function loadSettings() {
-  let s; try { s = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) }; } catch { s = { ...DEFAULTS }; }
+  let s; try { s = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) }; } catch { s = { ...DEFAULTS }; try { fs.copyFileSync(SETTINGS_FILE, SETTINGS_FILE + '.bad'); } catch {} }   // damaged: kept aside
   // ZGC halved average FPS in the 2026-12 benches (340 vs 697 on Java 21, 478 vs 769 on 25); G1 everywhere.
   if (s.gc === 'zgc') s.gc = 'g1';
   return s;
 }
 function saveSettings() {
   fs.mkdirSync(P.DATA, { recursive: true });
-  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
+  fs.writeFileSync(SETTINGS_FILE + '.tmp', JSON.stringify(settings, null, 2));
+  fs.renameSync(SETTINGS_FILE + '.tmp', SETTINGS_FILE);   // whole or not at all
   writeCapeCodes();
 }
 // For the Wardrobe's Capes tab in game: which rare capes this account unlocked (signatures; the agent verifies them).
@@ -441,7 +442,14 @@ async function bundleMods() {
   saveSettings();
 }
 
-async function launch({ offline = false, skipLunarCheck = false, server = '', bot = true, instance = '', fromBisect = false } = {}) {
+let launching = false;   // gameProc is only set once Java starts, minutes later on a first run
+const gameBusy = () => !!gameProc || launching;
+async function launch(opts) {
+  if (launching) throw new Error('Minecraft is already starting.');
+  launching = true;
+  try { return await launchInner(opts); } finally { launching = false; }
+}
+async function launchInner({ offline = false, skipLunarCheck = false, server = '', bot = true, instance = '', fromBisect = false } = {}) {
   if (gameProc) throw new Error('Minecraft is already running.');
   if (bisect && !fromBisect) throw new Error('Orbit is still finding the bad mod. Wait for it to finish.');
   if (!skipLunarCheck && await lunarRunning()) return { needsLunarClosed: true };
@@ -456,7 +464,7 @@ async function launch({ offline = false, skipLunarCheck = false, server = '', bo
     instances.update(alt.id, { lastPlayed: Date.now() });
   } else {
   send('game:state', { state: 'preparing', text: 'Preparing mods' });
-  if (!inst.isImported() && fs.existsSync(P.LUNAR_MODS)) inst.importFromLunar(m => pendingLog.push('[Orbit] ' + m));
+  if (!settings.needStarter && !inst.isImported() && fs.existsSync(P.LUNAR_MODS)) inst.importFromLunar(m => pendingLog.push('[Orbit] ' + m));
   // Without Lunar or the official launcher (Linux), Orbit downloads Minecraft + Fabric itself, and on
   // the very first run a starter performance set from Modrinth.
   const fresh = await installer.ensure(text => send('game:state', { state: 'preparing', text }));
@@ -602,6 +610,12 @@ async function launch({ offline = false, skipLunarCheck = false, server = '', bo
     try { require('./media').stop(); } catch {}
     pendingLog.push('[Orbit] failed to start java: ' + err.message);
     if (bisect && gameProc === proc) { gameProc = null; bisect.fail(new Error('Java failed to start: ' + err.message)); }   // no 'exit' follows a failed spawn
+    else if (gameProc === proc) {
+      gameProc = null;
+      if (session.logFile) { session.logFile.end(); session.logFile = null; }
+      toast('Java could not start: ' + err.message, 'error');
+      send('game:state', { state: 'idle' });
+    }
   });
   proc.on('exit', code => {
     try { require('./media').stop(); } catch {}
@@ -629,7 +643,7 @@ async function launch({ offline = false, skipLunarCheck = false, server = '', bo
   });
 
   send('game:state', { state: 'running', text: 'Playing', pid: proc.pid });
-  if (settings.hideWhilePlaying && !bisect) setTimeout(() => { if (gameProc === proc && win) win.close(); }, 4000);
+  if (settings.hideWhilePlaying && !bisect) setTimeout(() => { if (gameProc === proc && win) { if (require('./party').active()) win.minimize(); else win.close(); } }, 4000);   // a party's voice lives in this window
   return { started: true };
 }
 
@@ -644,7 +658,7 @@ ipcMain.on('window', (_e, action) => {
 // NTx's pack or clean (src/pack.js). The owner's own PC never asks: it is his pack.
 const OWNER_PC = fs.existsSync(path.join(require('os').homedir(), '.orbit-owner', 'cape-signing-key.pem'));
 ipcMain.handle('pack:choose', (_e, choice) => {
-  if (gameProc) throw new Error('Close Minecraft first.');
+  if (gameBusy()) throw new Error('Close Minecraft first.');
   if (!['owner', 'clean'].includes(choice && choice.mods)) throw new Error('Unknown choice');
   const msg = require('./pack').choose(choice, settings, DEFAULTS);
   saveSettings();
@@ -668,6 +682,7 @@ ipcMain.handle('init', async () => (await refreshProfile(), {
 ipcMain.handle('settings:set', (_e, patch) => {
   const allowed = ['renderer', 'ramMb', 'javaPath', 'extraJvmArgs', 'stutterMeter', 'hideWhilePlaying', 'offlineName', 'highPriority', 'gc', 'reduceMotion', 'menuFont', 'boostAsk', 'fsr', 'fsrMod'];
   for (const k of allowed) if (k in patch) settings[k] = patch[k];
+  settings.javaPath = String(settings.javaPath || '').trim().replace(/^"|"$/g, '');   // Explorer's Copy as path adds quotes
   saveSettings();
   return { ...settings, clientId: undefined };
 });
@@ -680,7 +695,7 @@ ipcMain.handle('version:info', async () => {
   return { game: P.MC_VERSION, loader: settings.loaderVersion, installed, agentMc: v.AGENT_MC, games: games.slice(0, 40), loaders: loaders.slice(0, 40) };
 });
 ipcMain.handle('version:set', async (_e, patch = {}) => {
-  if (gameProc) throw new Error('Close Minecraft first.');
+  if (gameBusy()) throw new Error('Close Minecraft first.');
   let msg = '';
   if (patch.loaderVersion !== undefined) {
     const lv = String(patch.loaderVersion);
@@ -691,7 +706,8 @@ ipcMain.handle('version:set', async (_e, patch = {}) => {
   if (patch.gameVersion && patch.gameVersion !== P.MC_VERSION) {
     const to = String(patch.gameVersion);
     if (!/^\d+\.\d+(\.\d+)?$/.test(to)) throw new Error('Not a Minecraft version: ' + to);
-    const r = await require('./versions').switchGame(P.MC_VERSION, to, t => toast(t));
+    launching = true;   // no Play on half a mods folder
+    let r; try { r = await require('./versions').switchGame(P.MC_VERSION, to, t => toast(t)); } finally { launching = false; }
     settings.gameVersion = to;
     settings.loaderVersion = 'auto';   // a pinned loader belongs to the old version
     msg = `Minecraft ${to}: ` + (r.restored ? `your ${r.restored} mods for it are back.` : `${r.updated} mods updated` + (r.missing.length ? `, ${r.missing.length} have no ${to} build yet (kept in .orbit/modsets): ${r.missing.slice(0, 6).join(', ')}${r.missing.length > 6 ? '…' : ''}` : '.'));
@@ -704,14 +720,14 @@ ipcMain.handle('version:set', async (_e, patch = {}) => {
 ipcMain.handle('options:get', () => gameOptions.read());
 
 ipcMain.handle('options:set', (_e, patch) => {
-  if (gameProc) throw new Error('Close Minecraft first: it overwrites these settings when it exits.');
+  if (gameBusy()) throw new Error('Close Minecraft first: it overwrites these settings when it exits.');
   settings.fpsPreset = '';
   saveSettings();
   return gameOptions.write(patch);
 });
 
 ipcMain.handle('options:preset', (_e, name) => {
-  if (gameProc) throw new Error('Close Minecraft first: it overwrites these settings when it exits.');
+  if (gameBusy()) throw new Error('Close Minecraft first: it overwrites these settings when it exits.');
   const result = gameOptions.applyPreset(name);
   settings.fpsPreset = name;
   saveSettings();
@@ -738,8 +754,8 @@ ipcMain.handle('optimize:info', async () => ({
 }));
 
 ipcMain.handle('optimize:apply', async (_e, answers) => {
-  if (gameProc) throw new Error('Close Minecraft first: it overwrites these settings when it exits.');
-  if (!inst.isImported()) inst.importFromLunar(m => pendingLog.push('[Orbit] ' + m));
+  if (gameBusy()) throw new Error('Close Minecraft first: it overwrites these settings when it exits.');
+  if (!settings.needStarter && !inst.isImported() && fs.existsSync(P.LUNAR_MODS)) inst.importFromLunar(m => pendingLog.push('[Orbit] ' + m));
   const plan = optimizer.plan(answers, { totalRamMb: Math.round(os.totalmem() / 1048576), refreshHz: await monitorRefresh() });
   optimizer.apply(plan);
   Object.assign(settings, plan.launcher, { fpsPreset: 'auto', autoAnswers: answers });
@@ -818,15 +834,15 @@ const mrIds = () => Object.fromEntries(Object.entries(mrHave || {}).map(([id, e]
 ipcMain.handle('mr:search', (_e, q) => modrinth.search(q));
 ipcMain.handle('mr:installed', async () => { mrHave = await modrinth.installed(); return mrIds(); });
 ipcMain.handle('mr:install', async (_e, id, type) => {
-  if (gameProc) throw new Error('Close Minecraft before installing.');
+  if (gameBusy()) throw new Error('Close Minecraft before installing.');
   if (!mrHave) mrHave = await modrinth.installed();
   const done = await modrinth.install(id, type, mrHave);
   inst.applyRenderer(settings.renderer, settings.overrides);
   return { done, installed: mrIds() };
 });
 ipcMain.handle('mr:remove', async (_e, id) => {
-  if (gameProc) throw new Error('Close Minecraft before removing.');
-  if (!mrHave) mrHave = await modrinth.installed();
+  if (gameBusy()) throw new Error('Close Minecraft before removing.');
+  mrHave = await modrinth.installed();   // fresh: switching a mod off renames its file
   modrinth.remove(id, mrHave);
   return mrIds();
 });
@@ -849,7 +865,7 @@ ipcMain.handle('inst:installPack', instJob((_e, id, say) => instances.installPac
 ipcMain.handle('inst:speedrunPreview', (_e, o) => instances.speedrunPreview(o || {}));
 ipcMain.handle('inst:createSpeedrun', instJob((_e, o, say) => instances.createSpeedrun(o || {}, say)));
 ipcMain.handle('inst:create', (_e, o) => instances.create({ name: String(o.name || 'My instance'), mc: String(o.mc || P.MC_VERSION), kind: 'custom' }));
-ipcMain.handle('inst:remove', (_e, id) => { if (gameProc) throw new Error('Close Minecraft first.'); instances.remove(String(id)); return instances.list(); });
+ipcMain.handle('inst:remove', (_e, id) => { if (gameBusy()) throw new Error('Close Minecraft first.'); instances.remove(String(id)); return instances.list(); });
 ipcMain.handle('inst:open', (_e, id) => { const i = instances.get(String(id)); if (i) shell.openPath(i.dir); });
 ipcMain.handle('inst:versions', async () => (await require('./versions').gameVersions()).filter(v => v.stable !== false).map(v => v.version || v).slice(0, 40));
 
@@ -860,14 +876,14 @@ ipcMain.handle('mods:icons', () => {
 });
 
 ipcMain.handle('mods:toggle', (_e, id, on) => {
-  if (gameProc) throw new Error('Close Minecraft before changing mods.');
+  if (gameBusy()) throw new Error('Close Minecraft before changing mods.');
   settings.overrides[`${settings.renderer}:${id}`] = !!on;
   saveSettings();
   return inst.applyRenderer(settings.renderer, settings.overrides);
 });
 
 ipcMain.handle('import', () => {
-  if (gameProc) throw new Error('Close Minecraft before re-importing.');
+  if (gameBusy()) throw new Error('Close Minecraft before re-importing.');
   const res = inst.importFromLunar(m => pendingLog.push('[Orbit] ' + m));
   return { ...res, mods: inst.applyRenderer(settings.renderer, settings.overrides) };
 });
@@ -890,7 +906,7 @@ ipcMain.handle('game:launch', async (_e, opts) => {
   try {
     return await launch(opts);
   } catch (err) {
-    send('game:state', { state: 'idle' });
+    if (!gameBusy()) send('game:state', { state: 'idle' });
     throw err;
   }
 });
@@ -1037,7 +1053,7 @@ ipcMain.handle('game:kill', () => {
 
 // Crash popup: switch the blamed mod off (same switch as the Mods page).
 ipcMain.handle('crash:disable', (_e, id) => {
-  if (gameProc) throw new Error('Close Minecraft first.');
+  if (gameBusy()) throw new Error('Close Minecraft first.');
   if (typeof id !== 'string' || !id || id === 'orbit') throw new Error('Unknown mod');
   settings.overrides[`${settings.renderer}:${id}`] = false;
   saveSettings();

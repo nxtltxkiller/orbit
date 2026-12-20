@@ -267,6 +267,7 @@ if ($('startFresh')) {
 }
 
 async function startGame(skipLunarCheck, server = '', bot) {
+  if (S.running) { toast('Minecraft is already running.', 'error'); return; }
   if (!skipLunarCheck && !await askPack(false)) return;
   if (bot === undefined) {
     bot = await modal('Load the AI bot?', "Load bot: press F8 in game to switch him on.\nNo bot: he isn't loaded this session and F8 does nothing.",

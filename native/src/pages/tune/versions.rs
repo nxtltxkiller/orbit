@@ -31,10 +31,13 @@ fn move_all(from: &Path, to: &Path) -> Result<(), String> {
 pub fn switch_game(mods: &Path, sets: &Path, from: &str, to: &str, say: &dyn Fn(String)) -> Result<String, String> {
     if from == to { return Ok(String::new()); }
     let (old_set, new_set) = (sets.join(from), sets.join(to));
-    move_all(mods, &old_set)?; // parked, never deleted
+    if let Err(e) = move_all(mods, &old_set) { let _ = move_all(&old_set, mods); return Err(format!("A mod is in use, nothing changed: {e}")); } // parked, never deleted
     std::fs::create_dir_all(mods).map_err(|e| e.to_string())?;
     let back = jars(&new_set).len();
-    if back > 0 { move_all(&new_set, mods)?; return Ok(format!("Minecraft {to}: your {back} mods for it are back.")); }
+    if back > 0 {
+        if let Err(e) = move_all(&new_set, mods) { let _ = move_all(mods, &new_set); let _ = move_all(&old_set, mods); return Err(format!("A mod is in use, nothing changed: {e}")); }
+        return Ok(format!("Minecraft {to}: your {back} mods for it are back."));
+    }
     say(format!("Finding your mods for {to}"));
     let files: Vec<(String, String, bool)> = jars(&old_set).into_iter().filter_map(|n| {
         let b = std::fs::read(old_set.join(&n)).ok()?;

@@ -43,13 +43,16 @@ final class Winter {
             long mt = mtime();
             if (p == null || mt != seen) {
                 seen = mt;
-                p = new Properties();
-                try { if (Files.exists(FILE)) try (var in = Files.newInputStream(FILE)) { p.load(in); } } catch (Exception ignored) {}
+                Properties q = new Properties();
+                try { if (Files.exists(FILE)) q.load(new java.io.StringReader(Ranked.read(FILE))); p = q; unread = false; }
+                catch (Exception e) { if (p == null) p = q; unread = true; seen = -1; }   // keep what we had, look again in 2 s
             }
         }
         return p;
     }
+    private static boolean unread;   // the file could not be read: never write over it
     private static synchronized void save() {
+        if (unread) return;
         try {
             Files.createDirectories(FILE.getParent());
             Set<String> own = new LinkedHashSet<>();   // for the launcher's Skins page
@@ -81,6 +84,7 @@ final class Winter {
 
     /** One minute played (from Playtime.tick). */
     static synchronized void minute() {
+        checkedAt = 0;   // the launcher may have bought something a second ago
         Properties q = props();
         String d = today().toString();
         if (!d.equals(q.getProperty("today"))) { q.setProperty("today", d); q.setProperty("todayMin", "0"); }
@@ -123,6 +127,7 @@ final class Winter {
     }
     /** A click on a locked cape: first click arms, a second within 4 s buys. True if bought. */
     static synchronized boolean tryBuy(String cape) {
+        checkedAt = 0;
         int pr = price(cape);
         if (pr <= 0 || owns(cape)) return false;
         if (points() < pr) { Fx.note("Not enough points: " + Capes.pretty(cape) + " costs " + pr + ", you have " + points()); pending = null; return false; }

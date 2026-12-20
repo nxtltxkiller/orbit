@@ -11,7 +11,9 @@ use std::sync::Mutex;
 
 pub(crate) const API: &str = "https://api.modrinth.com/v2";
 /// The game version Orbit's own instance runs (P.MC_VERSION).
-pub(crate) const MC: &str = "1.21.11";
+static GAME: Mutex<String> = Mutex::new(String::new());
+pub(crate) fn set_mc(v: &str) { *GAME.lock().unwrap() = v.to_string(); } // whenever the settings are read or saved
+pub(crate) fn mc() -> String { let g = GAME.lock().unwrap(); if g.is_empty() { "1.21.11".into() } else { g.clone() } }
 
 /// Where each project type lives in the instance, and which loaders Modrinth should match.
 pub(crate) fn type_dir(kind: &str) -> (&'static str, &'static [&'static str]) {
@@ -40,11 +42,12 @@ pub(crate) struct Hit {
 }
 
 /// One page of search results. kind = mod | resourcepack | shader | modpack; sort = relevance | downloads | follows | updated | newest.
-/// Mods, packs and shaders are limited to what's built for 1.21.11 (mods: Fabric); modpacks to Fabric ones.
+/// Mods, packs and shaders are limited to what's built for the chosen Minecraft (mods: Fabric); modpacks to Fabric ones.
 pub(crate) fn search(query: &str, kind: &str, sort: &str, offset: usize, limit: usize) -> Result<(u64, Vec<Hit>), String> {
+    let mc = mc();
     let facets = if kind == "modpack" { json!([["project_type:modpack"], ["categories:fabric"]]) }
-        else if kind == "mod" { json!([[format!("project_type:{kind}")], [format!("versions:{MC}")], ["categories:fabric"]]) }
-        else { json!([[format!("project_type:{kind}")], [format!("versions:{MC}")]]) };
+        else if kind == "mod" { json!([[format!("project_type:{kind}")], [format!("versions:{mc}")], ["categories:fabric"]]) }
+        else { json!([[format!("project_type:{kind}")], [format!("versions:{mc}")]]) };
     let url = format!("{API}/search?query={}&facets={}&index={}&offset={offset}&limit={limit}", net::enc(query), net::enc(&facets.to_string()), net::enc(sort));
     let d = net::get_json(&url).map_err(|e| format!("Modrinth: {e}"))?;
     Ok((d["total_hits"].as_u64().unwrap_or(0), d["hits"].as_array().map(|a| a.iter().map(parse_hit).collect()).unwrap_or_default()))
@@ -145,10 +148,11 @@ pub(crate) fn save_verified(bytes: &[u8], hashes: &Value, dest: &Path) -> Result
 /// `data` = ~/.orbit: a mod that replaces another copy of the same mod id parks the old jar in mods-replaced.
 pub(crate) fn install(instance: &Path, data: &Path, project: &str, kind: &str, have: &mut HaveMap, depth: u32) -> Result<Vec<Done>, String> {
     let (dir_name, loaders) = type_dir(kind);
-    let url = format!("{API}/project/{}/version?loaders={}&game_versions={}", net::enc(project), net::enc(&json!(loaders).to_string()), net::enc(&json!([MC]).to_string()));
+    let mc = mc();
+    let url = format!("{API}/project/{}/version?loaders={}&game_versions={}", net::enc(project), net::enc(&json!(loaders).to_string()), net::enc(&json!([mc]).to_string()));
     let versions = net::get_json(&url)?;
     let versions = versions.as_array().cloned().unwrap_or_default();
-    if versions.is_empty() { return Err(format!("No {}{MC} version of this on Modrinth.", if kind == "mod" { "Fabric " } else { "" })); }
+    if versions.is_empty() { return Err(format!("No {}{mc} version of this on Modrinth.", if kind == "mod" { "Fabric " } else { "" })); }
     let pin = PINS.iter().find(|p| p.0 == project).map(|p| p.1);
     let v = pin.and_then(|p| versions.iter().find(|x| x["version_number"] == p))
         .or_else(|| versions.iter().find(|x| x["version_type"] == "release")).unwrap_or(&versions[0]);

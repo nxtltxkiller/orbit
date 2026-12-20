@@ -107,6 +107,7 @@ public final class StutterAgent {
             public byte[] transform(ClassLoader loader, String name, Class<?> redefined,
                                     ProtectionDomain domain, byte[] bytes) {
                 if (InvFix.ON && (InvFix.LORE.equals(name) || InvFix.MENU.equals(name))) try { return InvFix.LORE.equals(name) ? InvFix.lore(bytes) : InvFix.menu(bytes); } catch (Throwable t) { System.out.println("[Orbit] inventory fix off: " + t); return null; }
+                if (InvFix.BUFFER.equals(name)) try { return InvFix.projectiles(bytes); } catch (Throwable t) { System.out.println("[Orbit] projectile fix off: " + t); return null; }
                 if (Fences.ON && Fences.RING.equals(name)) try { return Fences.patch(bytes); } catch (Throwable t) { System.out.println("[Orbit] shared fences off: " + t); return null; }
                 if (Shave.ON && Shave.wants(name)) try { return Shave.patch(loader, name, bytes); } catch (Throwable t) { System.out.println("[Orbit] shave off for " + name + ": " + t); return null; }
                 final boolean glfw = meter && "org/lwjgl/glfw/GLFW".equals(name);

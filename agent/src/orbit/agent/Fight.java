@@ -31,7 +31,7 @@ public final class Fight {
     static Field[] keys;
     static Method getX, getY, getZ, getVel, getYaw, getPitch, onGround, sprinting, height, eyeY, alive,
             health, absorption, blocking, usingItem, mainHand, getItem, cooldown, profile, isPressed, hitEntity,
-            singleplayer, serverEntry, maxHealth, spectator, uuidOf;
+            singleplayer, serverEntry, maxHealth, spectator, removed, uuidOf;
     static Field serverAddress;
     static Class<?> entityHit, playerClass, livingClass;
     // Tests only: -Dorbit.fight.anyEntity=true records fights against mobs too (no second player needed).
@@ -55,7 +55,7 @@ public final class Fight {
         height = entity.getMethod("method_17682"); eyeY = entity.getMethod("method_23320"); alive = entity.getMethod("method_5805");
         fHurt = living.getField("field_6235");
         health = living.getMethod("method_6032"); absorption = living.getMethod("method_6067"); maxHealth = living.getMethod("method_6063");
-        spectator = entity.getMethod("method_7325"); uuidOf = entity.getMethod("method_5667");
+        removed = entity.getMethod("method_31481"); spectator = entity.getMethod("method_7325"); uuidOf = entity.getMethod("method_5667");
         blocking = living.getMethod("method_6039"); usingItem = living.getMethod("method_6115"); mainHand = living.getMethod("method_6047");
         getItem = cls(cl, "class_1799").getMethod("method_7909");
         cooldown = playerClass.getMethod("method_7261", float.class); profile = playerClass.getMethod("method_7334");
@@ -181,6 +181,8 @@ public final class Fight {
         try {
             if (!ready) init(c);
             Object me = fPlayer.get(client), world = fWorld.get(client);
+            if (world == null) { Minimap.left(); pops.clear(); }   // saves the explored map; entity ids start over on the next server
+            else Hud.tick();
             if (me == null || world == null) { if (opponent != null) finish("left", null); resetEvents(); return; }
             tick++;
             Ranked.tick((java.util.UUID) uuidOf.invoke(me), name(me));
@@ -230,11 +232,15 @@ public final class Fight {
                 boolean healed = moved && ((oppBefore <= max * 0.6f && hp >= max - 0.01f) || (myBefore <= myMax * 0.6f && myHp >= myMax - 0.01f));
                 boolean jumped = dist(me, opponent) > 24;
                 float gap = myBefore / myMax - oppBefore / max;
+                // "Not alive" is also true when the server just takes the opponent away, the way many duel servers end a round, whoever
+                // won: 17 HP against 3 and gone was saved as a win (2026-12-20). Then the health decides, like any other round end.
+                boolean gone = !foeAlive && hp > 0 && (Boolean) removed.invoke(opponent);
                 if (!meAlive) finish("lost", me);
-                else if (!foeAlive) finish("won", me);
-                else if ((healed || jumped) && Math.abs(gap) >= 0.2f) finish(gap > 0 ? "won" : "lost", me);   // armour estimate resets in finish
-                else if (healed) synchronized (armorWear) { armorWear.remove(opponent); }   // a new round, too close to call
-                else if (tick - lastCombat > 100 || jumped) finish("ended", me);
+                else if (!foeAlive && !gone) finish("won", me);
+                else if (gone && gap <= -0.2f && "mace".equals(kit) && tick - lastCombat < 10) finish("ended", me);   // one mace hit can kill from full health: can't tell
+                else if ((healed || jumped || gone) && Math.abs(gap) >= 0.2f) finish(gap > 0 ? "won" : "lost", me);   // armour estimate resets in finish
+                else if (healed && !gone) synchronized (armorWear) { armorWear.remove(opponent); }   // a new round, too close to call
+                else if (gone || tick - lastCombat > 100 || jumped) finish("ended", me);
             }
             resetEvents();
         } catch (Throwable t) {
@@ -283,7 +289,7 @@ public final class Fight {
     }
 
     private static void finish(String result, Object me) {
-        int oppPops = pops(opponent), srBefore = Ranked.sr();
+        int oppPops = pops(opponent);
         int[] perf = roundPerf();
         pops.clear();   // a new round starts with full totems
         StringBuilder out = buf;
@@ -295,6 +301,12 @@ public final class Fight {
         if ("won".equals(result)) { kills++; Pets.killed(victimId, vPos); streak++; bestStreak = Math.max(bestStreak, streak); } else if ("lost".equals(result)) streak = 0;
         if (("won".equals(result) || "lost".equals(result)) && opp != null && me != null) {
             synchronized (armorWear) { armorWear.remove(opp); }   // the round is over: the next one starts on fresh armour
+            int secs = (int) ((System.currentTimeMillis() - startedAt) / 1000);
+            card = new String[] {
+                ("won".equals(result) ? "WON" : "LOST") + " vs " + oppName + "  \u00B7  " + Kits.name(kit) + "  \u00B7  " + secs / 60 + ":" + String.format("%02d", secs % 60),
+                String.format("Hits %d / %d  \u00B7  Best combo %d  \u00B7  Damage %.0f / %.0f", hitsLanded, hitsTaken, bestCombo, dealt / 2, taken / 2),
+                "Shield breaks " + shieldBreaks + "  \u00B7  Their pops " + oppPops };   // Ranked adds the SR change when it has looked the opponent up
+            cardAt = System.currentTimeMillis();
             try {
                 Object winner = "won".equals(result) ? me : opp;
                 float hpLeft = (Float) health.invoke(winner) / Math.max(1f, (Float) maxHealth.invoke(winner));
@@ -302,12 +314,6 @@ public final class Fight {
                 Ranked.result("won".equals(result), playerClass.isInstance(opp) ? oppName : null, oppId, hpLeft,
                         (System.currentTimeMillis() - startedAt) / 1000.0, hitsLanded, hitsTaken, dealt, taken, server(), (Boolean) singleplayer.invoke(client), kit, perf);
             } catch (Throwable t) { System.out.println("[Orbit] ranked result skipped: " + t); }
-            int secs = (int) ((System.currentTimeMillis() - startedAt) / 1000), dsr = Ranked.sr() - srBefore;
-            card = new String[] {
-                ("won".equals(result) ? "WON" : "LOST") + " vs " + oppName + "  \u00B7  " + Kits.name(kit) + "  \u00B7  " + secs / 60 + ":" + String.format("%02d", secs % 60),
-                String.format("Hits %d / %d  \u00B7  Best combo %d  \u00B7  Damage %.0f / %.0f", hitsLanded, hitsTaken, bestCombo, dealt / 2, taken / 2),
-                "Shield breaks " + shieldBreaks + "  \u00B7  Their pops " + oppPops + (dsr != 0 ? "  \u00B7  SR " + (dsr > 0 ? "+" : "") + dsr : "") };
-            cardAt = System.currentTimeMillis();
             combo = 0;   // the next round counts from zero
         }
         if (out == null) return;

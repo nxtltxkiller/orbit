@@ -109,10 +109,13 @@ fn sorted(m: &Value) -> Vec<Value> { let mut v: Vec<Value> = m.as_object().map(|
 pub fn inbox(s: &Value) -> Vec<Value> { sorted(&s["support"]) }
 pub fn mine(s: &Value) -> Vec<Value> { sorted(&s["mine"]) }
 
+/// chat.json is read, changed and written by three threads, with the network in between: one at a time.
+static IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// A question / idea / bug to the owner. SENDS A MESSAGE: only from the Send button.
 pub fn send(data: &Path, kind: &str, text: &str, name: &str, uuid: &str) -> Result<(), String> {
     let text: String = text.trim().chars().take(1500).collect();
     if text.is_empty() { return Err("Write something first.".into()); }
+    let _io = IO.lock().unwrap_or_else(|e| e.into_inner());
     let mut s = load(data);
     let kind = if ["question", "idea", "bug"].contains(&kind) { kind } else { "question" };
     let t = json!({ "id": msg_id(), "kind": kind, "text": text, "at": super::super::tune::sh::now_ms(), "replies": [] });
@@ -126,6 +129,7 @@ pub fn send(data: &Path, kind: &str, text: &str, name: &str, uuid: &str) -> Resu
 pub fn reply(data: &Path, id: &str, text: &str) -> Result<(), String> {
     let text: String = text.trim().chars().take(1500).collect();
     if text.is_empty() { return Err("Write a reply first.".into()); }
+    let _io = IO.lock().unwrap_or_else(|e| e.into_inner());
     let mut s = load(data);
     let to = s["support"][id]["from"].as_str().ok_or("That message is gone.")?.to_string();
     let now = super::super::tune::sh::now_ms();
@@ -137,6 +141,7 @@ pub fn reply(data: &Path, id: &str, text: &str) -> Result<(), String> {
 /// Reads our inbox on the relay (GET only) and files new support messages/replies. Returns how many arrived.
 /// `write` = false keeps chat.json untouched (test runs).
 pub fn poll(data: &Path, write: bool) -> Result<usize, String> {
+    let _io = IO.lock().unwrap_or_else(|e| e.into_inner());
     let mut s = load(data);
     let (Some(me), Some(priv_k)) = (s["key"]["pub"].as_str().map(str::to_string), s["key"]["priv"].as_str().map(str::to_string)) else { return Ok(0) };
     let topic = inbox_of(&me);

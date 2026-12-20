@@ -346,7 +346,7 @@ public final class Minimap {
         Region reg = null;
         boolean saved = true, look = !sp && structOn && Hud.b(ID, "structures", true);
         if (!cave && folder != null) { reg = region(cx >> 5, cz >> 5, true); saved = reg != null; }
-        if (look) java.util.Arrays.fill(hits, 0);
+        if (look) { java.util.Arrays.fill(hits, 0); java.util.Arrays.fill(hitX, 0); java.util.Arrays.fill(hitZ, 0); }
         int x0 = (slot & (SC - 1)) << 4, z0 = (slot >> 6) << 4, rx0 = (cx & 31) << 4, rz0 = (cz & 31) << 4;
         for (int lz = 0; lz < 16; lz++) for (int lx = 0; lx < 16; lx++) {
             column(lx, lz, feet);

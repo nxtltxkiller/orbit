@@ -302,7 +302,7 @@ fn search(st: &mut St, reset: bool, ctx: &egui::Context) {
     st.started = true;
     st.seq += 1;
     let (seq, query, kind, sort) = (st.seq, st.query.trim().to_string(), TYPES[st.kind].0, st.sort.clone());
-    let key = format!("{kind}|{sort}|{query}");
+    let key = format!("{}|{kind}|{sort}|{query}", modrinth::mc());
     if reset {
         if let Some((at, page)) = st.cache.get(&key).filter(|c| c.0.elapsed().as_secs() < 300) {   // instant when going back to a recent search
             let _ = at;

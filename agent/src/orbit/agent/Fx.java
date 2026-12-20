@@ -124,17 +124,20 @@ public final class Fx {
     // ------------------------------------------------------------------ Boss Bar / Scoreboard / Titles / Tab list editors
     private static Method getMatrices, mPush, mPop, mTranslate, mScale;
     private static final boolean[] pushed = new boolean[4];
+    private static void matrices(Object ctx) throws Exception {
+        if (getMatrices != null) return;
+        Method get = ctx.getClass().getMethod("method_51448");
+        Class<?> m = get.invoke(ctx).getClass();
+        mPush = m.getMethod("pushMatrix"); mPop = m.getMethod("popMatrix");
+        mTranslate = m.getMethod("translate", float.class, float.class); mScale = m.getMethod("scale", float.class, float.class);
+        getMatrices = get;
+    }
     /** Start of BossBarHud.render (0), renderScoreboardSidebar (1), renderTitleAndSubtitle (2), PlayerListHud.render (3). False = skip it. */
     public static boolean hudIn(int k, Object ctx) {
         if (!hudOn[k]) return true;
         if (hide[k]) return false;
         try {
-            if (getMatrices == null) {
-                getMatrices = ctx.getClass().getMethod("method_51448");
-                Class<?> m = getMatrices.invoke(ctx).getClass();
-                mPush = m.getMethod("pushMatrix"); mPop = m.getMethod("popMatrix");
-                mTranslate = m.getMethod("translate", float.class, float.class); mScale = m.getMethod("scale", float.class, float.class);
-            }
+            matrices(ctx);
             int W = Hud.width(), H = Hud.height();
             float px = k == 1 ? W : W / 2f, py = k == 0 || k == 3 ? 0 : H / 2f, s = hudScale[k];
             Object m = getMatrices.invoke(ctx);
@@ -159,7 +162,7 @@ public final class Fx {
             int ms = (Integer) latency.invoke(entry);
             String s = String.valueOf(ms);
             int col = ms <= 0 ? 0xFF8A8F98 : ms < 80 ? 0xFF55FF7F : ms < 150 ? 0xFFC8F55A : ms < 250 ? 0xFFFFC857 : 0xFFFF5555;
-            if (getMatrices == null) hudIn(3, ctx);   // sets up the matrix handles (no-op otherwise)
+            matrices(ctx);
             Object m = getMatrices.invoke(ctx);
             float sc = 0.75f, tw = Hud.textWidth(s) * sc;
             mPush.invoke(m); mTranslate.invoke(m, x + w - 1 - tw, y + 1.5f); mScale.invoke(m, sc, sc);
@@ -330,12 +333,13 @@ public final class Fx {
     static void tick() {
         if (pending != null && System.currentTimeMillis() >= pendingAt) { String p = pending; pending = null; send(p); }
         if (shotAt != 0) shotTick();
-        if (weather == 0 && !tnt) return;
+        if (weather == 0 && !tnt && wxWorld == null) return;
         try {
             if (!init()) return;
             Object w = fWorld.get(mc);
             if (w == null) return;
             if (weather != 0) weather(w);
+            else if (wxWorld != null) { if (wxWorld == w) { setRain.invoke(w, wxRain); setThunder.invoke(w, wxThunder); } wxWorld = null; }   // switched off: the server's weather again
             if (tnt) {
                 if (entities == null) {
                     entities = w.getClass().getMethod("method_18112"); tntClass = Hud.c(cl, "class_1541");
@@ -354,8 +358,10 @@ public final class Fx {
             }
         } catch (Throwable t) { weather = 0; tnt = false; System.out.println("[Orbit] Fx tick: " + t); }
     }
+    private static Object wxWorld; private static float wxRain, wxThunder;   // the weather before ours
     private static void weather(Object w) throws Exception {
         if (setRain == null) { Class<?> wc = Hud.c(cl, "class_1937"); setRain = wc.getMethod("method_8519", float.class); setThunder = wc.getMethod("method_8496", float.class); }
+        if (wxWorld != w) { wxRain = (Float) Refl.method(w, "method_8430", float.class).invoke(w, 1f); wxThunder = (Float) Refl.method(w, "method_8478", float.class).invoke(w, 1f); wxWorld = w; }
         setRain.invoke(w, weather == 1 ? 0f : 1f);
         setThunder.invoke(w, weather == 3 ? 1f : 0f);
     }
@@ -619,6 +625,7 @@ public final class Fx {
             Object op = intOption(getter);
             Field val = op.getClass().getDeclaredField("field_37868"); val.setAccessible(true);
             val.set(op, v);
+            if (getter.equals(FOV)) { Hud.put("fov", "want", v > 110 ? v : -1); Hud.save(); }   // options.txt cannot hold more than 110: put back at start (Hud.toggles)
             Object o = fOptions.get(mc); Refl.method(o, "method_1640").invoke(o);   // options.txt
         } catch (Throwable t) { System.out.println("[Orbit] option " + getter + ": " + t); }
     }

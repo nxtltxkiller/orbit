@@ -50,8 +50,11 @@ public final class TitleMenu {
             Class<?> c = screen.getClass();
             // exactly TitleScreen (or Force Close Loading Screen's empty stand-in for it), never another subclass
             if ("net.minecraft.class_433".equals(c.getName())) return PauseMenu.swap(screen);
+            if ("net.minecraft.OrbitTitleScreen".equals(c.getName())) { leaving = 0; pending = null; fly = 0; return screen; }   // back from a cancelled or failed join
             if (!"net.minecraft.class_442".equals(c.getName()) && !"eu.kennytv.forcecloseloadingscreen.TitleBridgeScreen".equals(c.getName())) return screen;
-            if (classicOnce) { classicOnce = false; return screen; }
+            if (screen == classic) return screen;   // setScreen asks twice
+            classic = null;
+            if (classicOnce) { classicOnce = false; classic = screen; return screen; }
             if (!(Hud.ready() ? Hud.b("menu", "orbit", true) : Perf.boot("menu", "orbit", true))) return screen;
             if (!ready) init(c.getClassLoader());
             opened = System.currentTimeMillis();
@@ -998,6 +1001,7 @@ public final class TitleMenu {
     }
     private static long lastRowClick;
     private static long leaving;
+    private static Object classic;
     private static Runnable pending;
     private static void play(Object self, List<Entry> list) throws Throwable {
         Object mc = mc();

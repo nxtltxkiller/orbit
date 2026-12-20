@@ -35,7 +35,7 @@ public final class Perf {
     private static final Properties BOOT = new Properties();
     static void loadBoot() {
         Path f = Path.of("config", "orbit", "hud.properties");
-        try { if (Files.exists(f)) try (InputStream in = Files.newInputStream(f)) { BOOT.load(in); } } catch (Exception ignored) {}
+        try { if (Files.exists(f)) try (InputStream in = Files.newInputStream(f)) { BOOT.load(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8)); } } catch (Exception ignored) {}
     }
     static boolean boot(String id, String key, boolean d) { return Boolean.parseBoolean(BOOT.getProperty(id + "." + key, String.valueOf(d))); }
 
@@ -112,11 +112,14 @@ public final class Perf {
             if (toast != null && now - toastAt < 4000) drawToast(ctx, w, now);
             if (!Hud.b("perf", "guard", false) || now - guardSec < 1000) return;
             guardSec = now;
+            Object mc = Hud.client();   // a menu or another window in front: those frames are capped on purpose
+            if (Refl.field(mc, "field_1755").get(mc) != null || !(Boolean) Refl.method(mc, "method_1569").invoke(mc)) { n5 = 0; lowFor = 0; return; }
             refresh = refreshHz();
             last5[n5++ % 5] = Meter.secFps;
             if (n5 < 5 || now < quietUntil) return;
             int avg = 0; for (int v : last5) avg += v; avg /= 5;
-            lowFor = avg > 0 && avg < refresh ? lowFor + 1 : 0;
+            int goal = Math.min(refresh, ((Number) get(option("method_42524"))).intValue());   // the player's own FPS limit
+            lowFor = avg > 0 && avg < goal * 0.95 ? lowFor + 1 : 0;
             if (lowFor < 10) return;
             lowFor = 0; quietUntil = now + 20_000;
             String did = stepDown();

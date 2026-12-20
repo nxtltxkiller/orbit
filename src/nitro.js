@@ -26,6 +26,7 @@ async function list() {
 
 /** Runs PowerShell elevated (one UAC prompt), waits, returns what the script wrote to its out file. */
 async function elevated(fileArgs, outFile) {
+  fs.mkdirSync(STATE, { recursive: true });
   try { fs.unlinkSync(outFile); } catch {}
   const errFile = outFile + '.log';
   try { fs.unlinkSync(errFile); } catch {}

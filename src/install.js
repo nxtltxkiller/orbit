@@ -86,12 +86,12 @@ async function installVanilla(say) {
 
   const index = await getJson(json.assetIndex.url);
   fs.mkdirSync(path.join(P.MC, 'assets', 'indexes'), { recursive: true });
-  fs.writeFileSync(path.join(P.MC, 'assets', 'indexes', `${json.assetIndex.id}.json`), JSON.stringify(index));
   const assets = Object.values(index.objects).map(o => () => {
     const h = o.hash.slice(0, 2) + '/' + o.hash;
     return fetchFile(`${RESOURCES}/${h}`, path.join(P.MC, 'assets', 'objects', h), { sha1: o.hash, size: o.size });
   });
   await pool(assets, 16, (n, all) => { if (n % 50 === 0 || n === all) say(`Downloading sounds and textures ${n}/${all}`); });
+  fs.writeFileSync(path.join(P.MC, 'assets', 'indexes', `${json.assetIndex.id}.json`), JSON.stringify(index));   // last: its presence says the assets are all there
 }
 
 async function installFabric(say, version) {
@@ -104,14 +104,14 @@ async function installFabric(say, version) {
   }
   const profile = await getJson(`${FABRIC_META}/${P.MC_VERSION}/${version}/profile/json`);
   const dir = path.join(P.MC, 'versions', profile.id);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${profile.id}.json`), JSON.stringify(profile));
   const jobs = profile.libraries.map(lib => () => {
     const rel = mavenPath(lib.name);
     const base = (lib.url || 'https://maven.fabricmc.net/').replace(/\/?$/, '/');
     return fetchFile(base + rel, path.join(P.MC, 'libraries', rel), { sha1: lib.sha1, size: lib.size });
   });
   await pool(jobs, 8, (n, all) => say(`Downloading Fabric ${n}/${all}`));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${profile.id}.json`), JSON.stringify(profile));   // last: a profile without its libraries would count as installed
 }
 
 /** Makes sure Minecraft + Fabric are installed; say(text) reports progress. Fast when nothing is missing. */
@@ -125,7 +125,7 @@ async function ensure(say = () => {}, autoLoader = true) {
   try { fabricOk = want ? has(want) : game.cmpVer(game.findFabricVersion().split('-')[2], MIN_FABRIC) >= 0; } catch {}
   if (fabricOk && complete()) return false;
   const hasVanilla = fs.existsSync(path.join(P.MC, 'versions', P.MC_VERSION, `${P.MC_VERSION}.json`));
-  if (!fabricOk) { say(want ? 'Updating Fabric loader to ' + want : 'Installing Fabric'); await installFabric(say, want || undefined); }
+  if (!fabricOk || (hasVanilla && !complete())) { say(want ? 'Updating Fabric loader to ' + want : 'Installing Fabric'); await installFabric(say, want || undefined); }
   // Re-run the vanilla part when the profile exists but files are missing: it only fetches what's absent.
   if (!hasVanilla || !complete()) await installVanilla(say);
   if (!complete()) throw new Error('Minecraft is still missing files after the download. Check the connection and press Play again.');

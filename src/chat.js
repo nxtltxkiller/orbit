@@ -101,6 +101,7 @@ function listen(topic, onEnvelope) {
   let stopped = false, wait = 2000, req = null;
   const connect = () => {
     if (stopped) return;
+    let once = false; const again = () => { if (!once) { once = true; retry(); } };   // a cut connection gives 'close' only
     const since = load().since[topic] || '12h';
     req = https.get({ host: RELAY, path: `/${topic}/json?since=${encodeURIComponent(since)}`, headers: { 'User-Agent': 'Orbit' } }, res => {
       wait = 2000;
@@ -117,9 +118,9 @@ function listen(topic, onEnvelope) {
           try { onEnvelope(m.message, m.time); } catch (e) { /* not for us, or damaged: skip */ }
         }
       });
-      res.on('end', retry);
+      res.on('close', again); res.on('error', () => {});
     });
-    req.on('error', retry);
+    req.on('error', again);
   };
   const retry = () => { if (!stopped) setTimeout(connect, wait); wait = Math.min(wait * 2, 60000); };
   streams.set(topic, { stop: () => { stopped = true; if (req) req.destroy(); } });

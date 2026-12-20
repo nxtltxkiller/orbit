@@ -25,8 +25,7 @@ final class Playtime {
 
     static synchronized long minutes() {
         if (minutes < 0) {
-            minutes = 0;
-            try { if (Files.exists(FILE)) { java.util.regex.Matcher mm = java.util.regex.Pattern.compile("\"minutes\":(\\d+)").matcher(Files.readString(FILE)); if (mm.find()) minutes = Long.parseLong(mm.group(1)); } } catch (Exception ignored) {}
+            try { if (Files.exists(FILE)) { java.util.regex.Matcher mm = java.util.regex.Pattern.compile("\"minutes\":(\\d+)").matcher(Ranked.read(FILE)); if (mm.find()) minutes = Long.parseLong(mm.group(1)); } if (minutes < 0) minutes = 0; } catch (Exception e) { return 0; }   // could not read it: ask again, never count from 0
         }
         return minutes;
     }
@@ -59,6 +58,7 @@ final class Playtime {
         lastTick = now;
         if (carryMs >= 60_000) {
             minutes();
+            if (minutes < 0) return;
             long add = carryMs / 60_000; minutes += add; carryMs %= 60_000;
             for (long k = 0; k < add; k++) try { Winter.minute(); } catch (Throwable ignored) {}
             if (minutes / 30 != lastSent / 30 || lastSent < 0) { lastSent = minutes; publish(minutes); }   // the owner's Admin page lists everyone's

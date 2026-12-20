@@ -612,12 +612,14 @@ fn launcher(app: &mut App, st: &mut Tune, ui: &mut egui::Ui) {
         if let Some(to) = pick_game {
             let (vv, c, mods, sets, sh) = (st.vers.clone(), ui.ctx().clone(), app.paths.mods(), app.paths.data.join("modsets"), app.shared.clone());
             vv.lock().unwrap().busy = Some("Working...".into());
+            app.shared.lock().unwrap().state = crate::State::Busy("Switching Minecraft".into()); // no Play on half a mods folder
             std::thread::spawn(move || {
                 let say = |t: String| { vv.lock().unwrap().busy = Some(t); c.request_repaint(); };
                 let r = versions::switch_game(&mods, &sets, &game, &to, &say);
                 let l = versions::loaders(&to);
                 { let mut v = vv.lock().unwrap(); v.busy = None; v.loaders = l; }
                 let mut s = sh.lock().unwrap();
+                s.state = crate::State::Idle;
                 match r {
                     Ok(msg) => { s.settings_patch.push(("gameVersion".into(), to.into())); s.settings_patch.push(("loaderVersion".into(), "auto".into())); s.toast = Some((msg, std::time::Instant::now())); }
                     Err(e) => s.toast = Some((e, std::time::Instant::now())),

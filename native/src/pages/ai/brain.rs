@@ -64,7 +64,8 @@ pub fn start(data: &Path, custom_python: &str, log: impl Fn(String) + Send + Syn
 /// Asks the trainer to stop after its current step (it checkpoints every update), then makes sure after 8 s.
 pub fn stop(data: &Path) {
     let _ = std::fs::write(dir(data).join("stop"), "");
-    std::thread::spawn(|| { std::thread::sleep(Duration::from_secs(8)); if let Some(mut c) = TRAINER.lock().unwrap().take() { let _ = c.kill(); } });
+    let pid = TRAINER.lock().unwrap().as_ref().map(|c| c.id()); // this one, not one started again within the 8 s
+    std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(8)); let mut t = TRAINER.lock().unwrap(); if t.as_ref().map(|c| c.id()) == pid { if let Some(mut c) = t.take() { let _ = c.kill(); } } });
 }
 
 #[derive(Clone, Debug, Default)]

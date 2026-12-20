@@ -71,6 +71,8 @@ function sync(modsDir, heldDir, loader, mc) {
   const info = f => { try { return JSON.parse(readEntry(f, 'fabric.mod.json').toString('utf8')); } catch { return null; } };
   const gone = new Set();
   for (const h of held) { const j = info(path.join(heldDir, h.file)); if (j) [j.id, ...(j.provides || [])].forEach(i => gone.add(i)); }
+  // another copy that does fit is still there: nothing is missing
+  for (const n of jars(modsDir)) { if (/\.disabled$/i.test(n)) continue; const j = info(path.join(modsDir, n)); if (j) [j.id, ...(j.provides || [])].forEach(i => gone.delete(i)); }
   for (let more = gone.size > 0; more;) {
     more = false;
     for (const n of jars(modsDir)) {

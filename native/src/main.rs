@@ -53,6 +53,7 @@ struct Shared {
 
 
 struct App {
+    foreign: Arc<std::sync::atomic::AtomicBool>, // a game from any Orbit process is running (its marker)
     paths: Arc<launch::Paths>,
     settings: Value,
     shared: Arc<Mutex<Shared>>,
@@ -90,7 +91,7 @@ const LOGO: &[u8] = include_bytes!("../../ui/orbit.png");
 
 fn settings_file(p: &launch::Paths) -> PathBuf { p.data.join("settings.json") }
 fn load_settings(p: &launch::Paths) -> Value {
-    let mut s: Value = std::fs::read_to_string(settings_file(p)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}));
+    let mut s = multi::read_json(&settings_file(p)).unwrap_or(json!({}));
     let defaults = json!({ "renderer": "opengl", "ramMb": 4096, "javaPath": "", "extraJvmArgs": "", "stutterMeter": true, "hideWhilePlaying": true,
         "highPriority": true, "gc": "g1", "fixedHeap": false, "offlineName": "", "overrides": {}, "clientId": "", "gameVersion": "1.21.11", "loaderVersion": "auto", "reduceMotion": false });
     for (k, v) in defaults.as_object().unwrap() { if s.get(k).is_none() { s[k] = v.clone(); } }
@@ -206,6 +207,31 @@ fn prepare_main(paths: &launch::Paths, settings: &Value, sh: &Mutex<Shared>, ctx
             }
             say("Preparing mods".into());
         }
+        // FSR upscaling + frame generation: the switch installs FSR Reloaded from Modrinth once, then turns it on or off (main.js)
+        let mut settings = settings.clone();
+        {
+            let req = paths.data.join("fsr-request"); // the in-game FSR button asked for it (Right Shift panel)
+            if req.exists() { let _ = std::fs::remove_file(&req); settings["fsrMod"] = true.into(); sh.lock().unwrap().settings_patch.push(("fsrMod".into(), true.into())); }
+            let on = settings["fsrMod"] == true;
+            let jar = || std::fs::read_dir(paths.mods()).into_iter().flatten().flatten().map(|e| e.path()).find(|f| {
+                let n = f.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+                n.starts_with("fsr-reloaded") && (n.ends_with(".jar") || n.ends_with(".jar.disabled")) });
+            if on && jar().is_none() {
+                set(State::Busy("Installing FSR".into()));
+                if let Err(e) = pages::install_mod(&paths.instance, &paths.data, "fsr-reloaded") {
+                    push_log(sh, format!("[Orbit] FSR: {e}"));
+                    sh.lock().unwrap().toast = Some((format!("FSR could not be set up: {e}"), Instant::now()));
+                }
+            }
+            if let Some(id) = jar().and_then(|f| modcheck::info(&f)).and_then(|j| j["id"].as_str().map(str::to_string)) {
+                if !settings["overrides"].is_object() { settings["overrides"] = json!({}); }
+                let keys = [format!("opengl:{id}"), format!("vulkan:{id}")];
+                if keys.iter().any(|k| settings["overrides"][k] != on) {
+                    for k in keys { settings["overrides"][k] = on.into(); }
+                    sh.lock().unwrap().settings_patch.push(("overrides".into(), settings["overrides"].clone()));
+                }
+            }
+        }
         // Mods the chosen loader / Minecraft can't run are held aside (Fabric would refuse to start), and come back once they fit.
         {
             let mc = settings["gameVersion"].as_str().unwrap_or("1.21.11").to_string();
@@ -239,6 +265,7 @@ type Prepare = Box<dyn FnOnce(&(dyn Fn(&str) + Sync)) -> Result<(), String> + Se
 
 fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, ctx: egui::Context, offline: bool, server: String, bot: bool, mut alt: Option<(launch::Alt, Option<Prepare>)>) {
     let set = |st: State| { sh.lock().unwrap().state = st; ctx.request_repaint(); };
+    let launched = std::cell::Cell::new(false);
     let result = (|| -> Result<(), String> {
         if tasklist_has(&["/FI", "IMAGENAME eq Lunar Client.exe"], "Lunar Client.exe") {
             return Err("Lunar Client is open. Its Overwolf overlay injects into every Minecraft on this PC, Orbit's too (that caused your freezes). Close Lunar, then press Play.".into());
@@ -332,6 +359,7 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
             }));
         }
         set(State::Running);
+        launched.set(true);
         // Lunar's Overwolf host injects into ANY Minecraft it sees: check ours stayed clean.
         { let (pid, sess, sh) = (child.id(), sess.clone(), sh.clone());
           std::thread::spawn(move || {
@@ -387,12 +415,13 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
     // other games still running: the state stays Running (a launch in progress keeps its own Busy text)
     let mut s = sh.lock().unwrap();
     let others = s.games.count() > 0;
+    let other_launch = launched.get() && matches!(s.state, State::Busy(_)); // this game ended while another one is being prepared
     match result {
-        Ok(()) => if !others { s.state = State::Idle; },
+        Ok(()) => if !others && !other_launch { s.state = State::Idle; },
         Err(e) => {
             if s.log.len() >= 4000 { s.log.pop_front(); }
             s.log.push_back(format!("[Orbit] {e}"));
-            if others { s.toast = Some((e, Instant::now())); if !matches!(s.state, State::Busy(_)) { s.state = State::Running; } } else { s.state = State::Failed(e); }
+            if others || other_launch { s.toast = Some((e, Instant::now())); if !other_launch { s.state = State::Running; } } else { s.state = State::Failed(e); }
         }
     }
     drop(s);
@@ -420,6 +449,7 @@ impl App {
         style(&cc.egui_ctx);
         let paths = Arc::new(launch::Paths::new());
         let settings = load_settings(&paths);
+        pages::set_mc(settings["gameVersion"].as_str().unwrap_or(""));
         let account = accounts::active(&paths.data);
         let shared = Arc::new(Mutex::new(Shared { state: State::Idle, log: VecDeque::new(), account: account.clone(), signing_in: false, toast: None, mods: None, mods_busy: false,
             settings_patch: vec![], skin: None, panos: vec![], pings: HashMap::new(), games: Default::default(), finished: vec![] }));
@@ -448,7 +478,11 @@ impl App {
         let (_, month, _) = sys::today();
         let winter = month == 12 || month == 1;
         let ranked = read_ranked(&paths);
+        let foreign = Arc::new(std::sync::atomic::AtomicBool::new(!multi::markers(&paths.data, pid_alive).is_empty()));
+        { let (f, data) = (Arc::downgrade(&foreign), paths.data.clone());
+          std::thread::spawn(move || while let Some(f) = f.upgrade() { f.store(!multi::markers(&data, pid_alive).is_empty(), std::sync::atomic::Ordering::Relaxed); drop(f); std::thread::sleep(Duration::from_secs(3)); }); }
         App {
+            foreign,
             page: std::env::var("ORBIT_PAGE").ok().and_then(|p| Page::from_id(&p)).unwrap_or(Page::Games),
             paths, settings, shared, server: String::new(), offline: false, bot: true, search: String::new(),
             icons: HashMap::new(), panos: vec![], pano_px: vec![], skin_tex: None, servers, ranked, ranked_at: Instant::now(), mem: sys::mem_mb(), mem_at: Instant::now(), winter, account_menu: std::env::var("ORBIT_ACCOUNT_MENU").is_ok(), // test hook: open the avatar popup
@@ -458,7 +492,7 @@ impl App {
         }
     }
 
-    fn persist(&self) { save_settings(&self.paths, &self.settings); }
+    fn persist(&self) { pages::set_mc(self.settings["gameVersion"].as_str().unwrap_or("")); save_settings(&self.paths, &self.settings); }
     /// Page-owned state that lives as long as the app: `let st = app.state::<MyState>();`
     fn state<T: Default + 'static>(&mut self) -> &mut T {
         self.states.entry(std::any::TypeId::of::<T>()).or_insert_with(|| Box::new(T::default())).downcast_mut::<T>().unwrap()
@@ -486,7 +520,8 @@ impl App {
         if let Some(p) = go { self.go(p, ctx); }
     }
     fn renderer(&self) -> String { self.settings["renderer"].as_str().unwrap_or("opengl").to_string() }
-    fn busy(&self) -> bool { matches!(self.shared.lock().unwrap().state, State::Running | State::Busy(_)) }
+    /// Running, launching, or a game an earlier Orbit window started is still up (it closes itself on Play).
+    fn busy(&self) -> bool { self.foreign.load(std::sync::atomic::Ordering::Relaxed) || matches!(self.shared.lock().unwrap().state, State::Running | State::Busy(_)) }
     /// Play may start a game: nothing is launching, and no game runs unless "Allow more than one game" is on.
     fn can_play(&self) -> bool {
         let s = self.shared.lock().unwrap();
@@ -529,7 +564,8 @@ impl App {
 
     fn start_game(&mut self, ctx: &egui::Context) {
         if !self.can_play() { return; }
-        let (p, s, sh, c, off, srv, bot) = (self.paths.clone(), self.settings.clone(), self.shared.clone(), ctx.clone(), self.offline, self.server.trim().to_string(), self.bot);
+        let (p, mut s, sh, c, off, srv, bot) = (self.paths.clone(), self.settings.clone(), self.shared.clone(), ctx.clone(), self.offline, self.server.trim().to_string(), self.bot);
+        if pages::in_party(self) { s["closeOnLaunch"] = false.into(); } // the party lives in this window: minimise instead
         self.shared.lock().unwrap().state = State::Busy("Preparing".into());
         keep_game(std::thread::spawn(move || play(p, s, sh, c, off, srv, bot, None)), self);
     }

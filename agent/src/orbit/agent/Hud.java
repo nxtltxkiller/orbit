@@ -124,7 +124,7 @@ public final class Hud {
             if (m == stamp) return;
             stamp = m;
             Properties p = new Properties();
-            if (m >= 0) try (InputStream in = Files.newInputStream(FILE)) { p.load(in); }
+            if (m >= 0) try (InputStream in = Files.newInputStream(FILE)) { p.load(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8)); }
             cfg = p; version++;
         } catch (Exception ignored) {}
     }
@@ -152,7 +152,7 @@ public final class Hud {
             Path f = PROFILE_DIR.resolve(to + ".properties");
             if (Files.exists(f)) {
                 Properties next = new Properties();
-                try (InputStream in = Files.newInputStream(f)) { next.load(in); }
+                try (InputStream in = Files.newInputStream(f)) { next.load(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8)); }
                 Properties p = new Properties();
                 for (String k : cfg.stringPropertyNames()) if (!layoutKey(k, ids)) p.setProperty(k, cfg.getProperty(k));
                 for (String k : next.stringPropertyNames()) if (layoutKey(k, ids)) p.setProperty(k, next.getProperty(k));
@@ -189,7 +189,7 @@ public final class Hud {
     static void save() {
         try {
             StringBuilder out = new StringBuilder("# Orbit HUD layout. Edit it in game (Right Shift) or in Orbit > HUD.\n");
-            new TreeMap<>(cfg).forEach((k, v) -> out.append(k).append('=').append(v).append('\n'));
+            new TreeMap<>(cfg).forEach((k, v) -> out.append(k).append('=').append(String.valueOf(v).replace("\\", "\\\\")).append('\n'));
             Files.createDirectories(FILE.getParent());
             Files.writeString(FILE, out);
             stamp = Files.getLastModifiedTime(FILE).toMillis();
@@ -489,7 +489,6 @@ public final class Hud {
             if (!ready) init(context);
             if (!cachedTried) { cachedTried = true; registerCached(client.getClass().getClassLoader()); }   // once, even when the title menu ran init first
             Playtime.tick(fWorld.get(client) != null);
-            if (fWorld.get(client) == null) Minimap.left();   // saves the explored map when you leave a world
             Warm.hud(client);
             Staff.any();
             Troll.tick();   // troll week: holds a freeze
@@ -1473,9 +1472,11 @@ public final class Hud {
 
     // Toggle Sprint keeps the sprint key held while the module is on (not while frozen by troll week, not in menus);
     // Fullbright raises gamma past the slider's limit and puts the old value back when switched off.
-    private static Object gammaOpt; private static java.lang.reflect.Field gammaVal; private static Object gammaBefore;
+    private static Object gammaOpt; private static java.lang.reflect.Field gammaVal; private static boolean bright, fovBack;
     private static Method setPressed; private static Object sprintKey;
     private static boolean sprintingNow() { try { Object pl = fPlayer.get(client); return pl != null && (Boolean) Refl.method(pl, "method_5624").invoke(pl); } catch (Throwable t) { return false; } }
+    /** Client tick: what has to go on while the HUD is hidden (F1) and does not draw. */
+    static void tick() throws Exception { if (ready && !failed && fWorld.get(client) != null) { toggles(); Waypoints.tick(); Tweaks.time(); } }
     private static void toggles() {
         try {
             if (b("sprint", "on", false) && fWorld.get(client) != null) {
@@ -1485,8 +1486,14 @@ public final class Hud {
             }
             boolean fb = b("fullbright", "on", false);
             if (gammaOpt == null) { gammaOpt = Refl.method(options, "method_42473").invoke(options); gammaVal = gammaOpt.getClass().getDeclaredField("field_37868"); gammaVal.setAccessible(true); }
-            if (fb && gammaBefore == null) { gammaBefore = gammaVal.get(gammaOpt); gammaVal.set(gammaOpt, 15.0); }
-            else if (!fb && gammaBefore != null) { gammaVal.set(gammaOpt, gammaBefore); gammaBefore = null; }
+            float kept = f("gamma", "before", -1);   // options.txt cannot hold 15 and drops the line, so the player's own value is kept here
+            if (fb && !bright) { if (kept < 0) { put("gamma", "before", gammaVal.get(gammaOpt)); save(); } gammaVal.set(gammaOpt, 15.0); bright = true; }
+            else if (!fb && (bright || kept >= 0)) { gammaVal.set(gammaOpt, kept < 0 ? 0.5 : (double) kept); bright = false; if (kept >= 0) { put("gamma", "before", -1); save(); } }
+            if (!fovBack && !cfg.isEmpty()) {   // FOV Changer above 110: the game reads it back as 70
+                fovBack = true;
+                int want = (int) f("fov", "want", -1);
+                if (want > 110 && Fx.optInt(Fx.FOV, 70) == 70) Fx.setOptInt(Fx.FOV, want);
+            }
         } catch (Throwable t) { System.out.println("[Orbit] toggles: " + t); }
         motionBlur();
     }
@@ -1520,13 +1527,13 @@ public final class Hud {
     private static Method optSet, optGet;
     static void zoomKey(boolean down) {
         try {
-            if (!b("zoom", "on", false)) return;
+            if (down && !b("zoom", "on", false)) return;
             if (fovOption == null) {
                 fovOption = Refl.method(options, "method_41808").invoke(options);
                 optGet = Refl.method(fovOption, "method_41753"); optSet = Refl.method(fovOption, "method_41748", Object.class);
             }
             if (down && !zooming) { fovBefore = (Integer) optGet.invoke(fovOption); optSet.invoke(fovOption, 30); zooming = true; }
-            else if (!down && zooming) { if (fovBefore != null) optSet.invoke(fovOption, fovBefore); zooming = false; }
+            else if (!down && zooming) { zooming = false; if (fovBefore != null) { java.lang.reflect.Field val = fovOption.getClass().getDeclaredField("field_37868"); val.setAccessible(true); val.set(fovOption, fovBefore); }   /* written straight in: the setter refuses more than 110 */ }
         } catch (Throwable t) { System.out.println("[Orbit] zoom off: " + t); }
     }
     // Lyrics: no box, just the words. The line being sung is big and white, the next one smaller and grey (below, above or
@@ -1590,7 +1597,7 @@ public final class Hud {
     private static final ArrayDeque<double[]> samples = new ArrayDeque<>();
 
     private static void trackSpeed(Object player) throws Exception {
-        if (!b("speed", "on", false)) return;
+        if (!b("speed", "on", false) && !b("position", "on", false) && !Ai.isOn()) return;
         long t = System.nanoTime();
         if (t - speedAt < 20_000_000L) return;   // one sample per 20 ms: at 2000 FPS the window held ~1000 samples, summed every frame
         if (t - speedAt > 200_000_000L) { lastX = Double.NaN; samples.clear(); speedSum = 0; }   // after a pause: no jump from the old spot

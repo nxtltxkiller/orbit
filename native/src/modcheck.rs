@@ -40,7 +40,7 @@ pub fn satisfies(ver: &str, spec: &Value) -> bool {
     }
 }
 
-fn info(f: &Path) -> Option<Value> { serde_json::from_slice(&read_entry(f, "fabric.mod.json")?).ok() }
+pub fn info(f: &Path) -> Option<Value> { serde_json::from_slice(&read_entry(f, "fabric.mod.json")?).ok() }
 
 fn show(v: &Value) -> String { match v { Value::Array(a) => a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" or "), Value::String(s) => s.clone(), x => x.to_string() } }
 
@@ -92,6 +92,8 @@ pub fn sync(mods: &Path, held_dir: &Path, loader: &str, mc: &str) -> Result<(Vec
         }
     }
     let mut gone: HashSet<String> = held_at.iter().filter_map(|f| info(f)).flat_map(|j| ids(&j)).collect();
+    // another copy that does fit is still there: nothing is missing
+    for n in jars(mods).iter().filter(|n| !n.to_lowercase().ends_with(".disabled")) { if let Some(j) = info(&mods.join(n)) { for i in ids(&j) { gone.remove(&i); } } }
     let mut more = !gone.is_empty();
     while more {
         more = false;
