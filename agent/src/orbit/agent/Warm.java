@@ -74,6 +74,7 @@ final class Warm {
 
     private static void run() {
         try {
+            Hotbars.preload(Class.forName("net.minecraft.class_310", false, knot).getMethod("method_1551").invoke(null));
             if (Files.exists(FILE)) { List<String> l = new ArrayList<>(); for (String s : Files.readAllLines(FILE)) if (keep(s = s.trim())) l.add(s); list = l; }
             Set<String> have = loaded();
             atTitle = have;
