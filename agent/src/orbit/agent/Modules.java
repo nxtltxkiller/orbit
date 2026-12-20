@@ -103,7 +103,7 @@ final class Modules {
         Card pm = new Card("x:packmaker", "Pack Maker", "Paint any item, or pick a quick look", C_VISUAL);
         pm.gear = () -> { Hud.save(); Looks.open(Looks.PAINT); }; l.add(pm);
         if (phoneMod()) {
-            Card ph = flag("x:phone", "Pocket Phone", "A phone in your off hand: calls, reels, photos  ·  Z takes it out", C_QOL, "phone", "on", false);
+            Card ph = flag("x:phone", "Pocket Phone", "A phone in your off hand: calls, reels, photos  ·  Page Up opens it", C_QOL, "phone", "on", false);
             ph.gear = Modules::phoneSettings; l.add(ph);
         }
         // QoL
