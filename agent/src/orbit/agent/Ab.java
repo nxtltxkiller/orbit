@@ -83,15 +83,22 @@ public final class Ab {
     private static long at, last;
     private static final long[] n = new long[2], t = new long[2];
 
+    private static final int[][] hist = new int[2][20000];   // whole microseconds
+    /** Mean length of the slowest 1% of a side's frames, in us ("1% low"). */
+    private static double slow(int k) {
+        long want = Math.max(1, n[k] / 100), got = 0; double sum = 0;
+        for (int i = 19999; i >= 0 && got < want; i--) { long c = Math.min(hist[k][i], want - got); got += c; sum += c * (double) i; }
+        return sum / got;
+    }
     /** Every frame, render thread. */
     static void frame() {
         long now = System.nanoTime();
         if (at == 0) at = now + 22_000_000_000L;   // loading and warm-up first
         long in = now - at;
-        if (in > 300_000_000L && in < 2_000_000_000L) { int k = on ? 1 : 0; n[k]++; t[k] += now - last; }
+        if (in > 300_000_000L && in < 2_000_000_000L) { int k = on ? 1 : 0; n[k]++; t[k] += now - last; hist[k][(int) Math.min(19999, (now - last) / 1000)]++; }
         if (in > 2_000_000_000L) {
             at = now; on = !on; skipping = on;
-            if (on) System.out.println(String.format(java.util.Locale.ROOT, "[Orbit] AB off %.1f us, on %.1f us, on is %.1f%% faster", t[0] / 1e3 / n[0], t[1] / 1e3 / n[1], 100 * (((double) t[0] / n[0]) / ((double) t[1] / n[1]) - 1)));
+            if (on) System.out.println(String.format(java.util.Locale.ROOT, "[Orbit] AB off %.1f us, on %.1f us, on is %.1f%% faster; slowest 1%%: off %.0f us, on %.0f us", t[0] / 1e3 / n[0], t[1] / 1e3 / n[1], 100 * (((double) t[0] / n[0]) / ((double) t[1] / n[1]) - 1), slow(0), slow(1)));
         }
         last = now;
     }

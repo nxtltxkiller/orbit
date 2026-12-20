@@ -462,6 +462,7 @@ public final class Hud {
      *  refresh), so what must follow the camera waits for renderLive: it used to be baked in too, and the 60-a-second
      *  copy trailed behind the live marker while turning. */
     public static void render(Object context) {
+        Fences.early();
         liveLater = intoGnetum();
         if (!liveLater) draw(context);
     }
