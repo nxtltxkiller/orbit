@@ -368,15 +368,22 @@ public final class Hud {
                 }
                 return null;
             });
+            try { hRendering = java.lang.invoke.MethodHandles.lookup().findStaticGetter(Class.forName("me.decce.gnetum.Gnetum", false, cl), "rendering", boolean.class); }
+            catch (Throwable t) { System.out.println("[Orbit] live markers also go into the cached layer: " + t); }
             reg.getMethod("addLast", idc, el).invoke(null, id, element);
             cached = true;
             System.out.println("[Orbit] HUD modules draw in Gnetum's cached layer");
         } catch (Throwable t) { System.out.println("[Orbit] cached HUD off: " + t); }
     }
+    /** The screen effects are in Gnetum's cached layer right now (60 draws a second are plenty for flames that move 20 times). */
+    static boolean fxCached() { return cached && !editing && System.nanoTime() - fxCachedAt < 500_000_000L; }
+    private static long fxCachedAt;
     private static void cachedRender(Object context) {
         if (!cached || editing || failed || !ready || context == null) return;
         if (Boolean.getBoolean("orbit.bench")) { cachedCalls++; long n = System.currentTimeMillis(); if (n - cachedLog > 5000) { System.out.println("[Orbit] cached HUD redraws/s " + cachedCalls * 1000 / Math.max(1, n - cachedLog)); cachedCalls = 0; cachedLog = n; } }
         try {
+            fxCachedAt = System.nanoTime();
+            for (int i = 0; i < 4; i++) Pets.screenFx(context, sW(context), sH(context), System.currentTimeMillis());   // the full glow: it was four layers deep before, when live drawing also ended up in this layer
             boolean hudOn = Boolean.parseBoolean(cfg.getProperty("hud.enabled", "true")) && !cfg.isEmpty() && !Pets.wheelOpen();   // the emote wheel gets a clean screen
             if (!hudOn) return;
             Object player = fPlayer.get(client);
@@ -447,7 +454,24 @@ public final class Hud {
     private static int sH(Object c) throws Exception { if (hSH == null) dcHandles(); try { return (int) hSH.invokeExact(c); } catch (Exception | Error e) { throw e; } catch (Throwable e) { throw new RuntimeException(e); } }
     private static Object mats(Object c) throws Exception { if (hMats == null) dcHandles(); try { return (Object) hMats.invokeExact(c); } catch (Exception | Error e) { throw e; } catch (Throwable e) { throw new RuntimeException(e); } }
 
+    /** The main HUD has drawn. While Gnetum is filling its cached layer this context goes into that layer (three times a
+     *  refresh), so what must follow the camera waits for renderLive: it used to be baked in too, and the 60-a-second
+     *  copy trailed behind the live marker while turning. */
     public static void render(Object context) {
+        liveLater = intoGnetum();
+        if (!liveLater) draw(context);
+    }
+    /** The whole HUD is done and the context goes to the screen again. */
+    public static void renderLive(Object context) {
+        if (liveLater) { liveLater = false; draw(context); }
+    }
+    private static boolean liveLater;
+    private static java.lang.invoke.MethodHandle hRendering;   // Gnetum.rendering, once its layer holds Orbit's modules
+    private static boolean intoGnetum() {
+        if (!cached || hRendering == null) return false;
+        try { return (boolean) hRendering.invokeExact(); } catch (Throwable t) { hRendering = null; return false; }
+    }
+    private static void draw(Object context) {
         if (failed || context == null) return;
         try {
             if (!ready) init(context);

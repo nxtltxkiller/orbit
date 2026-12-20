@@ -19,7 +19,42 @@ public final class Ab {
     /** -Dorbit.bench.skip=net/minecraft/class_329.method_1753 : that void method does nothing on the "on" side, so the
      *  difference is what it really costs (profilers overrate code full of safepoints and cannot see the driver). */
     static final String SKIP = System.getProperty("orbit.bench.skip", "");
-    static boolean wants(String name) { return RUN && name != null && SKIP.startsWith(name + "."); }
+    static boolean wants(String name) { return RUN && name != null && SKIP.startsWith(name + ".") || TIMED && name != null && TIME.contains(name + "."); }
+
+    /** -Dorbit.bench.time=a/B.c,d/E.f : microseconds per frame inside these methods (nested ones count in both), every 5 s. */
+    static final String TIME = "," + System.getProperty("orbit.bench.time", "") + ",";
+    static final boolean TIMED = TIME.length() > 2;
+    private static final java.util.LinkedHashMap<String, long[]> spent = new java.util.LinkedHashMap<>();
+    private static long frames, since;
+    public static void end(long t0, String key) { long d = System.nanoTime() - t0; if (Thread.currentThread() == Meter.renderThread()) { long[] a = spent.computeIfAbsent(key, k -> new long[2]); a[0] += d; a[1]++; } }
+    static void timeFrame() {
+        long now = System.nanoTime(); frames++;
+        if (now - since < 5_000_000_000L) return;
+        StringBuilder b = new StringBuilder(String.format(java.util.Locale.ROOT, "[Orbit] TIME frame %.1f us", (now - since) / 1e3 / frames));
+        spent.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue()[0], x.getValue()[0])).forEach(e -> b.append(String.format(java.util.Locale.ROOT, " | %s %.1f x%.1f", e.getKey(), e.getValue()[0] / 1e3 / frames, (double) e.getValue()[1] / frames)));
+        System.out.println(b.toString());
+        spent.clear(); frames = 0; since = now;
+    }
+    static byte[] time(String self, byte[] bytes) {
+        ClassReader r = new ClassReader(bytes);
+        ClassWriter w = new ClassWriter(r, ClassWriter.COMPUTE_MAXS);
+        r.accept(new ClassVisitor(Opcodes.ASM9, w) {
+            @Override public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+                MethodVisitor m = super.visitMethod(access, name, desc, sig, ex);
+                if (!TIME.contains("," + self + "." + name + ",") || (access & Opcodes.ACC_ABSTRACT) != 0) return m;
+                String key = self.substring(self.lastIndexOf('/') + 1).replace("class_", "") + "." + name.replace("method_", "");
+                return new org.objectweb.asm.commons.LocalVariablesSorter(Opcodes.ASM9, access, desc, m) {
+                    int at;
+                    @Override public void visitCode() { super.visitCode(); at = newLocal(org.objectweb.asm.Type.LONG_TYPE); super.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false); mv.visitVarInsn(Opcodes.LSTORE, at); }
+                    @Override public void visitInsn(int op) {
+                        if (op >= Opcodes.IRETURN && op <= Opcodes.RETURN) { mv.visitVarInsn(Opcodes.LLOAD, at); mv.visitLdcInsn(key); mv.visitMethodInsn(Opcodes.INVOKESTATIC, "orbit/agent/Ab", "end", "(JLjava/lang/String;)V", false); }
+                        super.visitInsn(op);
+                    }
+                };
+            }
+        }, ClassReader.EXPAND_FRAMES);
+        return w.toByteArray();
+    }
     static byte[] skip(byte[] bytes) {
         ClassReader r = new ClassReader(bytes);
         ClassWriter w = new ClassWriter(r, ClassWriter.COMPUTE_MAXS);

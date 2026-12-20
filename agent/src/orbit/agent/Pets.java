@@ -1717,14 +1717,14 @@ public final class Pets {
                 System.out.println("[Orbit] demo emote " + (e >= 0 ? EMOTES[e] : "?"));
             }
             if (!cosSent && self() != null) publishCos();
-            screenFx(ctx, w, h, now);
+            if (!Hud.fxCached()) screenFx(ctx, w, h, now);
             if (WHEEL_TEST && !wheel && now - wheelAt > 4000) { wheel = true; wheelAt = 0; pick = (pick + 1) % 4; }   // test only: open, pick moves
             if (!wheel) return;
             wheelDraw(ctx, w, h, now);
         } catch (Throwable t) { off(t); }
     }
 
-    /** The screen-edge aura, dragon glow and hand flames (every frame; caching them in Gnetum's layer measured no gain, 2026-12-13). */
+    /** The screen-edge aura, dragon glow and hand flames (drawn in Gnetum's cached layer when there is one: 3-4% more FPS than every frame, same-game test 2026-12-20). */
     static void screenFx(Object ctx, int w, int h, long now) throws Exception {
         if (failed || !ready || ctx == null || Ui.covered()) return;   // a full-screen Orbit menu hides the screen effects: don't draw them under it
         int myAura = Math.min(myCos()[2], AURAS.length - 1);

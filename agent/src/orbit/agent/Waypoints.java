@@ -1267,23 +1267,30 @@ public final class Waypoints {
     private static void diamond(float cx, float cy, float r, int col) {
         Ui.line(cx - r / 2, cy - r / 2, cx + r / 2, cy + r / 2, r * 1.4142f, col);
     }
+    /** Markers used to be drawn four layers deep with Gnetum on (see Hud.render); one layer this strong looks the same. */
+    private static int deep(int a) {
+        if (!Hud.cached) return a;
+        float q = 1 - a / 255f;
+        q *= q;
+        return Math.round(255 * (1 - q * q));
+    }
     private static void point(Mk m, float s) throws Exception {
         int al = Math.round(m.a * 255);
         Wp w = m.s.w;
         float r = 5.2f * s;
-        diamond(m.sx, m.sy + 0.8f * s, r + 1.6f * s, (Math.round(al * 0.35f) << 24));          // soft shadow
-        diamond(m.sx, m.sy, r + 1f * s, (Math.round(al * 0.9f) << 24) | 0x0E0F12);             // dark rim
-        diamond(m.sx, m.sy, r, (al << 24) | w.color);
-        diamond(m.sx, m.sy - r * 0.32f, r * 0.42f, (Math.round(al * 0.22f) << 24) | 0xFFFFFF);  // a little sheen on top
-        int ink = (al << 24) | (luma(w.color) > 150 ? 0x101114 : 0xFFFFFF);
+        diamond(m.sx, m.sy + 0.8f * s, r + 1.6f * s, (deep(Math.round(al * 0.35f)) << 24));          // soft shadow
+        diamond(m.sx, m.sy, r + 1f * s, (deep(Math.round(al * 0.9f)) << 24) | 0x0E0F12);             // dark rim
+        diamond(m.sx, m.sy, r, (deep(al) << 24) | w.color);
+        diamond(m.sx, m.sy - r * 0.32f, r * 0.42f, (deep(Math.round(al * 0.22f)) << 24) | 0xFFFFFF);  // a little sheen on top
+        int ink = (deep(al) << 24) | (luma(w.color) > 150 ? 0x101114 : 0xFFFFFF);
         if (w.icon == 0) diamond(m.sx, m.sy, r * 0.36f, ink);
-        else icon(w.icon, m.sx - r * 0.5f, m.sy - r * 0.5f, r, ink, (al << 24) | w.color);
+        else icon(w.icon, m.sx - r * 0.5f, m.sy - r * 0.5f, r, ink, (deep(al) << 24) | w.color);
         if (m.edge) {   // a chevron pointing the way
             float len = (float) Math.hypot(m.ex, m.ey);
             if (len > 0.01f) {
                 float dx = m.ex / len, dy = m.ey / len, tipX = m.sx + dx * (r + 4 * s), tipY = m.sy + dy * (r + 4 * s), bxx = m.sx + dx * (r + 1.2f * s), byy = m.sy + dy * (r + 1.2f * s);
-                Ui.line(bxx - dy * 2.6f * s, byy + dx * 2.6f * s, tipX, tipY, 1.1f * s, (al << 24) | w.color);
-                Ui.line(bxx + dy * 2.6f * s, byy - dx * 2.6f * s, tipX, tipY, 1.1f * s, (al << 24) | w.color);
+                Ui.line(bxx - dy * 2.6f * s, byy + dx * 2.6f * s, tipX, tipY, 1.1f * s, (deep(al) << 24) | w.color);
+                Ui.line(bxx + dy * 2.6f * s, byy - dx * 2.6f * s, tipX, tipY, 1.1f * s, (deep(al) << 24) | w.color);
             }
         }
     }
@@ -1295,7 +1302,7 @@ public final class Waypoints {
         float nw = name.isEmpty() ? 0 : Ui.width(name, sc), dw = d.isEmpty() ? 0 : Ui.width(d, sc * 0.9f);
         float lw = nw + gap + dw + 8 * s, lh = Math.max(7.5f, 9 * s), y1 = ly - lh;
         float lx = Math.max(2, Math.min(W - lw - 2, cx - lw / 2));
-        if (oLabelBg > 0.01f) Ui.rrect(lx, y1, lx + lw, ly, lh / 2, (Math.round(al * oLabelBg) << 24) | 0x0E0F12);
+        if (oLabelBg > 0.01f) Ui.rrect(lx, y1, lx + lw, ly, lh / 2, (deep(Math.round(al * oLabelBg)) << 24) | 0x0E0F12);
         float ty = y1 + (lh - 7 * sc) / 2 + 0.3f;
         int nameRgb = oColorNames ? bright(m.s.w.color) : 0xF4F5F8;
         if (!name.isEmpty()) shadowed(name, lx + 4 * s, ty, al, nameRgb, sc);
@@ -1303,8 +1310,8 @@ public final class Waypoints {
     }
     /** Label text, with a soft drop shadow when Text shadow is on (one text-pixel down-right, dark). */
     private static void shadowed(String t, float x, float y, int al, int rgb, float sc) throws Exception {
-        if (oShadow) Ui.text(t, x + sc, y + sc, (Math.round(al * 0.75f) << 24) | 0x0A0B0D, sc);
-        Ui.text(t, x, y, (al << 24) | rgb, sc);
+        if (oShadow) Ui.text(t, x + sc, y + sc, (deep(Math.round(al * 0.75f)) << 24) | 0x0A0B0D, sc);
+        Ui.text(t, x, y, (deep(al) << 24) | rgb, sc);
     }
     /** Under the aimed marker: how to remove it. */
     private static void hint(Mk m, float cx, float y, float s, int W) throws Exception {

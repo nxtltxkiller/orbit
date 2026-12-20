@@ -49,7 +49,7 @@ public final class Meter {
 
     public static void frame() {
         if (Fences.ON) Fences.frame();
-        if (Ab.RUN) Ab.frame();
+        if (Ab.RUN) Ab.frame(); else if (Ab.TIMED) Ab.timeFrame();
         if (!frameHooked) {
             frameHooked = true; render = Thread.currentThread();
             // experiment (-Dorbit.rtprio=true): the render thread at Windows THREAD_PRIORITY_HIGHEST, so chunk builders and

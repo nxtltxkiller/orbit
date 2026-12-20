@@ -42,7 +42,7 @@ final class Ui {
                 hRotate = mh(m.getMethod("rotate", float.class), void.class, Object.class, float.class);
             }
             color = fa(color);
-            float dx = x2 - x1, dy = y2 - y1, len = (float) Math.hypot(dx, dy);
+            float dx = x2 - x1, dy = y2 - y1, len = (float) Math.sqrt(dx * dx + dy * dy);
             if (len < 0.01f) return;
             hPush.invokeExact(mat);
             hTranslate.invokeExact(mat, x1, y1);

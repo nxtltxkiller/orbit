@@ -94,7 +94,6 @@ public final class StutterAgent {
             public byte[] transform(ClassLoader loader, String name, Class<?> redefined,
                                     ProtectionDomain domain, byte[] bytes) {
                 if (InvFix.ON && (InvFix.LORE.equals(name) || InvFix.MENU.equals(name))) try { return InvFix.LORE.equals(name) ? InvFix.lore(bytes) : InvFix.menu(bytes); } catch (Throwable t) { System.out.println("[Orbit] inventory fix off: " + t); return null; }
-                if (Ab.wants(name)) try { return Ab.skip(bytes); } catch (Throwable t) { System.out.println("[Orbit] AB skip: " + t); return null; }
                 if (Fences.ON && Fences.RING.equals(name)) try { return Fences.patch(bytes); } catch (Throwable t) { System.out.println("[Orbit] shared fences off: " + t); return null; }
                 if (Shave.ON && Shave.wants(name)) try { return Shave.patch(name, bytes); } catch (Throwable t) { System.out.println("[Orbit] shave off for " + name + ": " + t); return null; }
                 final boolean glfw = meter && "org/lwjgl/glfw/GLFW".equals(name);
@@ -331,6 +330,17 @@ public final class StutterAgent {
                                             super.visitMethodInsn(Opcodes.INVOKESTATIC, "orbit/agent/Dirs", "real",
                                                     "(Ljava/nio/file/Path;)Ljava/nio/file/Path;", false);
                                             super.visitVarInsn(Opcodes.ASTORE, slot);
+                                        }
+                                    }
+                                };
+                            }
+                            if (hud && "method_1753".equals(method) && desc.startsWith("(Lnet/minecraft/class_332;")) {   // Gui.render, Gnetum's wrapping included
+                                return new AdviceAdapter(Opcodes.ASM9, mv, access, method, desc) {
+                                    @Override
+                                    protected void onMethodExit(int opcode) {
+                                        if (opcode == RETURN) {
+                                            mv.visitVarInsn(ALOAD, 1);
+                                            mv.visitMethodInsn(INVOKESTATIC, "orbit/agent/Hud", "renderLive", "(Ljava/lang/Object;)V", false);
                                         }
                                     }
                                 };
@@ -861,6 +871,12 @@ public final class StutterAgent {
                     System.out.println("[Orbit] agent failed on " + name + ": " + t);
                     return null;
                 }
+            }
+        });
+        if (Ab.RUN || Ab.TIMED) inst.addTransformer(new ClassFileTransformer() {   // bench only, after the hooks above
+            @Override public byte[] transform(ClassLoader loader, String name, Class<?> redefined, ProtectionDomain domain, byte[] bytes) {
+                if (Ab.wants(name)) try { return Ab.TIMED ? Ab.time(name, bytes) : Ab.skip(bytes); } catch (Throwable t) { System.out.println("[Orbit] AB: " + t); }
+                return null;
             }
         });
     }
