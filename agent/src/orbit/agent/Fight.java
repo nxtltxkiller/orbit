@@ -298,7 +298,7 @@ public final class Fight {
         Object victimId = null;
         try { if ("won".equals(result) && opp != null && playerClass.isInstance(opp)) victimId = uuidOf.invoke(opp); } catch (Throwable ignored) {}
         double[] vPos = null; try { if ("won".equals(result) && opp != null) vPos = new double[] { num(getX, opp), num(getY, opp), num(getZ, opp) }; } catch (Throwable ignored) {}
-        if ("won".equals(result)) { kills++; Pets.killed(victimId, vPos); streak++; bestStreak = Math.max(bestStreak, streak); } else if ("lost".equals(result)) streak = 0;
+        if ("won".equals(result)) { kills++; Clip.auto("win vs " + oppName); Pets.killed(victimId, vPos); streak++; bestStreak = Math.max(bestStreak, streak); } else if ("lost".equals(result)) streak = 0;
         if (("won".equals(result) || "lost".equals(result)) && opp != null && me != null) {
             synchronized (armorWear) { armorWear.remove(opp); }   // the round is over: the next one starts on fresh armour
             int secs = (int) ((System.currentTimeMillis() - startedAt) / 1000);

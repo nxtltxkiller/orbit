@@ -64,6 +64,7 @@ document.querySelectorAll('#subtabs button').forEach(b => b.addEventListener('cl
   if (b.dataset.sub === 'video') renderVideo();
 }));
 document.querySelectorAll('[data-win]').forEach(b => b.addEventListener('click', () => api.window(b.dataset.win)));
+$('clipsTab').addEventListener('click', async () => { toast('Opening your clips…'); const e = await api.clips(); if (e) toast(e, 'warn'); });
 document.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => api.open(b.dataset.open)));
 
 // ------------------------------------------------------------------ account

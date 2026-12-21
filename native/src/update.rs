@@ -103,8 +103,10 @@ pub fn check(data: &Path, manual: bool) -> Result<Option<String>, String> {
     let Some(e) = exe() else { return Ok(None) };
     let _ = std::fs::remove_file(with_ext(&e, ".old"));
     if !installed(&e) { return Ok(manual.then(|| "Updates only work in the installed Orbit.".to_string())); }
+    apply_agent();
     let (latest, auth) = fetch_latest(data)?;
     let n = &latest["native"];
+    if let Err(err) = fetch_agent(&n["agent"], &auth) { eprintln!("[Orbit] agent update: {err}"); }
     let Some(ver) = n["version"].as_str() else { return Ok(manual.then(|| format!("Orbit {VERSION} is the newest."))) };
     if crate::mods::cmp_ver(ver, VERSION) <= 0 { return Ok(manual.then(|| format!("Orbit {VERSION} is the newest."))); }
     let new = with_ext(&e, ".new");
@@ -123,8 +125,48 @@ pub fn check(data: &Path, manual: bool) -> Result<Option<String>, String> {
     Ok(Some(format!("Orbit {ver} downloaded: it installs when you close Orbit.")))
 }
 
+/// The in-game agent of a zip install (Orbit\agent\stutter-agent.jar next to the exe). Web Orbit's own updater
+/// handles the copy under Programs\Orbit\resources\app, so that one is left alone.
+fn agent_jar() -> Option<PathBuf> { let d = exe()?.parent()?.join("agent"); d.is_dir().then(|| d.join("stutter-agent.jar")) }
+
+/// latest.json native.agent = { url, sha256, sig }: sig over "agent\n<sha256>" with the update key. Parked as
+/// stutter-agent.jar.new; swapped in by apply_agent, never written over a jar a running game has open.
+fn fetch_agent(a: &Value, auth: &[(String, String)]) -> Result<(), String> {
+    let (Some(url), Some(sha), Some(sig)) = (a["url"].as_str(), a["sha256"].as_str(), a["sig"].as_str()) else { return Ok(()) };
+    let Some(jar) = agent_jar() else { return Ok(()) };
+    if !verify_sig("agent", sha, sig) { return Err("agent update is not signed by Orbit: refused".into()); }
+    if std::fs::read(&jar).map(|b| net::sha256_hex(&b).eq_ignore_ascii_case(sha)).unwrap_or(false) { return Ok(()); }
+    let new = with_ext(&jar, ".new");
+    if std::fs::read(&new).map(|b| net::sha256_hex(&b).eq_ignore_ascii_case(sha)).unwrap_or(false) { return Ok(()); }
+    let b = req_bytes(url, auth)?;
+    if !net::sha256_hex(&b).eq_ignore_ascii_case(sha) { return Err("agent download was corrupted".into()); }
+    std::fs::write(with_ext(&jar, ".new.part"), &b).map_err(|e| e.to_string())?;
+    std::fs::rename(with_ext(&jar, ".new.part"), &new).map_err(|e| e.to_string())?;
+    std::fs::write(with_ext(&jar, ".new.sig"), format!("{}\n{sig}", sha.to_ascii_lowercase())).map_err(|e| e.to_string())?;
+    apply_agent();
+    Ok(())
+}
+
+/// Swaps a downloaded agent in by renaming (a game that has the old jar open keeps reading it; if Windows refuses, the
+/// next start tries again). The signature is re-checked against the file at that moment.
+pub fn apply_agent() {
+    let Some(jar) = agent_jar() else { return };
+    let (new, st) = (with_ext(&jar, ".new"), with_ext(&jar, ".new.sig"));
+    let Ok(stamp) = std::fs::read_to_string(&st) else { return };
+    let mut l = stamp.lines();
+    let (Some(sha), Some(sig)) = (l.next(), l.next()) else { return };
+    let ok = verify_sig("agent", sha, sig) && std::fs::read(&new).map(|b| net::sha256_hex(&b).eq_ignore_ascii_case(sha)).unwrap_or(false);
+    if !ok { let _ = std::fs::remove_file(&new); let _ = std::fs::remove_file(&st); return; }
+    let old = with_ext(&jar, ".old");
+    let _ = std::fs::remove_file(&old);
+    if jar.exists() && std::fs::rename(&jar, &old).is_err() { return; }
+    if std::fs::rename(&new, &jar).is_err() { let _ = std::fs::rename(&old, &jar); return; }
+    let _ = std::fs::remove_file(&st);
+}
+
 /// On quit: put a downloaded update in place of the running exe (rolled back if that fails).
 pub fn apply() {
+    apply_agent();
     let Some(e) = exe() else { return };
     let (new, old) = (with_ext(&e, ".new"), with_ext(&e, ".old"));
     if !new.exists() || !installed(&e) { return; }

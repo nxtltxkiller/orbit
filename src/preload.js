@@ -94,6 +94,7 @@ contextBridge.exposeInMainWorld('orbit', {
   crashDisable: id => ipcRenderer.invoke('crash:disable', id),
   crashBisect: () => ipcRenderer.invoke('crash:bisect'),
   open: what => ipcRenderer.invoke('open', what),
+  clips: () => ipcRenderer.invoke('clips:open'),
   window: action => ipcRenderer.send('window', action),
   on: (channel, fn) => {
     if (EVENTS.includes(channel)) ipcRenderer.on(channel, (_e, data) => fn(data));

@@ -12,7 +12,7 @@ if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
 New-Item -ItemType Directory "$st\agent" -Force | Out-Null
 
 Copy-Item "$root\package.json" $st
-foreach ($d in 'src', 'ui', 'assets', 'ai') {
+foreach ($d in 'src', 'ui', 'assets', 'ai', 'bin') {
   robocopy "$root\$d" "$st\$d" /MIR /XF dev-mock.js *.pyc /XD dev-tex __pycache__ /NFL /NDL /NJH /NJS /NP | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "robocopy $d failed ($LASTEXITCODE)" }
 }

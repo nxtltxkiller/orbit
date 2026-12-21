@@ -786,6 +786,7 @@ impl eframe::App for App {
         if self.more_menu { self.more_popup(&ctx, full); }
         if self.account_menu { self.account_popup(&ctx, full); } else { self.state::<AcctUi>().list = None; }
         pages::party_tick(self, &ctx);
+        pages::clips_tick(self);
         pages::party_popup(self, &ctx);
         // test hook: ORBIT_AUTOPLAY=1 presses Play once, 2 s after start (ORBIT_AUTOPLAY_OFFLINE=1 forces Offline).
         // It starts the game straight away: the booster and pack questions need someone to answer them.
@@ -1049,6 +1050,38 @@ fn main() -> eframe::Result {
             Ok(l) => { println!("{}", l.java.display()); for a in l.args { println!("{a}"); } }
             Err(e) => println!("ERROR {e}"),
         }
+        return Ok(());
+    }
+    // `orbit.exe --clip-test [secs]`: the clip engine alone, no window: waits for Minecraft, buffers, clips once, prints.
+    // `orbit.exe --update-check`: one update check, printed (tests the feed, the exe and the agent update).
+    if argv.get(1).is_some_and(|a| a == "--update-check") {
+        println!("{:?}", update::check(&launch::Paths::new().data, true));
+        return Ok(());
+    }
+    // `orbit.exe --clips [--parent PID]`: web Orbit's clip helper: the recorder + studio, no window; ends with its parent.
+    // `orbit.exe --open-clips`: opens the studio (a running helper's, else becomes the helper itself).
+    if argv.get(1).is_some_and(|a| a == "--clips" || a == "--open-clips") {
+        use pages::clips::{engine, viewer};
+        let parent: Option<u32> = argv.iter().position(|a| a == "--parent").and_then(|i| argv.get(i + 1)).and_then(|p| p.parse().ok());
+        if argv[1] == "--open-clips" {
+            if let Some(u) = viewer::running_url() { viewer::open_url(&u); return Ok(()); }
+        }
+        if let Some(n) = argv.iter().position(|a| a == "--name").and_then(|i| argv.get(i + 1)) { *viewer::PLAYER.lock().unwrap() = n.clone(); }
+        let _ = engine::engine();
+        let u = viewer::url("");
+        if argv[1] == "--open-clips" { viewer::open_url(&u); }
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if parent.is_some_and(|p| !engine::alive(p)) { return Ok(()); }
+        }
+    }
+    // `orbit.exe --studio`: only the clip studio's local server; prints its address (tests).
+    if argv.get(1).is_some_and(|a| a == "--studio") {
+        println!("{}", pages::clips::viewer::url(argv.get(2).map(|s| s.as_str()).unwrap_or("")));
+        loop { std::thread::sleep(std::time::Duration::from_secs(3600)); }
+    }
+    if argv.get(1).is_some_and(|a| a == "--clip-test") {
+        pages::clips::engine::clip_test(argv.get(2).and_then(|s| s.parse().ok()).unwrap_or(10.0), argv.get(3).is_some_and(|a| a == "restart"));
         return Ok(());
     }
     if std::env::var("ORBIT_NO_FOCUS").is_err() && !sys::single_instance() { return Ok(()); } // test runs may overlap

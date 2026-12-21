@@ -42,7 +42,8 @@ public final class HudEditor {
         try {
             if (!ready) init(keyInput.getClass().getClassLoader());
             int key = (Integer) keyCode.invoke(keyInput);
-            if (key == 67 && currentScreen.get(Hud.client()) == null) Hud.zoomKey(true);   // C: hold to zoom (Zoom module)
+            if (key == 67 && currentScreen.get(Hud.client()) == null) Hud.zoomKey(true);
+            if (currentScreen.get(Hud.client()) == null && Clip.key(key)) return;   // Clips: save the last moments (Orbit's replay buffer)   // C: hold to zoom (Zoom module)
             if (currentScreen.get(Hud.client()) == null && Music.key(key)) return;   // Now Playing: numpad play/pause/next/prev
             if (currentScreen.get(Hud.client()) == null && key == (int) Hud.f("profile", "key", 334)) { Hud.cycleProfile(); return; }   // Numpad +: next HUD profile
             int abKey = (int) Hud.f("fpsab", "key", 0);   // FPS A/B test (Exp): unbound until set on its card

@@ -207,6 +207,7 @@ app.whenReady().then(() => {
   setTimeout(() => { try { if (!settings.javaPath && game.javaMajor(game.findJava()) < 25) require('./runtime').ensure(m => toast(m)); } catch {} }, 8000);
   // Screen share: Electron asks the app what to share; offer the whole primary screen (with its audio where Windows allows).
   startChat();
+  require('./clips').start(rankedMe().name);   // Orbit Clips: the replay buffer + studio helper
 });
 
 // ---------------------------------------------------------------- chat (src/chat.js)
@@ -249,7 +250,7 @@ ipcMain.handle('friends:remove', (_e, uuid) => { settings.friends = (settings.fr
 ipcMain.handle('coach:report', () => coach.report());
 // Tutorial links from the coach: only YouTube, opened in the user's browser.
 ipcMain.handle('coach:open', (_e, url) => { if (/^https:\/\/www\.youtube\.com\/results\?search_query=/.test(String(url))) shell.openExternal(String(url)); });
-app.on('will-quit', () => { party.leave(); try { require('./media').stop(); } catch {} updater.apply(); });
+app.on('will-quit', () => { require('./clips').stop(); party.leave(); try { require('./media').stop(); } catch {} updater.apply(); });
 // Nitro page: Windows tweaks + network fix (each run asks for admin when needed)
 ipcMain.handle('nitro:list', () => nitro.list());
 ipcMain.handle('nitro:run', (_e, action, ids) => nitro.run(String(action), Array.isArray(ids) ? ids.map(String) : []));
@@ -1122,6 +1123,7 @@ ipcMain.handle('ai:addVideos', async () => {
   return r.canceled ? ai.videos() : ai.addVideos(r.filePaths);
 });
 
+ipcMain.handle('clips:open', () => require('./clips').open());
 ipcMain.handle('open', (_e, what) => {
   const targets = {
     instance: P.INSTANCE,
