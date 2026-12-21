@@ -178,6 +178,9 @@ public final class Meter {
     private static final int[] dropSec = new int[60];
     private static int dropMinute, dropAt; private static long dropSecStart;
     private static final Map<String, Integer> dropWhy = new java.util.HashMap<>();
+    static volatile Map<String, Integer> lastDropWhy = Map.of(); static volatile int lastDropMinute;   // the last full minute (Doctor)
+    /** This minute so far plus the last full one (render thread). */
+    static Map<String, Integer> recentDrops() { Map<String, Integer> m = new java.util.HashMap<>(lastDropWhy); dropWhy.forEach((k, v) -> m.merge(k, v, Integer::sum)); return m; }
     private static void drop(double ms, String at) {
         long now = System.nanoTime();
         if (dropSecStart == 0) dropSecStart = now;
@@ -191,6 +194,7 @@ public final class Meter {
     private static void dropReport() {
         if (dropMinute > 0) System.out.println("[Orbit] drops 60s: " + dropMinute + " frames over one refresh (" + Perf.refreshCached() + " Hz) | "
             + dropWhy.entrySet().stream().sorted((a, b) -> b.getValue() - a.getValue()).limit(3).map(e -> e.getValue() + "x " + e.getKey()).collect(java.util.stream.Collectors.joining(" | ")));
+        lastDropWhy = new java.util.HashMap<>(dropWhy); lastDropMinute = dropMinute;
         dropMinute = 0; dropWhy.clear();
     }
 

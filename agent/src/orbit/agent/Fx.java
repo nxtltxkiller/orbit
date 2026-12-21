@@ -278,8 +278,9 @@ public final class Fx {
                 case "nick" -> { if (arg.isBlank()) { Hud.put("nick", "on", false); note("Nick Hider off"); } else { Hud.put("nick", "name", arg); Hud.put("nick", "on", true); note("Nick Hider: you show as " + arg); } Hud.save(); }
                 case "gg" -> { if (!arg.isBlank()) Hud.put("autogg", "text", arg); Hud.put("autogg", "on", true); Hud.save(); note("Auto GG on Hypixel: " + Hud.s("autogg", "text", "gg")); }
                 case "restore" -> note(Good.command(arg));
+                case "doctor" -> { for (String l : Doctor.report()) note(l); }
                 case "stopwatch" -> { swStart = 0; swAcc = 0; note("Stopwatch reset"); }
-                default -> note("Commands: .orbit text <1-3> <msg>  ·  .orbit nick <name> (empty = off)  ·  .orbit gg <msg>  ·  .orbit stopwatch  ·  .orbit restore [date]");
+                default -> note("Commands: .orbit text <1-3> <msg>  ·  .orbit nick <name> (empty = off)  ·  .orbit gg <msg>  ·  .orbit stopwatch  ·  .orbit restore [date]  ·  .orbit doctor");
             }
         } catch (Throwable t) { note("That didn't work: " + t.getMessage()); }
         return true;

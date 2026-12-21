@@ -1712,7 +1712,7 @@ public final class Pets {
             if (testCmdAt == 0) testCmdAt = System.currentTimeMillis();
             else if (System.currentTimeMillis() - testCmdAt > 5000) {
                 testCmdAt = -1;
-                try { Object nh = Refl.method(client, "method_1562").invoke(client); for (String c : TEST_CMD.split(";")) Refl.method(nh, "method_45730", String.class).invoke(nh, c.trim()); } catch (Throwable t) { System.out.println("[Orbit] test cmd failed: " + t); }
+                try { Object nh = Refl.method(client, "method_1562").invoke(client); for (String c : TEST_CMD.split(";")) { if (c.trim().startsWith(".")) orbit.agent.Fx.outgoing(c.trim()); else Refl.method(nh, "method_45730", String.class).invoke(nh, c.trim()); } } catch (Throwable t) { System.out.println("[Orbit] test cmd failed: " + t); }
             }
         }
         if (failed || ctx == null) return;
