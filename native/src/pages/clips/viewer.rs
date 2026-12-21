@@ -176,6 +176,20 @@ fn handle(mut s: TcpStream, host: &str, key: &str) -> std::io::Result<()> {
             if ["enabled", "fps", "height", "mbps", "gameAudio", "otherAudio", "mic"].iter().any(|k| c[*k] != cfg[*k]) { engine::reload(); }
             json_out(&mut s, &c)
         }
+        // the in-game Clips screen (agent ClipsScreen.java): tab-separated lines, no JSON parser needed there
+        ("GET", "/api/game") => {
+            let st = engine::status();
+            let f = |v: &str| v.replace(['\t', '\n', '\r'], " ");
+            let last = st.last.as_ref().filter(|l| l.1.elapsed().as_secs() < 8).map(|l| l.0.clone()).unwrap_or_default();
+            let mut out = format!("status\t{}\t{:.1}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", st.state, st.buffered, f(&st.detail), cfg["seconds"].as_i64().unwrap_or(60),
+                cfg["key"].as_i64().unwrap_or(61), cfg["autoWin"].as_bool().unwrap_or(true), cfg["enabled"].as_bool().unwrap_or(true), f(&last), st.version);
+            for c in library::load(&lib_root, &dir).iter().take(60) {
+                out += &format!("clip\t{}\t{}\t{:.1}\t{}\t{}\t{}\t{}\t{}\n", c["id"].as_str().unwrap_or(""), f(c["title"].as_str().unwrap_or("")), c["dur"].as_f64().unwrap_or(0.0),
+                    c["created"].as_i64().unwrap_or(0), f(c["tag"].as_str().unwrap_or("")), c["fav"].as_bool().unwrap_or(false), f(c["share"]["url"].as_str().unwrap_or("")), f(c["thumb"].as_str().unwrap_or("")));
+            }
+            respond(&mut s, "200 OK", "text/plain; charset=utf-8", out.as_bytes())
+        }
+        ("POST", "/api/open") => { open(body["id"].as_str().unwrap_or("")); json_out(&mut s, &json!({ "ok": true })) }
         ("POST", "/api/clipnow") => { engine::clip_now(); json_out(&mut s, &json!({ "ok": true })) }
         ("POST", "/api/folder") => { let _ = std::fs::create_dir_all(&dir); let _ = std::process::Command::new("explorer").arg(&dir).spawn(); json_out(&mut s, &json!({ "ok": true })) }
         ("POST", "/api/reveal") => {

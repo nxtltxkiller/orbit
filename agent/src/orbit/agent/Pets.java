@@ -1706,7 +1706,7 @@ public final class Pets {
     public static void hud(Object ctx, int w, int h) {
         if (TEST_SCREEN != null && testAt >= 0) {
             if (testAt == 0) testAt = System.currentTimeMillis();
-            else if (System.currentTimeMillis() - testAt > 8000) { testAt = -1; if ("ranked".equals(TEST_SCREEN)) RankedView.open(); else if ("wardrobe".equals(TEST_SCREEN)) Wardrobe.open(); else if ("pause".equals(TEST_SCREEN)) PauseMenu.testOpen(); else if (TEST_SCREEN.startsWith("looks")) Looks.open(TEST_SCREEN.length() > 5 ? TEST_SCREEN.charAt(5) - '0' : 0); else if ("map".equals(TEST_SCREEN)) Minimap.openFull(); else if ("waypoints".equals(TEST_SCREEN)) { try { Waypoints.key(fPlayer.get(client)); } catch (Throwable ignored) {} } else HudEditor.testOpen(); }
+            else if (System.currentTimeMillis() - testAt > 8000) { testAt = -1; if ("ranked".equals(TEST_SCREEN)) RankedView.open(); else if ("wardrobe".equals(TEST_SCREEN)) Wardrobe.open(); else if ("pause".equals(TEST_SCREEN)) PauseMenu.testOpen(); else if (TEST_SCREEN.startsWith("looks")) Looks.open(TEST_SCREEN.length() > 5 ? TEST_SCREEN.charAt(5) - '0' : 0); else if ("map".equals(TEST_SCREEN)) Minimap.openFull(); else if ("clips".equals(TEST_SCREEN)) ClipsScreen.open(); else if ("waypoints".equals(TEST_SCREEN)) { try { Waypoints.key(fPlayer.get(client)); } catch (Throwable ignored) {} } else HudEditor.testOpen(); }
         }
         if (TEST_CMD != null && testCmdAt >= 0) {   // test only: run one command 5 s in (e.g. put on an elytra)
             if (testCmdAt == 0) testCmdAt = System.currentTimeMillis();

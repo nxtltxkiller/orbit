@@ -223,7 +223,7 @@ public final class HudEditor {
         if (k >= 48 && k <= 57) return String.valueOf((char) k);
         if (k >= 290 && k <= 314) return "F" + (k - 289);
         return switch (k) {
-            case 0 -> "None"; case 44 -> ","; case 46 -> "."; case 261 -> "Del"; case 260 -> "Ins";
+            case 0 -> "None"; case 61 -> "="; case 268 -> "Home"; case 44 -> ","; case 46 -> "."; case 261 -> "Del"; case 260 -> "Ins";
             case 32 -> "Space"; case 340 -> "LShift"; case 344 -> "RShift"; case 341 -> "LCtrl"; case 345 -> "RCtrl";
             case 342 -> "LAlt"; case 346 -> "RAlt"; case 258 -> "Tab"; case 280 -> "Caps"; case 96 -> "`";
             case 320, 321, 322, 323, 324, 325, 326, 327, 328, 329 -> "Num" + (k - 320);

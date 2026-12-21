@@ -103,6 +103,7 @@ public final class StutterAgent {
         Perf.loadBoot();
         { Thread t = new Thread(() -> { try { Ranked.sr(); } catch (Throwable ignored) {} }, "Orbit ranked load"); t.setDaemon(true); t.start(); }   // the file is read before anything draws an SR (88+ ms on the render thread otherwise)
         Perf.applyModConfigs();
+        Clip.keepRecorder();   // Orbit Clips: start the recorder helper if no Orbit runs one (e.g. Orbit closed after launch)
         final boolean splashLook = Perf.boot("menu", "splash", true);
         inst.addTransformer(new ClassFileTransformer() {
             @Override

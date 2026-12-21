@@ -40,6 +40,44 @@ public final class Clip {
         return m.find() ? Integer.parseInt(m.group(1)) : def;
     }
 
+    /**
+     * The recorder lives in an Orbit process. When none runs (Orbit set to close after launch, or closed by hand), start
+     * Orbit's clip helper for this game: the same exe in helper mode, tied to this JVM so it ends with the game. Checked
+     * every 20 s; if Orbit comes back, Orbit and the helper agree through Orbit's own lock on who records.
+     */
+    static void keepRecorder() {
+        Thread t = new Thread(() -> {
+            try { Thread.sleep(8000); } catch (InterruptedException e) { return; }
+            while (true) {
+                try { cfg(); if (!recorderAlive()) startHelper(); } catch (Throwable e) { System.out.println("[Orbit] clips helper: " + e); }
+                try { Thread.sleep(20_000); } catch (InterruptedException e) { return; }
+            }
+        }, "Orbit clips helper");
+        t.setDaemon(true);
+        t.start();
+    }
+    private static Process helper;
+    private static boolean recorderAlive() {
+        if (helper != null && helper.isAlive()) return true;
+        try {
+            String s = new String(Files.readAllBytes(Path.of(System.getProperty("user.home"), ".orbit", "clips", "status.json")), StandardCharsets.UTF_8);
+            Matcher m = Pattern.compile("\"at\"\\s*:\\s*(\\d+)").matcher(s);
+            return m.find() && System.currentTimeMillis() - Long.parseLong(m.group(1)) < 6000;   // the recorder rewrites it every tick
+        } catch (Throwable e) { return false; }
+    }
+    private static void startHelper() throws Exception {
+        java.io.File jar = new java.io.File(Clip.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        java.io.File base = jar.getParentFile().getParentFile();   // resources\app (web Orbit) or the Orbit folder (zip install)
+        for (String rel : new String[] { "bin/orbit-clips.exe", "Orbit.exe", "OrbitNative.exe", "../../OrbitNative.exe" }) {
+            java.io.File exe = new java.io.File(base, rel);
+            if (!exe.isFile()) continue;
+            helper = new ProcessBuilder(exe.getCanonicalPath(), "--clips", "--parent", String.valueOf(ProcessHandle.current().pid()))
+                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+            System.out.println("[Orbit] clips: started the recorder helper (" + exe.getName() + ")");
+            return;
+        }
+    }
+
     /** From HudEditor.key with no screen open: true if it was the clip key. */
     static boolean key(int k) {
         cfg();

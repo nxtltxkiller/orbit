@@ -11,7 +11,7 @@ import java.util.function.Supplier;
 
 /**
  * The Right Shift menu: a module browser. Categories on the left (All, PvP, HUD, Visual, Performance, QoL) with
- * Orbit's own actions under them (Edit HUD, Wardrobe, Ranked, Host world, FSR, HUD preset), a search box, and a grid
+ * Orbit's own actions under them (Edit HUD, Wardrobe, Ranked, Host world, FSR, HUD preset, Clips), a search box, and a grid
  * of cards: icon, name, one-line description, switch, and a settings control (gear = place it on screen, a value
  * stepper, or a key to rebind). Muted dark glass, soft-white accent, short eases (no bounce): it scales and fades in
  * and out, categories slide, cards lift on hover, switch knobs ease.
@@ -111,6 +111,8 @@ final class Modules {
         knife.key = keyOf("karambit", Slash.KEY_Y); knife.bindTo = "karambit"; l.add(knife);
         Card troll = new Card("x:troll", "Troll week", "Let the Orbit owner prank you (online servers)", C_QOL);
         troll.on = Troll::on; troll.toggle = () -> { Hud.put("troll", "optin", !Troll.on()); Hud.save(); }; l.add(troll);
+        Card clipsCard = new Card("x:clips", "Clips", "Your clips: share links, the studio, 30 s or 1 min  ·  = saves one", C_QOL);
+        clipsCard.gear = ClipsScreen::open; l.add(clipsCard);
         l.add(flag("x:stream", "Stream-safe mode", "Hides coordinates, the server address and F3 positions while you record", C_QOL, "stream", "on", false));
         l.add(flag("x:autohud", "Auto HUD preset", "Mace, crystals or blocks pick the layout", C_QOL, "profile", "auto", false));
         lunar(l);
@@ -399,7 +401,7 @@ final class Modules {
         hoverAct = hitAt(mx, my);
     }
 
-    private static final String[] ACTIONS = { "Edit HUD", "Wardrobe", "Ranked", "Host world", "FSR", "HUD preset" };
+    private static final String[] ACTIONS = { "Edit HUD", "Wardrobe", "Ranked", "Host world", "FSR", "HUD preset", "Clips" };
     private static void sidebar(float x1, float y1, float y2, int mx, int my, float dt) throws Exception {
         Ui.text("Orbit", x1 + 12, y1 + 11, 0xFFF4F5F8, 0.85f);
         Ui.text("Modules", x1 + 12 + Ui.width("Orbit ", 0.85f), y1 + 11, 0x80FFFFFF, 0.85f);
@@ -947,6 +949,7 @@ final class Modules {
             case 1 -> { Hud.save(); Wardrobe.open(); }
             case 2 -> { Hud.save(); RankedView.open(); }
             case 3 -> HudEditor.hostMsg = Host.host();
+            case 6 -> { Hud.save(); ClipsScreen.open(); }
             case 4 -> {
                 if (!FsrKeys.present()) { boolean q = !FsrKeys.queued(); FsrKeys.queue(q); HudEditor.hostMsg = q ? "FSR installs when you next start Minecraft from Orbit" : "FSR install cancelled"; }
                 else if (button == 1) { Hud.save(); HudEditor.close(); FsrKeys.press(FsrKeys.SETTINGS); }
