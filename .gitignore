@@ -38,6 +38,9 @@ agent/pocket-phone.jar
 bin/
 vulkan-mod/build/
 vulkan-mod/orbit-vulkan.jar
+crowd-mod/orbit-crowd.jar
+crowd-mod/build/
+agent/orbit-crowd.jar
 scripts/capes/renders/
 view.png
 __pycache__/

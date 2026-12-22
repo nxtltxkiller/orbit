@@ -97,6 +97,7 @@ public final class StutterAgent {
         };
     }
     public static void premain(String args, Instrumentation inst) {
+        Standby.listen();
         Warm.inst = inst;   // warm start records/preloads Knot classes (Warm)
         final boolean meter = !"off".equals(System.getProperty("orbit.meter"));
         Good.boot();   // a settings restore asked for with ".orbit restore <date>", before anything reads the files
@@ -113,6 +114,8 @@ public final class StutterAgent {
                 if (InvFix.ON && (InvFix.LORE.equals(name) || InvFix.MENU.equals(name))) try { return InvFix.LORE.equals(name) ? InvFix.lore(bytes) : InvFix.menu(bytes); } catch (Throwable t) { System.out.println("[Orbit] inventory fix off: " + t); return null; }
                 if (InvFix.BUFFER.equals(name)) try { return InvFix.projectiles(bytes); } catch (Throwable t) { System.out.println("[Orbit] projectile fix off: " + t); return null; }
                 if (Boot.MAIN.equals(name)) try { return Boot.patch(bytes); } catch (Throwable t) { System.out.println("[Orbit] fast start: main left alone: " + t); return null; }
+                if (Standby.ON && Standby.MUSIC.equals(name)) try { return Standby.quiet(bytes); } catch (Throwable t) { return null; }
+                if (Names.RENDERER.equals(name)) try { return Names.patch(bytes); } catch (Throwable t) { System.out.println("[Orbit] names: left alone: " + t); return null; }
                 if (Sky.MANAGER.equals(name)) try { return Sky.patch(bytes); } catch (Throwable t) { System.out.println("[Orbit] fast skies off: " + t); return null; }
                 if (Worlds.SCREEN.equals(name) || Worlds.TRACKER.equals(name) || Worlds.SERVER.equals(name)) try { return Worlds.TRACKER.equals(name) ? Worlds.noDelay(bytes) : Worlds.SERVER.equals(name) ? Worlds.ticks(bytes) : Worlds.patch(bytes); } catch (Throwable t) { System.out.println("[Orbit] fast worlds off: " + t); return null; }
                 if (SoundFix.ENGINE.equals(name)) try { return SoundFix.patch(bytes); } catch (Throwable t) { System.out.println("[Orbit] sound fix off: " + t); return null; }
@@ -165,6 +168,20 @@ public final class StutterAgent {
                                         Label go = new Label();
                                         mv.visitJumpInsn(IFEQ, go); mv.visitInsn(RETURN); mv.visitLabel(go);
                                         mv.visitFrame(Opcodes.F_NEW, 7, new Object[] { Opcodes.LONG, Opcodes.LONG, Opcodes.INTEGER, Opcodes.INTEGER, Opcodes.INTEGER, Opcodes.INTEGER, Opcodes.INTEGER }, 0, new Object[0]);
+                                    }
+                                };
+                            }
+                            if (glfw && Standby.ON && "glfwCreateWindow".equals(method) && desc.endsWith("JJ)J")) {
+                                return new AdviceAdapter(Opcodes.ASM9, mv, access, method, desc) {
+                                    @Override protected void onMethodEnter() {   // if (Standby.hidden()) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+                                        mv.visitMethodInsn(INVOKESTATIC, "orbit/agent/Standby", "hidden", "()Z", false);
+                                        Label go = new Label();
+                                        mv.visitJumpInsn(IFEQ, go);
+                                        mv.visitLdcInsn(0x00020004); mv.visitInsn(ICONST_0);
+                                        mv.visitMethodInsn(INVOKESTATIC, "org/lwjgl/glfw/GLFW", "glfwWindowHint", "(II)V", false);
+                                        mv.visitLabel(go);
+                                        Object text = desc.contains("CharSequence") ? "java/lang/CharSequence" : "java/nio/ByteBuffer";
+                                        mv.visitFrame(Opcodes.F_NEW, 5, new Object[] { Opcodes.INTEGER, Opcodes.INTEGER, text, Opcodes.LONG, Opcodes.LONG }, 0, new Object[0]);
                                     }
                                 };
                             }

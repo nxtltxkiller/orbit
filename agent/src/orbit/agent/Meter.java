@@ -65,8 +65,12 @@ public final class Meter {
         Pets.testShot();
         Party.testShot();
         TitleMenu.testShot();
+        Standby.frame();
         flipStart = System.nanoTime();   // last: present time must not include the cap's wait or test shots
     }
+
+    /** The game slept until Play was pressed (Standby): no frame took that long. */
+    static void woke() { frameStartNs = 0; frameSamples.clear(); dipWindowNs = 0; }
 
     private static long flipStart;
     private static boolean toShow;
@@ -238,7 +242,8 @@ public final class Meter {
     private static void startSampler() {
         Thread t = new Thread(() -> {
             for (;;) {
-                try { Thread.sleep(3); } catch (InterruptedException e) { return; }
+                try { Thread.sleep(Standby.asleep ? 300 : 3); } catch (InterruptedException e) { return; }
+                if (Standby.asleep) continue;
                 long now = System.nanoTime();
                 Thread p = poller, r = render;
                 if (inPoll && p != null && now - pollStartNs > 12_000_000L) record(pollSamples, p.getStackTrace());

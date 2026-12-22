@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const P = require('./paths');
-const PHONE = path.join(path.dirname(P.AGENT), 'pocket-phone.jar'), VULKAN = path.join(path.dirname(P.AGENT), 'orbit-vulkan.jar');
+const PHONE = path.join(path.dirname(P.AGENT), 'pocket-phone.jar'), VULKAN = path.join(path.dirname(P.AGENT), 'orbit-vulkan.jar'), CROWD = path.join(path.dirname(P.AGENT), 'orbit-crowd.jar');
 // the phone needs Fabric API, and a missing dependency would stop the whole game from starting
 const hasFabricApi = () => { try { return fs.readdirSync(path.join(P.INSTANCE, 'mods')).some(f => /^fabric-api-.*\.jar$/i.test(f)); } catch { return false; } };
 
@@ -309,6 +309,7 @@ function redact(args, token) {
 function extraMods() {
   let mods = []; try { mods = fs.readdirSync(path.join(P.INSTANCE, 'mods')).map(f => f.toLowerCase()); } catch {}
   return [...(fs.existsSync(PHONE) && hasFabricApi() ? [PHONE] : []),
+    ...(fs.existsSync(CROWD) && !mods.includes('orbit-crowd.jar') ? [CROWD] : []),
     ...(fs.existsSync(VULKAN) && mods.includes('vulkanmod-0.6.8+1.21.11.jar') && !mods.includes('orbit-vulkan.jar') ? [VULKAN] : [])];
 }
 

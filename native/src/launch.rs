@@ -325,6 +325,8 @@ pub fn build_launch_for(p: &Paths, acc: &Account, s: &Value, server: &str, bot: 
         let api = std::fs::read_dir(p.instance.join("mods")).is_ok_and(|d| d.flatten().any(|f| { let n = f.file_name().to_string_lossy().to_lowercase(); n.starts_with("fabric-api-") && n.ends_with(".jar") }));
         let mut extra: Vec<String> = Vec::new();
         if api && phone.exists() { extra.push(phone.display().to_string()); }
+        let crowd = agent.with_file_name("orbit-crowd.jar"); // crowd-mod: players, items and name tags for far less work, on both renderers
+        if crowd.exists() { extra.push(crowd.display().to_string()); }
         // Orbit Vulkan (vulkan-mod): made for this exact VulkanMod; next to another one Fabric would refuse to start
         let vk = agent.with_file_name("orbit-vulkan.jar");
         let vkmod = || std::fs::read_dir(p.instance.join("mods")).is_ok_and(|d| d.flatten().any(|f| { let n = f.file_name().to_string_lossy().to_lowercase();
@@ -336,6 +338,7 @@ pub fn build_launch_for(p: &Paths, acc: &Account, s: &Value, server: &str, bot: 
     jvm.extend(split_args(s["extraJvmArgs"].as_str().unwrap_or("")));
     if alt.is_none() {   // Orbit's own flags (AI pilot, Lite mode): the main game only
         if bot { jvm.push(format!("-Dorbit.ai.dir={}", p.data.join("ai").display())); } else { jvm.push("-Dorbit.ai.off=true".into()); }
+        if s["standby"] == true { jvm.push("-Dorbit.standby=true".into()); }
         if s["fpsPreset"] == "lowend" { jvm.push("-Dorbit.lite=true".into()); }
     }
     jvm.extend(expand(&v.jvm, &vars, &features));

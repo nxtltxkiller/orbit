@@ -485,11 +485,9 @@ fn kicker(ui: &mut egui::Ui, t: &str) {
     let spaced: String = t.to_uppercase().chars().flat_map(|c| [c, '\u{2009}']).collect();
     ui.label(RichText::new(spaced).size(11.5).strong().color(Color32::from_rgba_unmultiplied(232, 234, 237, 150)));
 }
-fn band_head(ui: &mut egui::Ui, k: &str, h2: &str, p: &[(&str, bool)], w: f32) {
-    reveal(ui, ("sk-band", h2), |ui| {
-        kicker(ui, k);
-        ui.add_space(4.0);
-        rise_title(ui, h2, display(42.0), TEXT);
+fn band_head(ui: &mut egui::Ui, title: &str, p: &[(&str, bool)], w: f32) {
+    reveal(ui, ("sk-band", title), |ui| {
+        rise_title(ui, title, display(30.0), TEXT);
         ui.add_space(6.0);
         para(ui, p, w);
     });
@@ -958,31 +956,14 @@ fn main_column(app: &mut App, ui: &mut egui::Ui, w: f32, t: f32, acc: Acc) {
     ui.spacing_mut().item_spacing.y = 0.0;
     ui.add_space(24.0);
     reveal(ui, "sk-hero", |ui| {
-    eyebrow(ui, "Skins · straight onto your Minecraft account");
-    ui.add_space(10.0);
-    // "Wear your legend." with a sheen running through the accent word
-    let size = (w * 0.1).clamp(46.0, 74.0);
-    let mut job = egui::text::LayoutJob::default();
-    job.append("Wear your ", 0.0, egui::TextFormat::simple(display(size), TEXT));
-    let word = "legend.";
-    let n = word.chars().count() as f32;
-    let shift = if app.motion() { (t / 5.0).fract() } else { 0.3 };
-    for (i, ch) in word.chars().enumerate() {
-        // linear-gradient(100deg, sk 0%, #fff 45%, sk 60%, deep 100%) at 220% width, sliding
-        let u = ((i as f32 + 0.5) / n / 2.2 + shift).fract();
-        let stops = [(0.0, acc.sk()), (0.45, Color32::from_rgb(255, 255, 255)), (0.6, acc.sk()), (1.0, acc.deep())];
-        let col = stops.windows(2).find(|s| u >= s[0].0 && u <= s[1].0).map(|s| s[0].1.lerp_to_gamma(s[1].1, (u - s[0].0) / (s[1].0 - s[0].0))).unwrap_or(acc.sk());
-        job.append(&ch.to_string(), 0.0, egui::TextFormat::simple(display(size), col));
-    }
-    let resp = ui.label(job);
-    radial(ui.painter(), pos2(resp.rect.right() - size * 1.6, resp.rect.center().y), vec2(size * 2.4, size * 0.9), acc.glow(0.18));
-    ui.add_space(12.0);
-    para(ui, &[("Suit up as the Frost Knight, drop in a skin you made, or copy one from any player. Wear it puts it on your Microsoft account, so every server sees it the next time you join.", false)], 600.0f32.min(w));
+    rise_title(ui, "Skins", display(H2), TEXT);
+    ui.add_space(6.0);
+    para(ui, &[("Drop in a skin you made or copy one from any player. Wear it puts it on your Minecraft account: every server shows it the next time you join.", false)], 600.0f32.min(w));
     });
 
     // ---- wardrobe
     ui.add_space(52.0);
-    band_head(ui, "Wardrobe", "Every look you own.", &[("Hover a skin to see its back, click it to try it on. The skin on your account is saved here the first time you open this page, so you can always switch back.", false)], 640.0f32.min(w));
+    band_head(ui, "Wardrobe", &[("Hover a skin to see its back, click it to try it on. The skin on your account is saved here the first time you open this page, so you can always switch back.", false)], 640.0f32.min(w));
     ui.add_space(22.0);
     skin_tools(app, ui, w, acc);
     ui.add_space(14.0);
@@ -990,7 +971,7 @@ fn main_column(app: &mut App, ui: &mut egui::Ui, w: f32, t: f32, acc: Acc) {
 
     // ---- Orbit capes
     ui.add_space(50.0);
-    band_head(ui, "Orbit capes", "Capes only Orbit players see.", &[("Your Orbit cape rides inside your skin, so everyone playing on Orbit sees it on any server. Rare ones need a code from the Orbit owner. Players without Orbit see your normal cape.", false)], 640.0f32.min(w));
+    band_head(ui, "Orbit capes", &[("Your Orbit cape rides inside your skin, so everyone playing on Orbit sees it on any server. Rare ones need a code from the Orbit owner. Players without Orbit see your normal cape.", false)], 640.0f32.min(w));
     ui.add_space(22.0);
     cape_code(app, ui, w, acc);
     ui.add_space(12.0);
@@ -1009,7 +990,7 @@ fn main_column(app: &mut App, ui: &mut egui::Ui, w: f32, t: f32, acc: Acc) {
     // ---- account capes
     if !app.state::<St>().capes.is_empty() {
         ui.add_space(50.0);
-        band_head(ui, "Capes", "Capes on your account.", &[("Pick one to try it on the model, then hit Wear it.", false)], 640.0f32.min(w));
+        band_head(ui, "Capes on your account", &[("Pick one to try it on the model, then hit Wear it.", false)], 640.0f32.min(w));
         ui.add_space(22.0);
         account_capes(app, ui, w, acc);
     }

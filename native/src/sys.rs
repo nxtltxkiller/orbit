@@ -102,10 +102,15 @@ pub fn mem_mb() -> (u64, u64) {
     (m.avail / 1048576, m.total / 1048576)
 }
 
-pub fn high_priority(child: &std::process::Child) {
+pub const NORMAL: u32 = 0x20;
+pub const BELOW_NORMAL: u32 = 0x4000;
+pub const HIGH: u32 = 0x80;
+pub fn priority(child: &std::process::Child, class: u32) {
     use std::os::windows::io::AsRawHandle;
-    unsafe { SetPriorityClass(child.as_raw_handle() as _, 0x80) }; // HIGH_PRIORITY_CLASS
+    unsafe { SetPriorityClass(child.as_raw_handle() as _, class) };
 }
+/// Lets that program bring its window to the front (only the program in front may allow it).
+pub fn allow_foreground(pid: u32) { unsafe { AllowSetForegroundWindow(pid) }; }
 
 /// false if another native Orbit already runs (the handle is kept for the process lifetime).
 pub fn single_instance() -> bool {
@@ -127,6 +132,7 @@ unsafe extern "system" {
     fn EnumWindows(cb: unsafe extern "system" fn(*mut c_void, isize) -> i32, l: isize) -> i32;
     fn GetWindowThreadProcessId(h: *mut c_void, pid: *mut u32) -> u32;
     fn IsWindowVisible(h: *mut c_void) -> i32;
+    fn AllowSetForegroundWindow(pid: u32) -> i32;
 }
 /// True once process `pid` has a visible top-level window (Minecraft's game window is up).
 pub fn has_window(pid: u32) -> bool {

@@ -29,6 +29,7 @@ final class Warm {
             "net.minecraft.class_424", "net.minecraft.class_435", "net.minecraft.class_434");
 
     private static volatile boolean started, dead;
+    static volatile boolean finished;   // every class of the list is loaded (or warm start is off)
     private static volatile long menuAt, hudAt;
     private static ClassLoader knot;
     private static volatile Set<String> atTitle;          // Knot classes already loaded when warm start began
@@ -54,6 +55,8 @@ final class Warm {
     /** Any Screen render (render thread). Starts warm start on the first one (the title screen). */
     static void menu(Object screen) {
         Boot.done(true);
+        Standby.title();
+        TitleMenu.joinNow(screen);
         if (dead || OFF || screen == null) return;
         if (!started) { start(screen); if (!started) return; }
         Class<?> c = screen.getClass();
@@ -68,7 +71,7 @@ final class Warm {
         try {
             ClassLoader cl = mcObject.getClass().getClassLoader();
             if (inst == null || cl == null || !cl.getClass().getName().contains("Knot")) throw new IllegalStateException("no Instrumentation or Knot loader");
-            if (!(Hud.ready() ? Hud.b("perf", "warm", true) : Perf.boot("perf", "warm", true))) { dead = true; System.out.println("[Orbit] warm start off: setting perf.warm"); return; }
+            if (!(Hud.ready() ? Hud.b("perf", "warm", true) : Perf.boot("perf", "warm", true))) { dead = finished = true; System.out.println("[Orbit] warm start off: setting perf.warm"); return; }
             knot = cl;
             started = true;
             System.out.println("[Orbit] warm start on (" + mcObject.getClass().getSimpleName() + ")");
@@ -79,7 +82,7 @@ final class Warm {
         } catch (Throwable e) { off(e); }
     }
 
-    private static void off(Throwable e) { dead = true; System.out.println("[Orbit] warm start off: " + e); }
+    private static void off(Throwable e) { dead = finished = true; System.out.println("[Orbit] warm start off: " + e); }
 
     private static boolean on() { return !dead && Hud.b("perf", "warm", true); }
     private static boolean idle(long now) { return now - menuAt < 1500 && now - hudAt > 3000; }
@@ -119,6 +122,7 @@ final class Warm {
             }
             if (!todo.isEmpty()) System.out.println("[Orbit] warm start: loaded " + loaded + ", failed " + failed + " of " + todo.size()
                     + " in " + busy / 1_000_000 + " ms busy, " + (System.currentTimeMillis() - wall0) / 1000 + " s wall");
+            finished = true;
             while (!dead) { maybeRecord(System.currentTimeMillis()); Thread.sleep(1000); }
         } catch (Throwable e) { off(e); }
     }

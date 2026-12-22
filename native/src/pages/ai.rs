@@ -47,11 +47,10 @@ fn glass_box(ui: &mut egui::Ui, w: f32, h: f32, m: i8, add: impl FnOnce(&mut egu
     }).inner)
 }
 
-fn band_head(ui: &mut egui::Ui, kicker: &str, title: &str, lede: &str) {
+fn band_head(ui: &mut egui::Ui, title: &str, lede: &str) {
     ui.add_space(46.0);
     reveal(ui, ("ai-band", title), |ui| {
-        tools_kicker(ui, kicker, MUTED);
-        rise_title(ui, title, display(44.0), TEXT);
+        rise_title(ui, title, display(30.0), TEXT);
         if !lede.is_empty() { ui.allocate_ui(vec2(660.0, 0.0), |ui| ui.add(egui::Label::new(RichText::new(lede).size(16.0).color(MUTED)).wrap())); }
     });
     ui.add_space(10.0);
@@ -102,8 +101,7 @@ fn page(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, t: f32) {
     {
     ui.add_space(6.0);
     reveal(ui, "ai-hero", |ui| {
-        eyebrow(ui, "Orbit AI · your PvP bot");
-        hero(ui, "Teach it to fight.", Some("to fight."), 76.0);
+        rise_title(ui, "AI bot", display(H2), TEXT);
         ui.allocate_ui(vec2(660.0, 0.0), |ui| ui.add(egui::Label::new(RichText::new("You set up the practice, it does the fighting. Every fight teaches it a little more, and the bars fill as it gets better. It only ever plays in singleplayer and on servers you list as your own.").size(16.0).color(MUTED)).wrap()));
     });
     ui.add_space(16.0);
@@ -175,7 +173,7 @@ fn page(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, t: f32) {
     // report card
     let ex = &s["exam"];
     if ex.is_object() || s["examRunning"] == true {
-        band_head(ui, "Exam", "Report card.", "");
+        band_head(ui, "Exam", "");
         let share = |v: &Value| v.as_f64().map(|v| format!("{}%", (v * 100.0).round())).unwrap_or("-".into());
         let bar_row = |ui: &mut egui::Ui, label: &str, v: &Value, note: Option<String>| {
             ui.horizontal(|ui| {
@@ -209,7 +207,7 @@ fn page(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, t: f32) {
     }
 
     // videos
-    band_head(ui, "Videos", "Feed it videos.", "PvP clips, your own recordings, YouTube links (1.9+ sword fights work best). While he trains, he practises reading footage on his own fights; then he watches these, works out what the player pressed, and copies how they move.");
+    band_head(ui, "Videos", "PvP clips, your own recordings, YouTube links (1.9+ sword fights work best). While he trains, he practises reading footage on his own fights; then he watches these, works out what the player pressed, and copies how they move.");
     ui.horizontal(|ui| {
         let r = candy_button(ui, "     Add videos", vec2(124.0, 38.0));
         let c = pos2(r.rect.left() + 22.0, r.rect.center().y);
@@ -252,7 +250,7 @@ fn page(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, t: f32) {
 
     // coach
     if let Some(rep) = &st.coach {
-        band_head(ui, "Coach", "Your weak spots.", "From your own recorded fights, nothing leaves the PC. The three things holding you back most, with what to practise.");
+        band_head(ui, "Your weak spots", "From your own recorded fights, nothing leaves the PC. The three things holding you back most, with what to practise.");
         if rep.m.fights == 0 { ui.label(RichText::new("No fights recorded yet. Fight a few players (or Orbit's bot in your practice world) and the coach reads them here.").color(MUTED)); return; }
         ui.label(RichText::new(format!("From your last {} fights · {} min · {} hits landed, {} taken · {}W {}L", rep.m.fights, rep.m.seconds / 60, rep.m.hits, rep.m.taken, rep.wins, rep.losses)).size(12.5).color(MUTED));
         ui.add_space(6.0);

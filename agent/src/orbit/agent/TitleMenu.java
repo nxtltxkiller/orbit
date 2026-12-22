@@ -958,6 +958,18 @@ public final class TitleMenu {
         leaving = System.currentTimeMillis();
         pending = () -> { try { start(self, e, multi); } catch (Throwable t) { leaving = 0; System.out.println("[Orbit] title menu play: " + t); } };
     }
+    /** Standby: Play was pressed with a server: join it once the title screen is there. */
+    static void joinWhenReady(String address) { joinNow = address; }
+    private static volatile String joinNow;
+    /** Any screen's render: the first moment without a loading screen over it. */
+    static void joinNow(Object self) {
+        String a = joinNow; if (a == null) return;
+        try {
+            if (Refl.method(mc(), "method_18506").invoke(mc()) != null) return;
+            joinNow = null;
+            start(self, new Entry(a, "", a, 0, null), true);
+        } catch (Throwable t) { System.out.println("[Orbit] standby join: " + t); }
+    }
     private static void start(Object self, Entry e, boolean mp) throws Throwable {
         Join.hint = mp ? null : e.name();   // the card names the world before the integrated server is up
         Object mc = mc();

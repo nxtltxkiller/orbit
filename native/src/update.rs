@@ -162,6 +162,7 @@ fn fetch_pack(a: &Value, auth: &[(String, String)]) -> Result<bool, String> {
     if std::fs::read_to_string(dir.join("assets\\pack.sha256")).is_ok_and(|s| s.trim().eq_ignore_ascii_case(sha)) { return Ok(false); }
     let b = req_bytes(url, auth)?;
     if !net::sha256_hex(&b).eq_ignore_ascii_case(sha) { return Err("the download was corrupted".into()); }
+    let _pause = crate::standby::pause();   // a waiting game would still be the old one
     unpack(&dir, &b, sha)?;
     Ok(true)
 }

@@ -232,7 +232,7 @@ public final class Hand {
         side = now;
         drain();
         if (ABW) Warp.paused = !Warp.paused; else if (ABS) apart = apart > 0 ? 0 : APART; else if (ABX) { abx = !abx; if ("display".equals(System.getProperty("orbit.vk.ab"))) Screen.bench(abx); } else on = !on;
-        if (s == 0 || n[0] < 6000 || n[1] < 6000) return;
+        if (s == 0 || n[0] < 2500 || n[1] < 2500) return;
         StringBuilder b = new StringBuilder("[Orbit Vulkan] AB");
         for (int k = 0; k < 2; k++) {
             int c = (int) Math.min(n[k], 65536); float[] a = java.util.Arrays.copyOf(times[k], c); java.util.Arrays.sort(a);

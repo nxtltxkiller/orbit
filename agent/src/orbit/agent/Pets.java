@@ -1641,11 +1641,14 @@ public final class Pets {
      *  this: a bot or friend wearing the same skin as you would get your cosmetics. Falls back to the skin only if the lookup fails. */
     private static java.lang.reflect.Field fStateId, fWorld;
     private static Method byId;
+    private static final int[] knownId = new int[1024]; private static final UUID[] knownWho = new UUID[1024]; private static final long[] knownAt = new long[1024];   // a player keeps its number: asked for several times a frame, looked up once a second
     private static UUID whoOf(Object state, Object tex) {
         try {
             if (byId == null) { fStateId = c("class_10055").getField("field_53528"); fWorld = Refl.field(client, "field_1687"); byId = c("class_1937").getMethod("method_8469", int.class); }
+            int id = fStateId.getInt(state), h = id & 1023; long now = System.nanoTime(); boolean mine = Thread.currentThread() == Meter.renderThread();
+            if (mine && knownId[h] == id && knownWho[h] != null && now - knownAt[h] < 1_000_000_000L) return knownWho[h];
             Object w = fWorld.get(client);
-            if (w != null) { Object e = byId.invoke(w, fStateId.getInt(state)); if (e != null) return (UUID) getUuid.invoke(e); }
+            if (w != null) { Object e = byId.invoke(w, id); if (e != null) { UUID u = (UUID) getUuid.invoke(e); if (mine) { knownId[h] = id; knownWho[h] = u; knownAt[h] = now; } return u; } }
         } catch (Throwable ignored) {}
         return tex == null ? null : owners.get(tex);
     }

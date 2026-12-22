@@ -218,7 +218,7 @@ fn play_button(app: &mut App, ui: &mut egui::Ui, t: f32) {
         State::Busy(s) => (s.clone(), "One moment".to_string()),
         State::Running if another => ("PLAY".into(), format!("Another one ({n} open)")),
         State::Running => ("PLAYING".into(), if n > 1 { format!("{n} games open") } else { "Minecraft is open".into() }),
-        _ => ("PLAY".into(), format!("{} · {}", if app.offline { "Offline".into() } else { me() }, if app.renderer() == "vulkan" { "Vulkan" } else { "OpenGL" })),
+        _ => ("PLAY".into(), format!("{} · {}", if app.offline { "Offline".into() } else { me() }, if app.renderer() == "vulkan" { "Vulkan" } else { "OpenGL" }) + if crate::standby::status(app) == crate::standby::Status::Ready { " · ready" } else { "" }),
     };
     let c = pos2(r.left() + 27.0, r.center().y);
     p.add(egui::Shape::convex_polygon([vec2(-4.5, -6.5), vec2(7.5, 0.0), vec2(-4.5, 6.5)].map(|v| c + v).to_vec(), fg, Stroke::new(1.0, fg)));

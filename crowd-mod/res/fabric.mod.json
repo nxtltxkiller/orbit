@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "orbit_crowd",
+  "version": "1.0.0",
+  "name": "Orbit Crowd",
+  "description": "Crowded lobbies and fights at twice the frame rate: players, armour, items and name tags take far less work to draw, and look the same.",
+  "license": "LGPL-3.0-only",
+  "environment": "client",
+  "mixins": ["orbit_crowd.mixins.json"],
+  "depends": { "minecraft": "1.21.11" }
+}

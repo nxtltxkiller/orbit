@@ -14,6 +14,7 @@ mod net;
 mod pages;
 mod servers;
 mod session;
+mod standby;
 mod setups;
 mod skin;
 mod sys;
@@ -178,8 +179,7 @@ fn decode_skin(bytes: &[u8]) -> Option<image::RgbaImage> {
 /// Prepare, sign in, build the command line, run Minecraft, stream its log. Runs on its own thread.
 /// Orbit's own instance before Play: packs, Minecraft + Fabric + Java 25, held-aside mods, the renderer pass.
 /// Returns (renderer, enabled mod ids).
-fn prepare_main(paths: &launch::Paths, settings: &Value, sh: &Mutex<Shared>, ctx: &egui::Context) -> Result<(String, Vec<String>), String> {
-    let set = |st: State| { sh.lock().unwrap().state = st; ctx.request_repaint(); };
+fn prepare_main(paths: &launch::Paths, settings: &Value, sh: &Mutex<Shared>, set: &(dyn Fn(State) + Sync)) -> Result<(String, Vec<String>), String> {
         set(State::Busy("Preparing mods".into()));
         // Orbit's own resource packs (assets/packs) land in the game's resourcepacks folder, re-copied when a newer build ships.
         if let Some(src) = paths.assets.as_ref().map(|a| a.join("packs")).filter(|p| p.is_dir()) {
@@ -196,7 +196,7 @@ fn prepare_main(paths: &launch::Paths, settings: &Value, sh: &Mutex<Shared>, ctx
         {
             let mc = settings["gameVersion"].as_str().unwrap_or("1.21.11").to_string();
             let pinned = match settings["loaderVersion"].as_str() { Some("auto") | None => String::new(), Some(l) => l.to_string() };
-            let say = |t: String| { sh.lock().unwrap().state = State::Busy(t); ctx.request_repaint(); };
+            let say = |t: String| set(State::Busy(t));
             if let Err(e) = install::ensure(&paths, &mc, &pinned, &say) {
                 if !launch::complete(&paths, &mc, &pinned) { return Err(e); } // offline but already installed: carry on
                 push_log(sh, format!("[Orbit] install check: {e}"));
@@ -265,11 +265,13 @@ fn wait_to_hide(alive: impl Fn() -> bool, window_up: impl Fn() -> bool, launchin
 /// Gets another instance's game files in place before it starts; gets a progress callback (pages/packs).
 type Prepare = Box<dyn FnOnce(&(dyn Fn(&str) + Sync)) -> Result<(), String> + Send>;
 
-fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, ctx: egui::Context, offline: bool, server: String, bot: bool, mut alt: Option<(launch::Alt, Option<Prepare>)>) {
-    let set = |st: State| { sh.lock().unwrap().state = st; ctx.request_repaint(); };
+/// `gate`: this game starts hidden and waits for Play (standby.rs); until then the launcher shows nothing of it.
+fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, ctx: egui::Context, offline: bool, server: String, bot: bool, mut alt: Option<(launch::Alt, Option<Prepare>)>, gate: Option<Arc<standby::Gate>>) {
+    let hidden = || gate.as_ref().is_some_and(|g| !g.going());
+    let set = |st: State| { if !hidden() { sh.lock().unwrap().state = st; } ctx.request_repaint(); };
     let launched = std::cell::Cell::new(false);
     let result = (|| -> Result<(), String> {
-        let pressed = Instant::now();
+        let pressed = Arc::new(Mutex::new(Instant::now()));
         if pages::processes().iter().any(|(n, _)| n == "lunar client.exe") {
             return Err("Lunar Client is open. Its Overwolf overlay injects into every Minecraft on this PC, Orbit's too (that caused your freezes). Close Lunar, then press Play.".into());
         }
@@ -284,7 +286,7 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
                 let list = mods::apply_renderer(&paths.mods(), &paths.instance, settings["renderer"].as_str().unwrap_or("opengl"), settings["overrides"].as_object().unwrap_or(&Default::default()), false);
                 (settings["renderer"].as_str().unwrap_or("opengl").to_string(), list.iter().filter(|m| m.enabled).map(|m| m.info.id.to_lowercase()).collect())
             }
-            None => prepare_main(&paths, &settings, &sh, &ctx)?,
+            None => prepare_main(&paths, &settings, &sh, &set)?,
             Some(_) => (settings["renderer"].as_str().unwrap_or("opengl").to_string(), vec![]),
         };
 
@@ -323,7 +325,7 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
         let l = launch::build_launch_for(&paths, &account, &settings, &server, bot, alt.as_ref().map(|a| &a.0))?;
         let token = account.token.clone();
         let redact = move |s: &str| if token.len() > 8 { s.replace(&token, "<token>") } else { s.to_string() };
-        let ready = pressed.elapsed().as_millis();
+        let ready = pressed.lock().unwrap().elapsed().as_millis();
         push_log(&sh, format!("[Orbit] ready to start Java {ready} ms after Play"));
         push_log(&sh, format!("[Orbit] {}", l.java.display()));
         push_log(&sh, format!("[Orbit] {}", redact(&l.args.join(" "))));
@@ -331,11 +333,63 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
 
         use std::os::windows::process::CommandExt;
         let mut child = std::process::Command::new(&l.java).args(&l.args).current_dir(&l.cwd)
+            .stdin(if gate.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() })
             .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .spawn().map_err(|e| format!("Failed to start Java: {e}"))?;
-        if settings["highPriority"] != false { sys::high_priority(&child); }
         let pid = child.id();
+        let errors = Arc::new(Mutex::new(VecDeque::<String>::new()));
+        let sess = Arc::new(Mutex::new(session::Session::new(auth::now_ms(), renderer.clone(), expected)));
+        let file = Arc::new(Mutex::new(None::<std::fs::File>));
+        let early = Arc::new(Mutex::new(Some(Vec::<String>::new())));   // what the game says before its log file is there
+        let mut readers = Vec::new();
+        for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
+            let (sh, file, early, errors, sess, redact, ctx, pressed) = (sh.clone(), file.clone(), early.clone(), errors.clone(), sess.clone(), redact.clone(), ctx.clone(), pressed.clone());
+            let waits = gate.clone();
+            readers.push(std::thread::spawn(move || {
+                let write = |l: &str| { let mut e = early.lock().unwrap(); if let Some(v) = e.as_mut() { v.push(l.to_string()); } else if let Some(f) = file.lock().unwrap().as_mut() { let _ = writeln!(f, "{l}"); } };
+                for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    let line = redact(line.trim_end());
+                    write(&line);
+                    if line.contains("ERROR") || line.contains("FATAL") || line.contains("Exception") { let mut e = errors.lock().unwrap(); if e.len() > 40 { e.pop_front(); } e.push_back(line.chars().take(400).collect()); }
+                    if let Some(note) = sess.lock().unwrap().line(&line) { push_log(&sh, format!("[Orbit] {note}")); sh.lock().unwrap().toast = Some((note, Instant::now())); }
+                    if line.contains("[Orbit] standby: ready") { standby::ready(); }
+                    let there = if waits.is_some() { line.contains("[Orbit] standby: shown, title screen ready") || line.contains("[Orbit] title screen ") && waits.as_ref().unwrap().going() } else { line.contains("[Orbit] title screen ") };
+                    if there {
+                        let l = format!("[Orbit] Play to title screen: {} ms", pressed.lock().unwrap().elapsed().as_millis());
+                        write(&l);
+                        push_log(&sh, l);
+                    }
+                    push_log(&sh, line);
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                }
+            }));
+        }
+        if let Some(g) = &gate {
+            sys::priority(&child, sys::BELOW_NORMAL);   // while it loads, you are using Orbit
+            standby::started(pid);
+            let alive = std::cell::RefCell::new(&mut child);
+            match g.wait(|| !matches!(alive.borrow_mut().try_wait(), Ok(None))) {
+                Ok(p) => {
+                    *pressed.lock().unwrap() = p.at;
+                    settings["closeOnLaunch"] = p.close.into();
+                    { let mut s = sess.lock().unwrap(); s.started_ms = auth::now_ms(); s.joined = None; }
+                    let c = alive.into_inner();
+                    c.stdin.take().map(|mut i| i.write_all(format!("go {}\n", p.server).as_bytes())).transpose().map_err(|e| format!("Minecraft did not answer: {e}"))?;
+                }
+                Err(()) => {
+                    let c = alive.into_inner();
+                    let gone = c.try_wait().ok().flatten();
+                    drop(c.stdin.take());   // it ends by itself and leaves its files as they were (Standby.java)
+                    for _ in 0..40 { if !matches!(c.try_wait(), Ok(None)) { break; } std::thread::sleep(Duration::from_millis(50)); }
+                    let _ = c.kill(); let _ = c.wait();
+                    for r in readers { let _ = r.join(); }
+                    if let Some(code) = gone { push_log(&sh, format!("[Orbit] the waiting Minecraft ended by itself (code {})", code.code().unwrap_or(-1))); }
+                    return Ok(());
+                }
+            }
+        }
+        if settings["highPriority"] != false { sys::priority(&child, sys::HIGH); } else if gate.is_some() { sys::priority(&child, sys::NORMAL); }
         let local = sh.lock().unwrap().games.slots();
         let slot = multi::claim(&paths.data, pid, alt.is_none(), &local, pid_alive);
         let game = sh.lock().unwrap().games.begin(&account.name, alt.is_none(), slot);
@@ -346,38 +400,22 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
         let _ = std::fs::create_dir_all(&logs);
         let cur = logs.join(multi::log_name(game.slot));
         if game.slot == 0 { let _ = std::fs::rename(&cur, logs.join("game-previous.log")); }
-        let file = Arc::new(Mutex::new(std::fs::File::create(&cur).ok()));
-        let errors = Arc::new(Mutex::new(VecDeque::<String>::new()));
-        let sess = Arc::new(Mutex::new(session::Session::new(auth::now_ms(), renderer.clone(), expected)));
+        {
+            let mut e = early.lock().unwrap();
+            let mut f = std::fs::File::create(&cur).ok();
+            if let Some(f) = f.as_mut() { for l in e.take().into_iter().flatten() { let _ = writeln!(f, "{l}"); } }
+            *file.lock().unwrap() = f; *e = None;
+        }
         // how long the player waited, from the button: the game's window, then its title screen (the reader below)
-        { let (sh, file) = (sh.clone(), file.clone());
+        { let (sh, file, pressed) = (sh.clone(), file.clone(), pressed.clone());
           std::thread::spawn(move || for _ in 0..600 {
             if sys::has_window(pid) {
-                let l = format!("[Orbit] Java started {ready} ms after Play, Minecraft's window opened {} ms after Play", pressed.elapsed().as_millis());
+                let l = format!("[Orbit] Java started {ready} ms after Play, Minecraft's window opened {} ms after Play", pressed.lock().unwrap().elapsed().as_millis());
                 if let Some(f) = file.lock().unwrap().as_mut() { let _ = writeln!(f, "{l}"); }
                 push_log(&sh, l); return;
             }
             std::thread::sleep(Duration::from_millis(100));
           }); }
-        let mut readers = Vec::new();
-        for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
-            let (sh, file, errors, sess, redact, ctx) = (sh.clone(), file.clone(), errors.clone(), sess.clone(), redact.clone(), ctx.clone());
-            readers.push(std::thread::spawn(move || {
-                for line in BufReader::new(stream).lines().map_while(Result::ok) {
-                    let line = redact(line.trim_end());
-                    if let Some(f) = file.lock().unwrap().as_mut() { let _ = writeln!(f, "{line}"); }
-                    if line.contains("ERROR") || line.contains("FATAL") || line.contains("Exception") { let mut e = errors.lock().unwrap(); if e.len() > 40 { e.pop_front(); } e.push_back(line.chars().take(400).collect()); }
-                    if let Some(note) = sess.lock().unwrap().line(&line) { push_log(&sh, format!("[Orbit] {note}")); sh.lock().unwrap().toast = Some((note, Instant::now())); }
-                    if line.contains("[Orbit] title screen ") {
-                        let l = format!("[Orbit] Play to title screen: {} ms", pressed.elapsed().as_millis());
-                        if let Some(f) = file.lock().unwrap().as_mut() { let _ = writeln!(f, "{l}"); }
-                        push_log(&sh, l);
-                    }
-                    push_log(&sh, line);
-                    ctx.request_repaint_after(Duration::from_millis(250));
-                }
-            }));
-        }
         // the session so far, once a minute: a PC switched off mid-game keeps it (multi::recover)
         { let (sess, data, at) = (sess.clone(), paths.data.clone(), sess.lock().unwrap().started_ms);
           std::thread::spawn(move || loop {
@@ -405,7 +443,7 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
         // Closed, this thread keeps running in a windowless process until the game exits (main joins it).
         let close = settings["closeOnLaunch"] != false;
         if close || settings["hideWhilePlaying"] != false {
-            std::thread::sleep(Duration::from_secs(4));
+            std::thread::sleep(Duration::from_millis(if gate.is_some() { 400 } else { 4000 }));
             // decided per game: once its window is up, and only when no other launch is mid-prepare (that one would
             // vanish with the window): then it waits for that launch to finish or fail
             let alive = std::cell::RefCell::new(&mut child);
@@ -444,6 +482,7 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
         }
         Ok(())
     })();
+    if hidden() { if let Err(e) = result { push_log(&sh, format!("[Orbit] instant start: {e}")); } ctx.request_repaint(); return; }
     // other games still running: the state stays Running (a launch in progress keeps its own Busy text)
     let mut s = sh.lock().unwrap();
     let others = s.games.count() > 0;
@@ -596,6 +635,7 @@ impl App {
     /// under it. true = switched or already active.
     fn use_setup(&mut self, name: &str, ctx: &egui::Context) -> bool {
         if self.settings["setup"].as_str() == Some(name) { return true; }
+        let _pause = standby::pause();
         if self.games_running() > 0 || tasklist_has(&["/FI", "IMAGENAME eq javaw.exe"], "javaw.exe") { self.toast("Close Minecraft first: setups switch only while no game runs."); return false; }
         match setups::switch(&self.paths.data, &self.paths.instance, &mut self.settings, name) {
             Ok(_) => { self.persist(); self.reload_mods(ctx); self.toast(format!("Setup: {name}")); true }
@@ -612,15 +652,16 @@ impl App {
         if !self.can_play() { return; }
         let (p, s, sh, c, off) = (self.paths.clone(), self.settings.clone(), self.shared.clone(), ctx.clone(), self.offline);
         self.shared.lock().unwrap().state = State::Busy("Preparing".into());
-        keep_game(std::thread::spawn(move || play(p, s, sh, c, off, String::new(), false, Some((alt, Some(prepare))))), self);
+        keep_game(std::thread::spawn(move || { standby::stop(); play(p, s, sh, c, off, String::new(), false, Some((alt, Some(prepare))), None) }), self);
     }
 
     fn start_game(&mut self, ctx: &egui::Context) {
         if !self.can_play() { return; }
         let (p, mut s, sh, c, off, srv, bot) = (self.paths.clone(), self.settings.clone(), self.shared.clone(), ctx.clone(), self.offline, self.server.trim().to_string(), self.bot);
         if pages::in_party(self) { s["closeOnLaunch"] = false.into(); } // the party lives in this window: minimise instead
+        if standby::take(self, s["closeOnLaunch"] != false) { return; }
         self.shared.lock().unwrap().state = State::Busy("Preparing".into());
-        keep_game(std::thread::spawn(move || play(p, s, sh, c, off, srv, bot, None)), self);
+        keep_game(std::thread::spawn(move || { standby::stop(); play(p, s, sh, c, off, srv, bot, None, None) }), self);
     }
 
     fn sign_in(&self, ctx: &egui::Context) {
@@ -761,6 +802,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self_shot(&ctx);
+        if std::env::var_os("ORBIT_DO").is_some() { ctx.request_repaint_after(Duration::from_millis(100)); }
         // merge worker results
         {
             let mut sh = self.shared.lock().unwrap();
@@ -793,6 +835,7 @@ impl eframe::App for App {
             self.acct_seen = Some(id);
             load_skin(self.shared.clone(), self.paths.data.clone(), self.account(), ctx.clone());
         }
+        standby::tick(self, &ctx);
         if self.mem_at.elapsed() > Duration::from_secs(2) { self.mem = sys::mem_mb(); self.mem_at = Instant::now(); }
         if self.ranked_at.elapsed() > Duration::from_secs(10) { self.ranked = read_ranked(&self.paths); self.played = game_minutes(&self.paths); self.ranked_at = Instant::now(); }
         let t = ctx.input(|i| i.time) as f32;
@@ -1000,13 +1043,14 @@ impl App {
     }
     fn paint_snow(&self, p: &egui::Painter, full: Rect, t: f32) {
         if !self.winter || !self.motion() { return; }
+        let words = !matches!(self.page, Page::Play | Page::Winter);   // bright flakes between letters made the other pages hard to read
         for i in 0..80u32 {
             let speed = 18.0 + hash(i) * 26.0;
             let h = full.height() + 20.0;
             let y = full.top() - 10.0 + (hash(i + 500) * h + t * speed) % h;
             let x = full.left() + hash(i + 900) * full.width() + (t * 0.6 + i as f32).sin() * 14.0;
             let r = 1.0 + hash(i + 1300) * 1.8;
-            p.circle_filled(pos2(x, y), r, Color32::from_white_alpha((120.0 + hash(i + 77) * 110.0) as u8));
+            p.circle_filled(pos2(x, y), r, Color32::from_white_alpha(((120.0 + hash(i + 77) * 110.0) * if words { 0.28 } else { 1.0 }) as u8));
         }
     }
 
@@ -1209,6 +1253,7 @@ fn main() -> eframe::Result {
     if let Some((w, h)) = std::env::var("ORBIT_SIZE").ok().and_then(|s| { let (w, h) = s.split_once('x')?; Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)) }) { vp = vp.with_inner_size([w, h]); } // test hook: 1000x640
     if std::env::var("ORBIT_NO_FOCUS").is_ok() { vp = vp.with_active(false).with_position([-4000.0, -4000.0]).with_taskbar(false); } // test runs: off-screen, no focus, no taskbar (he may be gaming)
     let r = eframe::run_native("Orbit", eframe::NativeOptions { viewport: vp, centered: std::env::var("ORBIT_NO_FOCUS").is_err() /* centring would pull a test window back onto the screen */, ..Default::default() }, Box::new(|cc| Ok(Box::new(App::new(cc)))));
+    standby::stop();   // never shown: gone with the window
     // The window is closed. A game still running keeps this process alive, windowless, until it exits, so its
     // playtime, history and media loop are still recorded; settings the closed UI could not apply are saved here.
     let games: Vec<_> = GAME.lock().unwrap().drain(..).collect();

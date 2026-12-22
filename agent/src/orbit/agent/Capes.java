@@ -154,7 +154,7 @@ public final class Capes {
             return out;
         } finally { Cost.end("capes", c0); }
     }
-    private static final int MEMO = 32;
+    private static final int MEMO = 1024;   // was 32: a lobby pushed each other out
     private static final Object[] mTex = new Object[MEMO], mEntry = new Object[MEMO], mOut = new Object[MEMO];
     private static final long[] mAt = new long[MEMO];
     private static final Live[] mLive = new Live[MEMO];

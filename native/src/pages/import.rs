@@ -271,6 +271,7 @@ fn start(st: &mut Imp, t: &Target) {
     let (on, t) = (st.on, t.clone());
     std::thread::spawn(move || {
         let say = |f: f32, s: &str| { *job.prog.lock().unwrap() = (f, s.to_string()); };
+        let _pause = crate::standby::pause();
         let r = engine::run(&src, on, &t, &say, &job.cancel);
         *job.done.lock().unwrap() = Some(r);
     });

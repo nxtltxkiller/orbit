@@ -39,7 +39,7 @@ foreach ($d in 'src', 'ui', 'assets', 'ai', 'bin') {
   robocopy "$root\$d" "$st\$d" /MIR /XF dev-mock.js *.pyc /XD dev-tex __pycache__ /NFL /NDL /NJH /NJS /NP | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "robocopy $d failed ($LASTEXITCODE)" }
 }
-Copy-Item "$root\agent\stutter-agent.jar", "$root\agent\pocket-phone.jar", "$root\agent\orbit-vulkan.jar" "$st\agent\"
+Copy-Item "$root\agent\stutter-agent.jar", "$root\agent\pocket-phone.jar", "$root\agent\orbit-vulkan.jar", "$root\agent\orbit-crowd.jar" "$st\agent\"
 
 $url = "https://github.com/$repo/releases/download/v$ver"
 $zip = Join-Path $dist 'app.zip'

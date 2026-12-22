@@ -51,6 +51,9 @@ pub(crate) fn head(app: &mut App, ctx: &egui::Context, who: &str) -> Option<egui
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum Page { Games, Play, Clips, Mods, Packs, Speedrun, Skins, Winter, Ranked, Ai, Stats, Tune, Rebounce, Support, Log, Admin }
 
+/// "NTx's pack or clean?" has been answered (the owner is never asked).
+pub fn pack_chosen(s: &serde_json::Value) -> bool { tune::pack::owner_pc() || s["packChoice"].is_object() }
+
 impl Page {
     pub const MAIN: [Page; 11] = [Page::Games, Page::Play, Page::Clips, Page::Mods, Page::Packs, Page::Speedrun, Page::Skins, Page::Winter, Page::Ranked, Page::Ai, Page::Stats];
     pub const MORE: [Page; 5] = [Page::Tune, Page::Rebounce, Page::Support, Page::Log, Page::Admin];

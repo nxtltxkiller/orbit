@@ -425,12 +425,10 @@ pub fn arrow_link(ui: &mut egui::Ui, text: &str, right: bool, size: f32) -> egui
     resp
 }
 
-/// Web Orbit's section head: green-grey kicker, big heading, muted paragraph.
-pub fn band_head(ui: &mut egui::Ui, kicker: &str, title: &str, para: &str) {
+/// A section's heading: what it is, and a muted paragraph.
+pub fn band_head(ui: &mut egui::Ui, title: &str, para: &str) {
     ui.spacing_mut().item_spacing.y = 8.0;
-    let spaced: String = kicker.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect();
-    ui.label(RichText::new(spaced).size(12.0).strong().color(GOOD));
-    rise_title(ui, title, display(40.0), TEXT);
+    rise_title(ui, title, display(30.0), TEXT);
     if !para.is_empty() { ui.add(egui::Label::new(RichText::new(para).size(15.0).color(MUTED)).wrap()); }
     ui.add_space(16.0);
 }

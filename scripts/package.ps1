@@ -25,7 +25,7 @@ foreach ($d in 'src', 'ui', 'assets', 'ai') {   # assets: fonts, skins, capes, t
 }
 New-Item -ItemType Directory "$app\bin" -Force | Out-Null   # bin: the Orbit Clips helper (native Orbit's exe)
 try { Copy-Item "$root\bin\orbit-clips.exe" "$app\bin\" -Force -ErrorAction Stop } catch { Write-Warning 'orbit-clips.exe is in use; it updates on the next install after Orbit closes.' }
-try { Copy-Item "$root\agent\stutter-agent.jar", "$root\agent\pocket-phone.jar", "$root\agent\orbit-vulkan.jar" "$app\agent\" -Force -ErrorAction Stop }
+try { Copy-Item "$root\agent\stutter-agent.jar", "$root\agent\pocket-phone.jar", "$root\agent\orbit-vulkan.jar", "$root\agent\orbit-crowd.jar" "$app\agent\" -Force -ErrorAction Stop }
 catch { Write-Warning 'agent jar is in use by a running game; it updates on the next install after the game closes.' }
 
 $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Orbit.lnk'

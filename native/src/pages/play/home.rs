@@ -164,10 +164,25 @@ pub(super) fn ui(app: &mut App, ui: &mut egui::Ui, content: Rect, t: f32, active
     // ---- Play, and the two switches under it
     let play = Rect::from_min_size(pos2(content.left(), content.bottom() - foot + 12.0), vec2(316.0, 54.0));
     at(ui, play, Layout::top_down(Align::Min), |ui| play_button(app, ui, t));
-    at(ui, Rect::from_min_size(pos2(content.left(), play.bottom() + 14.0), vec2(420.0, 24.0)), Layout::left_to_right(Align::Center), |ui| {
+    at(ui, Rect::from_min_size(pos2(content.left(), play.bottom() + 14.0), vec2(560.0, 24.0)), Layout::left_to_right(Align::Center), |ui| {
         switch(ui, &mut app.offline); ui.label(RichText::new("Offline").size(12.5).color(MUTED));
         ui.add_space(8.0);
         switch(ui, &mut app.bot); ui.label(RichText::new("AI bot (F8)").size(12.5).color(MUTED));
+        ui.add_space(8.0);
+        {
+            use crate::standby::{self, Status};
+            let mut on = standby::is_enabled(app);
+            let hint = match standby::status(app) {
+                Status::Ready => "Minecraft is loaded and asleep: Play opens it at once.",
+                Status::Loading => "Minecraft is loading in the background.",
+                Status::NoRoom => "Not enough free memory right now, so Play loads Minecraft the normal way.",
+                Status::Off => "Loads Minecraft in the background when Orbit opens, so Play opens it at once. Uses about 2 GB of memory while it waits.",
+            };
+            let dot = match standby::status(app) { Status::Ready => Some(GOOD), Status::Loading => Some(ACCENT), _ => None };
+            if switch(ui, &mut on) { standby::toggle(app); }
+            ui.label(RichText::new("Instant start").size(12.5).color(MUTED)).on_hover_text(hint);
+            if let Some(c) = dot { let (r, _) = ui.allocate_exact_size(vec2(7.0, 7.0), Sense::hover()); ui.painter().circle_filled(r.center(), 3.0, c); }
+        }
         ui.add_space(8.0);
         if arrow_link(ui, "Explore", true, 12.5).clicked() { go_to(app, &ctx, 1, None); }
     });

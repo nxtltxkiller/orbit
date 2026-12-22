@@ -34,8 +34,28 @@ fn when(ms: i64) -> String {
 fn num(v: &Value) -> String { let f = v.as_f64().unwrap_or(0.0); if f.fract() == 0.0 { format!("{}", f as i64) } else { format!("{f}") } }
 
 /// "lwjgl.GLFW.glfwSwapBuffers < RenderSystem.flipFrame < ..." -> the two most telling frames, shortened.
+/// What the game was doing when it stalled, in words. First match wins; the raw place stays for what is not known here.
+fn plain(w: &str) -> Option<&'static str> {
+    const WORDS: [(&[&str], &str); 13] = [
+        (&["SwapChain", "SwapchainKHR"], "window resized or alt-tabbed"),
+        (&["ScreenshotUtil", "class_318."], "saving a screenshot"),
+        (&["KnotClassLoader", "KnotClassDelegate"], "loading game code for the first time"),
+        (&["voicechat"], "voice chat"),
+        (&["CommandDispatcher", "class_4717"], "chat command suggestions"),
+        (&["class_10093", "class_330."], "drawing a map"),
+        (&["texSubImage", "TexSubImage"], "loading pictures"),
+        (&["RenderSection", "OcclusionCuller", "BiomeData", "class_2841", "class_2826", "chunk."], "loading chunks"),
+        (&["ClientWaitSync", "SwapBuffers", "flipFrame", "waitFence", "Hand.await"], "waiting for the graphics card"),
+        (&["orbit.agent.Pets", "orbit.agent.Cloth", "orbit.agent.Capes"], "Orbit cosmetics"),
+        (&["orbit.agent"], "Orbit's HUD and menus"),
+        (&["class_3879", "class_591", "class_572", "class_1297", "class_922", "class_898"], "players and mobs"),
+        (&["clearLevelData", "class_310.method_18096"], "leaving a world"),
+    ];
+    WORDS.iter().find(|(k, _)| k.iter().any(|k| w.contains(k))).map(|x| x.1)
+}
 fn cause(c: &Value) -> Option<String> {
     let w = c["where"].as_str()?;
+    if let Some(p) = plain(w) { return Some(match c["count"].as_i64().unwrap_or(0) { 0 | 1 => p.into(), n => format!("{p} ({n}×)") }); }
     let frames: Vec<&str> = w.split(" < ").map(|f| f.trim()).collect();
     let short = |f: &str| { let p: Vec<&str> = f.split('.').collect(); if p.len() >= 2 { format!("{}.{}", p[p.len() - 2], p[p.len() - 1]) } else { f.to_string() } };
     let pick: Vec<String> = frames.iter().skip(1).take(2).map(|f| short(f)).collect();
@@ -60,7 +80,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui, content: Rect, _t: f32) {
             ui.add_space(PAD_TOP);
             reveal(ui, "st-pc", |ui| pc_card(ui, winter, pc.as_ref()));
             ui.add_space(22.0);
-            reveal(ui, "st-note", |ui| ui.add(egui::Label::new(RichText::new("Measured the way Lunar's own pause detector does it: one freeze = one mouse/keyboard poll that took 20 ms or longer, counted once you join a world or server.").size(NOTE).color(MUTED)).wrap()));
+            reveal(ui, "st-note", |ui| ui.add(egui::Label::new(RichText::new("A freeze is a moment of 20 ms or more in which the game did not react to mouse and keyboard, counted once you are in a world or on a server.").size(NOTE).color(MUTED)).wrap()));
             ui.add_space(16.0);
             if hist.is_empty() { reveal(ui, "st-empty", |ui| glass(ui, winter, |ui| { ui.label(RichText::new("No Orbit sessions yet. Play one and it shows up here.").color(MUTED)); })); ui.add_space(10.0); }
             for (i, r) in hist.iter().enumerate() { reveal(ui, ("st-row", i), |ui| lean(ui, ("st-row", i), false, |ui| (ui.scope(|ui| session_row(ui, winter, r)).response.rect, ()))); ui.add_space(10.0); }
@@ -141,7 +161,7 @@ fn session_row(ui: &mut egui::Ui, winter: bool, r: &Value) {
     let play = r["playMin"].as_f64().unwrap_or(0.0);
     let crashed = play < 0.2 && r["exitCode"].as_i64().unwrap_or(0) != 0;
     let vk = r["renderer"] == "vulkan";
-    let causes: Vec<String> = [("Freezes", &r["freezeCause"]), ("Hitches", &r["hitchCause"]), ("Dips", &r["dipCause"])].iter()
+    let causes: Vec<String> = [("Freeze", &r["freezeCause"]), ("Biggest hitch", &r["hitchCause"]), ("Small dips", &r["dipCause"])].iter()
         .filter_map(|(k, c)| cause(c).map(|s| format!("{k}: {s}"))).collect();
     let good = r["perMin"].as_f64().unwrap_or(0.0) <= 3.0;
     let w = when(r["at"].as_i64().unwrap_or(0));
@@ -165,6 +185,8 @@ mod tests {
     #[test]
     fn cause_is_short() {
         let c = serde_json::json!({ "where": "lwjgl.JNI.invokePV < lwjgl.GLFW.glfwSwapBuffers < com.mojang.blaze3d.systems.RenderSystem.flipFrame < mc.class_1041.method_15998", "count": 3 });
-        assert_eq!(super::cause(&c).unwrap(), "GLFW.glfwSwapBuffers < RenderSystem.flipFrame  (3x)");
+        assert_eq!(super::cause(&c).unwrap(), "waiting for the graphics card (3×)");
+        let c = serde_json::json!({ "where": "a.b.Foo.x < c.d.Bar.y < e.f.Baz.z", "count": 3 });
+        assert_eq!(super::cause(&c).unwrap(), "Bar.y < Baz.z  (3x)");
     }
 }

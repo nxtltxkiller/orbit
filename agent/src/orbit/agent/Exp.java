@@ -114,6 +114,7 @@ public final class Exp {   // public: GLFW/GL32C (Knot's loader) call into it
     private static int reqW, reqH, reqRate;   // the exclusive mode Minecraft asked for: put back when borderless is turned off
     /** First thing in GLFW.glfwSetWindowMonitor: true = Orbit made the window borderless instead (skip the original). */
     public static boolean setMonitor(long win, long mon, int x, int y, int w, int h, int rate) {
+        if (Standby.hold(win, mon, x, y, w, h, rate)) return true;
         if (reent || blOff) return false;
         try {
             if (mon != 0 && blWant) { reqW = w; reqH = h; reqRate = rate; toBorderless(win, mon, false); return true; }

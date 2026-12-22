@@ -74,6 +74,7 @@ final class Bench {
                 case "items" -> { if (t > 100 && t <= 160) for (int k = 0; k < 5; k++) run(mc, "summon item ~" + ((t + k) % 11 - 5) + " ~1 ~" + (5 + k) + " {Item:{id:\"minecraft:diamond_sword\",count:1},PickupDelay:32767,Age:-32768,NoGravity:1b}"); }
                 case "cosmetics" -> { if (t == 100) perspective(mc, 1); }
                 case "fight" -> fight(mc, me, t);
+                case "lobby" -> lobby(mc, me, t);
                 case "combat" -> {
                     if (t == 100) for (int k = 0; k < 6; k++) run(mc, "summon armor_stand ~" + (k - 3) + " ~ ~3 {NoGravity:1b}");
                     if (t % 3 == 0) setYaw.invoke(me, (Float) getYaw.invoke(me) + ((t / 3) % 2 == 0 ? 40f : -40f));
@@ -81,6 +82,27 @@ final class Bench {
                 default -> {}
             }
         } catch (Throwable e) { failed = true; System.out.println("[Orbit] bench scenario off: " + e); }
+    }
+    // ------------------------------------------------------------------ lobby: a crowd of HeroBot players in front of you, half of them in enchanted armour
+    private static final int CROWD = Integer.getInteger("orbit.bench.players", 60);
+    private static void lobby(Object mc, Object me, int t) throws Exception {
+        if (t == 100) for (String s : new String[] { "difficulty peaceful", "gamerule doDaylightCycle false", "time set noon", "gamemode creative", "kill @e[type=!player]", "tp @s ~ ~ ~ 180 8" }) run(mc, s);
+        int k = t - 105;
+        if (k < 0) return;
+        String[] real = { "Notch", "jeb_", "Dinnerbone", "Grumm" };   // real skins; the others are in usercache.json (OrbitBuild/vk/crowd.py), or each name would be looked up online first
+        if (k < CROWD) run(mc, "playerspawn " + (k < real.length ? real[k] : "Lobby" + k) + " at ~" + ((k % 12) * 2 - 11) + " ~ ~" + (-4 - (k / 12) * 3) + " facing " + (k * 37 % 360 - 180) + " 0 in survival");
+        int a = k - 40;
+        if (a >= 0 && a < CROWD && a % 2 == 0) {
+            String n = a < real.length ? real[a] : "Lobby" + a, m = a % 4 == 0 ? "diamond" : "netherite", e = "[enchantment_glint_override=true]";
+            for (String s : new String[] { "armor.head with " + m + "_helmet", "armor.chest with " + m + "_chestplate", "armor.legs with " + m + "_leggings", "armor.feet with " + m + "_boots", "weapon.mainhand with " + m + "_sword" }) run(mc, "item replace entity " + n + " " + s + e);
+        }
+        int w = k - 70;   // everyone runs in circles, jumps, swings; one in six sneaks
+        if (w >= 0 && w < CROWD) {
+            String n = w < real.length ? real[w] : "Lobby" + w;
+            for (String c : new String[] { "move forward", w % 6 == 5 ? "sneak" : "sprint", w % 3 == 0 ? "jump continuous" : "swing interval " + (8 + w % 7), "autojump true" }) run(mc, "player " + n + " " + c);
+        }
+        if (k > 75 && k % 2 == 0) run(mc, "execute as @a[gamemode=survival] at @s run rotate @s ~" + 13 + " 0");
+        if (k > 40 + CROWD && k % 10 == 0) { String n = "Lobby" + (4 + (k / 10) % Math.max(1, CROWD - 4)); run(mc, "damage " + n + " 0.1"); }
     }
     // ------------------------------------------------------------------ fight
     private static Method attack, swing, cooldown, setPressed, setPitch, entities, sqDist, getX, getY, getZ, eyeY, alive;

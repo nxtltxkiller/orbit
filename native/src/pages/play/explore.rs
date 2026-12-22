@@ -94,7 +94,7 @@ fn tile(ui: &mut egui::Ui, r: Rect) {
 fn count(v: f64, a: f32, decimals: bool) -> String { let x = v * ease(a) as f64; if decimals && v.fract() != 0.0 { format!("{x:.1}") } else { format!("{}", x.round() as i64) } }
 
 fn performance(app: &mut App, ui: &mut egui::Ui, a: f32) {
-    band_head(ui, "Performance", "Built to kill the stutter.", "Lunar's Overwolf overlay froze your game about 72 times a minute. Orbit measures every input poll the same way, so these numbers compare one to one.");
+    band_head(ui, "Performance", "Lunar's Overwolf overlay froze your game about 72 times a minute. Orbit measures every input poll the same way, so these numbers compare one to one.");
     let hist = app.settings["history"].as_array().cloned().unwrap_or_default();
     let last = hist.first().cloned();
     let played = last.as_ref().is_some_and(|l| l["playMin"].as_f64().unwrap_or(0.0) > 0.0);
@@ -180,7 +180,7 @@ fn setup(app: &mut App, ui: &mut egui::Ui) {
         Some(r) => format!("{}, {}, and the RAM that's actually free. Change it here or let Auto-Optimize decide.", super::super::stats::pc::short_cpu(&r.cpu), if r.gpu.is_empty() { "your GPU" } else { &r.gpu }),
         None => "Your CPU, GPU and the RAM that's actually free. Change it here or let Auto-Optimize decide.".into(),
     };
-    band_head(ui, "Your setup", "Tuned for this PC.", &para);
+    band_head(ui, "Your setup", &para);
     let (free, total) = (app.mem.0 as f64, app.mem.1 as f64);
     let max = (total - 4096.0).clamp(4096.0, 10240.0);
     let saved = app.settings["ramMb"].as_f64().unwrap_or(4096.0);
@@ -266,7 +266,7 @@ fn bg_get(app: &mut App, ctx: &egui::Context, id: &str, show: bool) {
 
 fn worlds(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    band_head(ui, "Menu backgrounds", "Pick your worlds.", "Shader-rendered panoramas for the title screen and multiplayer menus, like Lunar's. Add a few and Minecraft shows a different one every launch. This launcher's world switches to match.");
+    band_head(ui, "Menu backgrounds", "Shader-rendered panoramas for the title screen and multiplayer menus, like Lunar's. Add a few and Minecraft shows a different one every launch. This launcher's world switches to match.");
     let mut shuffle = app.settings["bgShuffle"] != false;
     ui.horizontal(|ui| {
         if switch(ui, &mut shuffle) { app.settings["bgShuffle"] = json!(shuffle); app.persist(); }
@@ -340,7 +340,7 @@ fn worlds(app: &mut App, ui: &mut egui::Ui) {
 
 fn servers(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    band_head(ui, "Your servers", "Jump straight in.", "Straight from your multiplayer list. Join drops you right into the server.");
+    band_head(ui, "Your servers", "Straight from your multiplayer list. Join drops you right into the server.");
     if app.servers.is_empty() { ui.label(RichText::new("Your multiplayer list is empty.").color(MUTED)); return; }
     let pings = app.state::<PlayState>().pings.lock().unwrap().clone();
     let w = ui.available_width();
@@ -382,7 +382,7 @@ fn servers(app: &mut App, ui: &mut egui::Ui) {
 fn trending(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let game = app.settings["gameVersion"].as_str().unwrap_or("1.21.11").to_string();
-    band_head(ui, "Popular on Modrinth", "Level up your client.", &format!("The most downloaded Fabric {game} mods you don't have yet. One click installs them with their dependencies."));
+    band_head(ui, "Popular on Modrinth", &format!("The most downloaded Fabric {game} mods you don't have yet. One click installs them with their dependencies."));
     let trend = app.state::<PlayState>().trend.lock().unwrap().clone();
     let list = match trend {
         None => { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Asking Modrinth...").color(MUTED)); }); return; }
