@@ -114,7 +114,7 @@ pub fn bleed(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, f32)) {
 /// Words in the middle of the page (Drift).
 pub fn mid_text(ui: &mut egui::Ui, t: impl Into<egui::WidgetText>) { ui.vertical_centered(|ui| ui.add(egui::Label::new(t).wrap())); }
 
-pub fn label_small(ui: &mut egui::Ui, t: &str) { ui.label(RichText::new(t).size(11.0).color(MUTED).strong()); }
+pub fn label_small(ui: &mut egui::Ui, t: &str) { ui.label(RichText::new(plain(t)).size(12.5).color(MUTED)); }
 
 pub fn center_col(r: Rect, max_w: f32) -> Rect {
     let w = r.width().min(max_w);
@@ -178,11 +178,15 @@ pub fn candy_underline(p: &egui::Painter, r: Rect) {
 
 // ---------------------------------------------------------------- headings
 
-/// Small spaced capitals above a heading ("SKINS · STRAIGHT ONTO YOUR ACCOUNT").
-pub fn eyebrow(ui: &mut egui::Ui, t: &str) {
-    let spaced: String = t.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect();
-    ui.label(RichText::new(spaced).size(11.5).color(MUTED).strong());
+/// Words as people write them: a label that was typed in capitals gets only its first one.
+pub fn plain(t: &str) -> String {
+    if t.len() < 5 || t.chars().any(char::is_lowercase) { return t.to_string(); }   // RAM, GPU stay
+    let mut c = t.chars();
+    c.next().map(|f| f.to_string() + &c.as_str().to_lowercase()).unwrap_or_default()
 }
+
+/// A small quiet label above something ("Your PC").
+pub fn eyebrow(ui: &mut egui::Ui, t: &str) { ui.label(RichText::new(plain(t)).size(13.0).color(MUTED)); }
 
 /// Big display heading; `accent` (a word inside `title`) gets the icy gradient look.
 pub fn hero(ui: &mut egui::Ui, title: &str, accent: Option<&str>, size: f32) {
@@ -331,7 +335,7 @@ pub fn status_pill(ui: &mut egui::Ui, text: &str, ok: bool) {
 pub fn tag(ui: &mut egui::Ui, text: &str, strong: bool) {
     let (fill, ink) = if !strong { (Color32::from_white_alpha(16), MUTED) } else { (FILL, ON_ACCENT) };
     egui::Frame::new().fill(fill).corner_radius(CornerRadius::same(6)).inner_margin(Margin::symmetric(8, 3))
-        .show(ui, |ui| ui.label(RichText::new(text).size(10.5).strong().color(ink)));
+        .show(ui, |ui| ui.label(RichText::new(plain(text)).size(11.5).color(ink)));
 }
 
 /// Centered muted message for empty lists.
@@ -471,13 +475,10 @@ pub fn tools_flake(p: &egui::Painter, c: Pos2, s: f32, col: Color32) {
     }
 }
 
-/// Spaced small capitals in a colour ("RECOMMENDED · 5 QUESTIONS", "OWNER INBOX").
-pub fn tools_kicker(ui: &mut egui::Ui, t: &str, col: Color32) {
-    let spaced: String = t.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect();
-    ui.label(RichText::new(spaced).size(11.0).color(col).strong());
-}
+/// A small label in a colour ("Recommended · 5 questions", "Owner inbox").
+pub fn tools_kicker(ui: &mut egui::Ui, t: &str, col: Color32) { ui.label(RichText::new(plain(t)).size(13.0).color(col)); }
 
-/// Section label above a group (PRESETS, SYSTEM, THIS PC).
+/// Section label above a group (Presets, System, This PC).
 pub fn tools_section(ui: &mut egui::Ui, t: &str) {
     ui.add_space(14.0);
     reveal(ui, ("section", t), |ui| tools_kicker(ui, t, MUTED));

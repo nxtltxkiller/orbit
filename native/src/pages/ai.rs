@@ -69,7 +69,7 @@ fn start_button(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, w: f32) {
     let c = pos2(r.left() + 40.0, r.center().y);
     let col = if training { Color32::from_rgb(110, 200, 150) } else { ON_ACCENT };
     p.add(egui::Shape::convex_polygon(vec![c + vec2(-6.0, -9.0), c + vec2(10.0, 0.0), c + vec2(-6.0, 9.0)], Color32::TRANSPARENT, Stroke::new(2.0, col)));
-    p.text(pos2(r.left() + 72.0, r.center().y - 9.0), Align2::LEFT_CENTER, if training { "TRAINING" } else { "START TRAINING" }, display(20.0), col);
+    p.text(pos2(r.left() + 72.0, r.center().y - 9.0), Align2::LEFT_CENTER, if training { "Training" } else { "Start training" }, display(20.0), col);
     let sub = if !training { "Then press F8 in your practice world".to_string() } else if n("fights") > 0.0 { format!("Learning · brain v{}", n("version")) } else { "Ready: press F8 next to your PvP bot".into() };
     p.text(pos2(r.left() + 72.0, r.center().y + 13.0), Align2::LEFT_CENTER, sub, FontId::proportional(11.5), col.gamma_multiply(0.75));
     if app.winter { // the bow on the button, like the web's winter play button

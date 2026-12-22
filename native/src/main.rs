@@ -1108,7 +1108,7 @@ impl App {
                 ui.set_width(270.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add_space(4.0);
-                ui.horizontal(|ui| { ui.add_space(8.0); ui.label(RichText::new("ACCOUNTS").size(11.0).color(MUTED).strong()); });
+                ui.horizontal(|ui| { ui.add_space(8.0); ui.label(RichText::new("Accounts").size(13.0).color(MUTED)); });
                 ui.add_space(4.0);
                 if list.is_empty() {
                     ui.horizontal(|ui| { ui.add_space(8.0); ui.label(RichText::new("Not signed in. Cracked mode still works.").size(12.5).color(DIM)); });

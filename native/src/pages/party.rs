@@ -462,8 +462,7 @@ fn body(app: &mut App, ui: &mut egui::Ui, now: f64) {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                let spaced: String = "INVITE CODE".chars().flat_map(|c| [c, '\u{200A}']).collect();
-                ui.label(RichText::new(spaced).size(11.5).strong().color(Color32::from_white_alpha(128)));
+                ui.label(RichText::new("Invite code").size(13.0).color(MUTED));
                 let code: String = st(app).code.chars().flat_map(|c| [c, '\u{2009}']).collect();
                 ui.label(RichText::new(code.trim_end()).size(18.0).strong().color(TEXT));
             });

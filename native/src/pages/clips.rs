@@ -119,7 +119,7 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                 let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.14);
                 let tr = Rect::from_min_size(r.min, vec2(cw, th)).translate(vec2(0.0, -3.0 * hov));
                 picture(app, ui, c, tr, 13, hov, &mut loads);
-                super::mods_page::look::text_fit(ui.painter(), pos2(r.left() + 2.0, tr.bottom() + 21.0), c["title"].as_str().unwrap_or(""), FontId::proportional(14.0), TEXT, cw - 8.0);
+                super::mods_page::look::text_fit(ui.painter(), pos2(r.left() + 2.0, tr.bottom() + 21.0), &clean_title(c["title"].as_str().unwrap_or("")), FontId::proportional(14.0), TEXT, cw - 8.0);
                 ui.painter().text(pos2(r.left() + 2.0, tr.bottom() + 36.0), egui::Align2::LEFT_TOP, about(c), FontId::proportional(12.0), MUTED);
                 clicked(c, resp);
             }
@@ -158,8 +158,9 @@ fn picture(app: &mut App, ui: &mut egui::Ui, c: &Value, tr: Rect, rad: u8, hov: 
     p.rect_filled(br, CornerRadius::same(6), Color32::from_black_alpha(170));
     p.galley(br.min + vec2(5.0, 2.0), g, TEXT);
     let mut x = tr.left() + 10.0;
-    let tagtxt = c["tag"].as_str().unwrap_or("").to_uppercase();
-    for (txt, col) in [(tagtxt.as_str(), GOOD), (if c["fav"].as_bool() == Some(true) { "★" } else { "" }, GOLD), (if c["share"].is_object() { "SHARED" } else { "" }, SKY)] {
+    let title = clean_title(c["title"].as_str().unwrap_or(""));
+    let tagtxt = Some(plain(c["tag"].as_str().unwrap_or(""))).filter(|t| !title.to_lowercase().starts_with(&t.to_lowercase())).unwrap_or_default();   // the title under it says it already
+    for (txt, col) in [(tagtxt.as_str(), GOOD), (if c["fav"].as_bool() == Some(true) { "★" } else { "" }, GOLD), (if c["share"].is_object() { "Shared" } else { "" }, SKY)] {
         if txt.is_empty() { continue; }
         let g = p.layout_no_wrap(txt.to_string(), FontId::proportional(10.5), col);
         let rr = Rect::from_min_size(pos2(x, tr.top() + 10.0), g.size() + vec2(12.0, 5.0));
@@ -172,6 +173,21 @@ fn picture(app: &mut App, ui: &mut egui::Ui, c: &Value, tr: Rect, rad: u8, hov: 
         p.circle_filled(c0, 24.0, Color32::from_black_alpha(150).gamma_multiply(hov));
         p.add(egui::Shape::convex_polygon(vec![c0 + vec2(-6.0, -10.0), c0 + vec2(-6.0, 10.0), c0 + vec2(11.0, 0.0)], Color32::from_white_alpha(240).gamma_multiply(hov), Stroke::NONE));
     }
+}
+
+/// "win vs x 2026-12-22 22-55-13" -> "Win vs x": the day is under it. A clip nobody named is a "Clip".
+fn clean_title(t: &str) -> String {
+    let b = t.as_bytes();
+    let stamp = b.len() > 20 && b[b.len() - 20] == b' ' && b[b.len() - 19..].iter().enumerate().all(|(i, c)| match i { 4 | 7 | 13 | 16 => *c == b'-', 10 => *c == b' ', _ => c.is_ascii_digit() });
+    let t = if stamp { &t[..t.len() - 20] } else { t };
+    let mut c = t.chars();
+    if t == "Minecraft" { "Clip".into() } else { c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
+}
+#[test]
+fn titles() {
+    assert_eq!(clean_title("win vs chucklarp 2026-12-22 22-55-13"), "Win vs chucklarp");
+    assert_eq!(clean_title("Minecraft 2026-12-22 22-58-23"), "Clip");
+    assert_eq!(clean_title("my clutch"), "My clutch");
 }
 
 fn settings(app: &mut App, ui: &mut egui::Ui, winter: bool) {

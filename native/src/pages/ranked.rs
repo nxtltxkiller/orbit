@@ -163,7 +163,7 @@ fn hero(app: &App, st: &mut RankedState, ui: &mut egui::Ui, d: &Ranked, _t: f32)
     paint_head(&p, face, tex, 18);
     p.rect_stroke(face, CornerRadius::same(18), Stroke::new(2.0, Color32::from_white_alpha(36)), egui::StrokeKind::Outside);
     let x = face.right() + 22.0;
-    p.text(pos2(x, r.top() + 31.0), Align2::LEFT_CENTER, "O R B I T   R A N K E D", FontId::proportional(11.0), GOLD);
+    p.text(pos2(x, r.top() + 31.0), Align2::LEFT_CENTER, "Orbit Ranked", FontId::proportional(13.0), GOLD);
     p.text(pos2(x, r.top() + 55.0), Align2::LEFT_CENTER, if name.is_empty() { "You" } else { &name }, display(23.0), TEXT);
     let played = d.wins + d.losses;
     p.text(pos2(x, r.top() + 79.0), Align2::LEFT_CENTER, format!("{}W · {}L · {}% win rate · {:.1} h played on Orbit", d.wins, d.losses, if played > 0 { (d.wins as f64 * 100.0 / played as f64).round() as i64 } else { 0 }, d.play_min / 60.0), FontId::proportional(13.0), SOFT);
@@ -374,7 +374,7 @@ fn coach(st: &mut RankedState, ui: &mut egui::Ui) {
                             ui.painter().text(b.center(), Align2::CENTER_CENTER, (rank + 1).to_string(), display(14.0), INK);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 0.0;
-                                ui.label(RichText::new("W O R K   O N").size(10.0).color(GOLD));
+                                ui.label(RichText::new("Work on").size(12.0).color(GOLD));
                                 ui.label(RichText::new(s.name).font(display(14.5)).color(TEXT));
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {

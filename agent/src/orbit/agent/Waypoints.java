@@ -1520,7 +1520,7 @@ public final class Waypoints {
     }
     private static void winHit(float x1, float y1, float x2, float y2, String act) { hit(x1, y1, x2, y2, act, null); }
 
-    public static void background(Object ctx, int mx, int my, float d) { }
+    public static void background(Object ctx, int mx, int my, float d) { Win.background(ctx, d); }
     public static void render(Object ctx, int mx, int my, float delta) {
         try {
             Ui.frame(ctx);

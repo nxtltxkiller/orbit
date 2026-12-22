@@ -167,7 +167,7 @@ fn installed(app: &mut App, st: &mut St, ui: &mut egui::Ui, list: Option<Vec<mod
         let x = ir.right() + 12.0;
         let text_w = rect.right() - 64.0 - x;
         let col = |c: Color32| c.gamma_multiply(fade);
-        let flag = m.clash.as_ref().map(|_| "AUTO-OFF: CLASH").or(if m.blocked { Some(if vk { "CLASHES WITH VULKAN" } else { "VULKAN ONLY" }) } else { None });
+        let flag = m.clash.as_ref().map(|_| "Off: clashes").or(if m.blocked { Some(if vk { "Clashes with Vulkan" } else { "Vulkan only" }) } else { None });
         {
                 let nw = look::text_fit(&p, pos2(x, rect.top() + 21.0), &m.info.name, display(14.0), col(TEXT), text_w);
                 if let Some(f) = flag { if nw + 120.0 < text_w { look::badge(&p, pos2(x + nw + 8.0, rect.top() + 21.0), f, "warn"); } }

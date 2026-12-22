@@ -57,7 +57,7 @@ pub(crate) fn mod_safety(names: &[&str]) -> Option<(&'static str, &'static str)>
     names.iter().filter(|n| !n.is_empty()).flat_map(|n| variants(n)).find_map(|v| SAFETY.iter().find(|(_, _, keys)| keys.contains(&v.as_str())).map(|s| (s.0, s.1)))
 }
 
-pub(crate) fn safety_label(level: &str) -> &'static str { match level { "ok" => "SAFE", "check" => "CHECK SERVER", _ => "BAN RISK" } }
+pub(crate) fn safety_label(level: &str) -> &'static str { match level { "ok" => "Safe", "check" => "Check server", _ => "Ban risk" } }
 
 #[cfg(test)]
 mod tests {

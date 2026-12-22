@@ -261,7 +261,7 @@ public final class Wardrobe {
     private static void layout() { Win.layout(); X1 = Win.X1; Y1 = Win.Y1; X2 = Win.X2; Y2 = Win.Y2; }
 
     // ------------------------------------------------------------------ drawing
-    public static void background(Object ctx, int mx, int my, float delta) { }
+    public static void background(Object ctx, int mx, int my, float delta) { Win.background(ctx, delta); }
 
     public static void render(Object ctx, int mx, int my, float delta) {
         long c0 = Cost.start();

@@ -41,7 +41,7 @@ public final class RankedView {
 
     // ------------------------------------------------------------------ drawing
     private static final float S = 0.75f, T = 0.62f;
-    public static void background(Object ctx, int mx, int my, float d) { }
+    public static void background(Object ctx, int mx, int my, float d) { Win.background(ctx, d); }
 
     public static void render(Object ctx, int mx, int my, float delta) {
         long c0 = Cost.start();

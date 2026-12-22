@@ -167,7 +167,7 @@ fn session_row(ui: &mut egui::Ui, winter: bool, r: &Value) {
     let w = when(r["at"].as_i64().unwrap_or(0));
     let sub = if crashed { "crashed before a world".to_string() } else if play <= 0.0 { "never joined a world".into() } else { format!("{play} min in-game") };
     row(ui, winter, None, (&w, &sub),
-        if vk { ("VULKAN", Color32::from_rgba_unmultiplied(255, 200, 87, 40), WARN) } else { ("OPENGL", Color32::from_white_alpha(30), TEXT) },
+        if vk { ("Vulkan", Color32::from_rgba_unmultiplied(255, 200, 87, 40), WARN) } else { ("OpenGL", Color32::from_white_alpha(30), TEXT) },
         [(num(&r["perMin"]), "freezes / min", if play > 0.0 && !good { BAD } else { TEXT }),
          (format!("{} ms", num(&r["worstMs"])), "worst freeze", TEXT),
          (num(&r["hitchesPerMin"]), "frame hitches / min", TEXT),

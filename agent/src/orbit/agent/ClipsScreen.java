@@ -185,7 +185,7 @@ public final class ClipsScreen {
 
     // ------------------------------------------------------------------ frame
     private static void layout() { Win.layout(); X1 = Win.X1; Y1 = Win.Y1; X2 = Win.X2; Y2 = Win.Y2; }
-    public static void background(Object ctx, int mx, int my, float d) { }
+    public static void background(Object ctx, int mx, int my, float d) { Win.background(ctx, d); }
     public static void render(Object ctx, int mx, int my, float delta) {
         try {
             Ui.frame(ctx);

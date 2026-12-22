@@ -27,6 +27,16 @@ final class Win {
         float pw = cols * TW + (cols - 1) * GAP + 2 * PAD, ph = Math.min(H - 20, Math.max(250, Math.min(H * 0.84f, 330)));
         X1 = Math.round((W - pw) / 2); Y1 = Math.round((H - ph) / 2); X2 = X1 + pw; Y2 = Y1 + ph;
     }
+    private static java.lang.reflect.Method panorama;
+    /** Opened from the title screen: its panorama behind the window, not a black hole. */
+    static void background(Object ctx, float delta) {
+        try {
+            if (inWorld()) return;
+            Object s = Refl.field(Hud.client(), "field_1755").get(Hud.client());
+            if (panorama == null) { panorama = Class.forName("net.minecraft.class_437", false, ctx.getClass().getClassLoader()).getDeclaredMethod("method_57728", ctx.getClass(), float.class); panorama.setAccessible(true); }
+            panorama.invoke(s, ctx, delta);
+        } catch (Throwable ignored) {}
+    }
     /** A hairline, the body, and the lines of the head and the foot. */
     static void frame(float open) throws Exception {
         Ui.rrect(X1 - 0.5f, Y1 - 0.5f, X2 + 0.5f, Y2 + 0.5f, 7.5f, 0x1FFFFFFF);

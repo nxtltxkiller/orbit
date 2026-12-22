@@ -482,8 +482,7 @@ fn para(ui: &mut egui::Ui, parts: &[(&str, bool)], width: f32) {
     ui.scope(|ui| { ui.set_max_width(width); ui.label(job); });
 }
 fn kicker(ui: &mut egui::Ui, t: &str) {
-    let spaced: String = t.to_uppercase().chars().flat_map(|c| [c, '\u{2009}']).collect();
-    ui.label(RichText::new(spaced).size(11.5).strong().color(Color32::from_rgba_unmultiplied(232, 234, 237, 150)));
+    ui.label(RichText::new(plain(t)).size(13.0).color(Color32::from_rgba_unmultiplied(232, 234, 237, 150)));
 }
 fn band_head(ui: &mut egui::Ui, title: &str, p: &[(&str, bool)], w: f32) {
     reveal(ui, ("sk-band", title), |ui| {
@@ -645,29 +644,14 @@ fn side_panel(app: &mut App, ui: &mut egui::Ui, side: Rect, t: f32, acc: Acc, mo
     let mid = pos2(side.center().x, (top + feet) / 2.0);
     let now = ctx.input(|i| i.time) as f32;
 
-    // aura: breathing glow, slow rays, rising motes
+    // one soft light behind the player, a few rising motes
     let st = app.state::<St>();
     let flare = (1.0 - (now - st.celebrate) / 1.2).clamp(0.0, 1.0);
     let breathe = if motion { 0.94 + 0.06 * (t * std::f32::consts::TAU / 5.0).cos() } else { 1.0 };
     let r = side.width() * 0.55 * breathe * (1.0 + 0.25 * flare);
-    radial(&p, mid, vec2(r, r * 1.05), acc.glow(1.0 + 1.6 * flare));
-    let rays = if motion { t * std::f32::consts::TAU / 40.0 } else { 0.0 };
-    let rr = side.width() * 0.62;
-    for k in 0..16 {
-        let a0 = rays + k as f32 * 22.5f32.to_radians();
-        let a1 = a0 + 4f32.to_radians();
-        let mut m = egui::Mesh::default();
-        let (c0, c1) = (acc.c(0.7, 0.09), Color32::TRANSPARENT);
-        m.colored_vertex(mid, Color32::TRANSPARENT);
-        m.colored_vertex(mid + vec2(a0.cos(), a0.sin()) * rr * 0.5, c0);
-        m.colored_vertex(mid + vec2(a1.cos(), a1.sin()) * rr * 0.5, c0);
-        m.colored_vertex(mid + vec2(a0.cos(), a0.sin()) * rr, c1);
-        m.colored_vertex(mid + vec2(a1.cos(), a1.sin()) * rr, c1);
-        m.add_triangle(0, 1, 2); m.add_triangle(1, 3, 4); m.add_triangle(1, 4, 2);
-        p.add(m);
-    }
+    radial(&p, mid, vec2(r, r * 1.05), acc.glow(0.55 + 1.6 * flare));
     if motion {
-        for k in 0..18u32 {
+        for k in 0..9u32 {
             let d = 5.0 + hash(k) * 6.0;
             let ph = ((t + hash(k + 50) * 11.0) / d).fract();
             let x = side.left() + side.width() * (0.06 + 0.88 * hash(k + 100));
@@ -683,13 +667,7 @@ fn side_panel(app: &mut App, ui: &mut egui::Ui, side: Rect, t: f32, acc: Acc, mo
     // pedestal
     let ped = pos2(side.center().x, feet - 4.0);
     radial(&p, ped, vec2(115.0, 22.0), acc.c(0.5, 0.38));
-    p.add(egui::Shape::ellipse_stroke(ped, vec2(118.0, 22.0), Stroke::new(6.0, acc.glow(0.5))));
-    p.add(egui::Shape::ellipse_stroke(ped, vec2(115.0, 22.0), Stroke::new(2.0, acc.c(0.66, 0.8))));
-    if motion {
-        let ph = (t / 2.8).fract();
-        let k = 0.7 + 0.8 * (1.0 - (1.0 - ph).powi(3));
-        p.add(egui::Shape::ellipse_stroke(ped, vec2(115.0 * k, 22.0 * k), Stroke::new(2.0, acc.c(0.66, 0.9 * (1.0 - ph)))));
-    }
+    p.add(egui::Shape::ellipse_stroke(ped, vec2(115.0, 22.0), Stroke::new(1.5, acc.c(0.66, 0.55))));
     p.add(egui::Shape::ellipse_filled(ped, vec2(42.0, 7.0), Color32::from_black_alpha(120)));
 
     // the model: turntable, drag to spin
@@ -830,7 +808,7 @@ fn controls(app: &mut App, ui: &mut egui::Ui, acc: Acc) {
         let tag = if Some(&e.id) == st.current_id.as_ref() { "On your account" } else {
             match e.source.as_str() { "orbit" => "Orbit original", "file" => "Uploaded", "player" => "Copied from a player", "account" => "Backed up from your account", _ => "Skin" }
         };
-        let tg = ui.painter().layout_no_wrap(tag.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect(), FontId::proportional(10.0), acc.sk());
+        let tg = ui.painter().layout_no_wrap(tag.to_string(), FontId::proportional(12.0), acc.sk());
         let name_w = w - tg.size().x - 12.0;
         if builtin {
             let (r, _) = ui.allocate_exact_size(vec2(name_w, 26.0), Sense::hover());
@@ -883,12 +861,12 @@ fn controls(app: &mut App, ui: &mut egui::Ui, acc: Acc) {
     }
     // WEAR IT
     let st = app.state::<St>();
-    let (mut label, mut sub, mut mode) = ("WEAR IT".to_string(), String::new(), "");
-    if st.busy { label = "SUITING UP".into(); sub = "Uploading to Minecraft".into(); mode = "busy"; }
-    else if !signed { label = "SIGN IN TO WEAR".into(); sub = "Skins live on your Microsoft account".into(); }
-    else if st.acct == Acct::Loading { label = "CHECKING".into(); sub = "Reading your Minecraft profile".into(); mode = "busy"; }
-    else if let Acct::Error(er) = &st.acct { label = "TRY AGAIN".into(); sub = er.clone(); }
-    else if !skin_ch && !cape_ch { label = "WEARING".into(); sub = format!("This is {name} right now"); mode = "worn"; }
+    let (mut label, mut sub, mut mode) = ("Wear it".to_string(), String::new(), "");
+    if st.busy { label = "Suiting up".into(); sub = "Uploading to Minecraft".into(); mode = "busy"; }
+    else if !signed { label = "Sign in to wear".into(); sub = "Skins live on your Microsoft account".into(); }
+    else if st.acct == Acct::Loading { label = "Checking".into(); sub = "Reading your Minecraft profile".into(); mode = "busy"; }
+    else if let Acct::Error(er) = &st.acct { label = "Try again".into(); sub = er.clone(); }
+    else if !skin_ch && !cape_ch { label = "Wearing".into(); sub = format!("This is {name} right now"); mode = "worn"; }
     else {
         let want_o = st.ocape_want.clone().unwrap_or(wo.clone());
         let want_p = st.pet_want.clone().unwrap_or(wp.clone());
@@ -911,7 +889,7 @@ fn controls(app: &mut App, ui: &mut egui::Ui, acc: Acc) {
         grad(p, r.shrink(1.0), Color32::from_rgb(42, 48, 56), Color32::from_rgb(29, 34, 40), true);
         p.rect_stroke(r, CornerRadius::same(16), Stroke::new(1.0, acc.c(0.6, 0.5)), egui::StrokeKind::Inside);
     } else {
-        for k in 1..=5 { p.rect_filled(r.translate(vec2(0.0, 6.0 + k as f32 * 2.0)).expand(k as f32 * 2.0), CornerRadius::same(18), acc.glow(0.18)); }
+        for k in 1..=3 { p.rect_filled(r.translate(vec2(0.0, 2.0 + k as f32 * 1.5)).expand(k as f32 * 1.5), CornerRadius::same(17), Color32::from_black_alpha(26)); }
         let bright = if mode == "busy" { 0.85 } else { 1.0 + 0.08 * hov };
         let top = acc.c(0.56 * bright, 1.0);
         let bot = acc.c(0.40 * bright, 1.0);
@@ -1119,7 +1097,7 @@ fn wardrobe_grid(app: &mut App, ui: &mut egui::Ui, w: f32, acc: Acc) {
         let src = if worn { "On your account" } else { match it.e.source.as_str() { "orbit" => "Orbit original", "file" => "Uploaded", "player" => "Copied from a player", "account" => "Backed up from your account", _ => "Skin" } };
         p.text(pos2(r.left() + 14.0, sr.bottom() + 33.0), Align2::LEFT_TOP, src, FontId::proportional(11.5), DIM);
         // badge
-        let badge = if worn { Some(("WEARING", FILL, ON_ACCENT)) } else if it.e.builtin { Some(("ORBIT", ia.c(0.45, 1.0), Color32::WHITE)) } else { None };
+        let badge = if worn { Some(("Wearing", FILL, ON_ACCENT)) } else if it.e.builtin { Some(("Orbit", ia.c(0.45, 1.0), Color32::WHITE)) } else { None };
         if let Some((txt, bgc, fg)) = badge {
             let g = p.layout_no_wrap(txt.chars().flat_map(|c| [c, '\u{200A}']).collect(), FontId::proportional(10.0), fg);
             let b = Rect::from_min_size(r.min + vec2(19.0, 19.0), g.size() + vec2(16.0, 6.0));
@@ -1159,7 +1137,7 @@ fn tile_body(ui: &mut egui::Ui, id: Id, at: Rect, acc: Acc, art: &dyn Fn(&egui::
     if locked { lock_icon(p, pos2(ar.center().x, ar.center().y)); }
     p.text(pos2(r.center().x, ar.bottom() + 15.0), Align2::CENTER_CENTER, name, FontId::proportional(12.5), TEXT);
     if !status.is_empty() {
-        p.text(pos2(r.center().x, ar.bottom() + 32.0), Align2::CENTER_CENTER, status.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect::<String>(), FontId::proportional(9.5), acc.sk());
+        p.text(pos2(r.center().x, ar.bottom() + 32.0), Align2::CENTER_CENTER, plain(status), FontId::proportional(11.5), acc.sk());
     }
     if badge {
         let b = Rect::from_min_size(r.min + vec2(14.0, 14.0), vec2(36.0, 16.0));
@@ -1249,7 +1227,7 @@ fn pets(app: &mut App, ui: &mut egui::Ui, w: f32, acc: Acc) {
         if locked { lock_icon(p, ar.center()); }
         p.text(pos2(r.center().x, r.top() + 85.0), Align2::CENTER_CENTER, v.map(|v| v.1).unwrap_or("No bunny"), FontId::proportional(12.5), TEXT);
         let status = if id == wp { "Wearing" } else if sel { "Trying on" } else if locked { "Locked" } else { "" };
-        p.text(pos2(r.center().x, r.top() + 104.0), Align2::CENTER_CENTER, status.to_uppercase().chars().flat_map(|c| [c, '\u{200A}']).collect::<String>(), FontId::proportional(9.5), acc.sk());
+        p.text(pos2(r.center().x, r.top() + 104.0), Align2::CENTER_CENTER, plain(status), FontId::proportional(11.5), acc.sk());
         if resp.clicked() { pick = Some((id.to_string(), locked)); }
     }
     if let Some((id, locked)) = pick {

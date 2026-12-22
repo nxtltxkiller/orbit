@@ -126,7 +126,7 @@ fn hero(app: &App, ui: &mut egui::Ui, s: &cal::Winter) {
     p.rect_stroke(r, CornerRadius::same(18), Stroke::new(1.0, Color32::from_white_alpha(22)), egui::StrokeKind::Inside);
     if app.winter { snow_cap(p, r); }
     let x = r.left() + 25.0;
-    p.text(pos2(x, r.top() + 32.0), Align2::LEFT_CENTER, "O R B I T   W I N T E R", FontId::proportional(11.0), GOLD);
+    p.text(pos2(x, r.top() + 32.0), Align2::LEFT_CENTER, "Orbit Winter", FontId::proportional(13.0), GOLD);
     p.text(pos2(x, r.top() + 62.0), Align2::LEFT_CENTER, "Play every day to New Year", display(25.0), TEXT);
     // points
     let pts = p.layout_no_wrap(format_count(s.points), display(54.0), TEXT);
