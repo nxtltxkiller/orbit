@@ -14,7 +14,7 @@ const PRESETS = {
     renderDistance: 4, simulationDistance: 5, maxFps: 260, enableVsync: false,
     particles: 2, renderClouds: '"false"', entityShadows: false, biomeBlendRadius: 0,
     mipmapLevels: 0, entityDistanceScaling: 0.5, ao: false, chunkSectionFadeInTime: 0.0,
-    cutoutLeaves: false, improvedTransparency: false, vignette: false, weatherRadius: 0,
+    cutoutLeaves: false, improvedTransparency: false, vignette: false, weatherRadius: 3,
     menuBackgroundBlurriness: 0, textureFiltering: 0, prioritizeChunkUpdates: 0, graphicsPreset: '"custom"',
   },
   competitive: {

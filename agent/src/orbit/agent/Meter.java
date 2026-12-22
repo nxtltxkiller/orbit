@@ -120,7 +120,9 @@ public final class Meter {
             double frameMs = (now - frameStartNs) / 1e6;
             String at = where(frameSamples);
             if (SPIKES && frameMs > 5) System.out.println(String.format("[Orbit] spike %.1f ms at %d%s gc %d", frameMs, now / 1_000_000L % 1_000_000, at, gcs()));
-            boolean limiter = at.contains("glfwWaitEventsTimeout") || at.contains("limitDisplayFPS");
+            // the sampler starts too late to see a 60 FPS menu wait, so the cap itself says so too
+            int idle = Perf.idleCap;
+            boolean limiter = at.contains("glfwWaitEventsTimeout") || at.contains("limitDisplayFPS") || idle > 0 && frameMs < 1500.0 / idle;
             if (!limiter && frameMs > 4 && frameMs < 250) spike(frameMs, at);
             if (!limiter && frameMs < 250) drop(frameMs, at);
             if (!limiter) minuteFrame(now, frameMs); else Exp.drop();   // tabbed-out / menu-capped frames would fake a bad 1% low

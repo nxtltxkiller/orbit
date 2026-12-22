@@ -21,10 +21,9 @@ import org.objectweb.asm.Opcodes;
  * Menu's "Mods", Realms, Language, Accessibility) exist as children: they are not drawn, but the footer lists them as
  * links and presses them for real. "Classic menu" shows Minecraft's own title screen once.
  *
- * Look: the panorama stays, under a soft dark vignette. A top bar (Orbit lockup, tabs, your account), your player in
- * the middle (Minecraft's own GUI entity render of a PlayerEntityRenderState with your skin, turning towards the
- * mouse), cards on the left (profile with Orbit tier, live FPS, party) and the play card on the right
- * (singleplayer / multiplayer, your recent worlds or servers, one red PLAY).
+ * Look: the launcher's main menu. The panorama with a blue night behind the words, your rank and FPS as one quiet line,
+ * your worlds or servers as a wheel (the big name is where Play goes), one yellow button, and you standing on the right
+ * (Minecraft's own GUI entity render of a PlayerEntityRenderState with your skin, turning towards the mouse). No panels.
  *
  * menu.orbit=false in hud.properties gives Minecraft's title screen back. Any failure does the same for the session.
  */
@@ -36,7 +35,7 @@ public final class TitleMenu {
     private static Constructor<?> make, newSelectWorld, newMulti, newOptions, newClick, newMouse;
     private static Method setScreen, children, getMessage, onClick, getString, getContent, getKey, clickX, clickY, clickButton, keyCode;
     private static Field fVisible, fOptions;
-    private static final int RED = 0xE8EAED;   // soft white accent (no red, user asked)
+    private static final int YELLOW = 0xFFD07E, INK = 0xFF261A08;   // the launcher's accent, and words on it
 
     // ------------------------------------------------------------------ the swap (MinecraftClient.setScreen)
     public static Object swap(Object screen) {
@@ -137,6 +136,7 @@ public final class TitleMenu {
     }
 
     // ------------------------------------------------------------------ worlds and servers
+    private static final int ROWS = 10;   // names on the wheel (hit ids H_ROW .. H_ROW + 9)
     record Entry(String name, String sub, String id, long when, byte[] icon) {}
     private static volatile int serverCount, worldCount;
     private static volatile List<Entry> worlds = List.of(), servers = List.of();
@@ -157,7 +157,7 @@ public final class TitleMenu {
             sl.getMethod("method_2981").invoke(list);
             int n = (Integer) sl.getMethod("method_2984").invoke(list);
             List<Entry> out = new ArrayList<>();
-            for (int i = 0; i < n && out.size() < 6; i++) {
+            for (int i = 0; i < n && out.size() < ROWS; i++) {
                 Object info = sl.getMethod("method_2982", int.class).invoke(list, i);
                 String name = (String) info.getClass().getField("field_3752").get(info), addr = (String) info.getClass().getField("field_3761").get(info);
                 byte[] fav = null; try { fav = (byte[]) info.getClass().getMethod("method_49306").invoke(info); } catch (Throwable ignored) {}
@@ -182,7 +182,7 @@ public final class TitleMenu {
                     }
                     out.sort((a, b) -> Long.compare(b.when, a.when));
                     List<Entry> top = new ArrayList<>();
-                    for (Entry e : out.subList(0, Math.min(6, out.size()))) {   // each world's own icon.png, read off the render thread
+                    for (Entry e : out.subList(0, Math.min(ROWS, out.size()))) {   // each world's own icon.png, read off the render thread
                         byte[] ic = null; try { ic = java.nio.file.Files.readAllBytes(new java.io.File(new java.io.File(saves, e.id), "icon.png").toPath()); } catch (Throwable ignored) {}
                         top.add(new Entry(e.name, e.sub, e.id, e.when, ic));
                     }
@@ -206,16 +206,14 @@ public final class TitleMenu {
     private static final List<Hit> hits = new ArrayList<>(), drawing = new ArrayList<>();
     private static final int H_PLAY_TAB = 1, H_WARDROBE = 2, H_SOCIAL = 3, H_STATS = 4, H_SETTINGS = 5, H_QUIT = 6, H_MORE = 7, H_MODS = 8, H_ACCOUNT = 9,
             H_SP = 10, H_MP = 11, H_ROW = 20, H_PLAY = 30, H_ALL = 31, H_LINK = 40, H_CLASSIC = 60, H_MODAL = 70, H_CLOSE_MODAL = 71, H_MODEL = 80,
-            H_MPLAY = 90, H_MPREV = 91, H_MNEXT = 92, H_TOUR_NEXT = 100, H_TOUR_SKIP = 101, H_FULL = 104;
+            H_MPLAY = 90, H_MPREV = 91, H_MNEXT = 92, H_TOUR_NEXT = 100, H_TOUR_SKIP = 101, H_FULL = 104, H_STATS_CHIP = 105;
     private static long opened, lastFrame;
     private static int hover = -1;
     private static final float[] anim = new float[160];   // hover glow per hit id, eased
     private static float selAnim;                        // the selected row's highlight, eased between rows
     private static boolean social;
     private static float W, H, u;
-    private static final int[] fpsHist = new int[48];
-    private static int fpsAt;
-    private static long fpsSampled, srAt;
+    private static long srAt;
     private static int sr = -1;
     private static List<Object> links = new ArrayList<>();   // the hidden title buttons shown as footer links
     private static List<String> linkNames = new ArrayList<>();
@@ -246,9 +244,9 @@ public final class TitleMenu {
                 vignette();
                 refreshLinks(self, now);
                 firstRun();
-                nav(mx, my);
                 model(ctx, mx, my, now);
-                left(self, now); right(mx, my, dt);
+                nav();
+                chips(self, now); wheel(dt); foot();
                 tourCard();
                 moreMenu();
                 if (social) socialModal();
@@ -295,64 +293,49 @@ public final class TitleMenu {
         return r;
     }
 
-    private static Object vigL, vigR;
+    private static Object night;
+    /** Blue night, deep behind the words and at the bottom, clear where you stand. */
     private static void vignette() throws Exception {
-        Ui.rrect(0, 0, W, H, 0, 0x30000000);
-        Ui.rrect(0, 0, W, 74 * u, 0, 0xA0000000, 0x00000000);
-        Ui.rrect(0, H - 110 * u, W, H, 0, 0x00000000, 0xC0000000);
-        if (vigL == null) {
-            int[] l = new int[32], r = new int[32];
-            for (int i = 0; i < 32; i++) { float t = 1 - i / 31f; int al = Math.round(150 * t * t); l[i] = al << 24; r[31 - i] = al << 24; }
-            vigL = Ui.strip("title-vig-l", l, true); vigR = Ui.strip("title-vig-r", r, true);
+        Ui.rrect(0, 0, W, H, 0, 0x26000000);
+        Ui.rrect(0, 0, W, 60 * u, 0, 0xA6060810, 0x00060810);
+        if (night == null) {
+            int[] l = new int[512];   // fine steps: fewer show as stripes in a bright sky
+            for (int i = 0; i < 512; i++) { float t = 1 - i / 511f; l[i] = Math.round(226 * t * t * (3 - 2 * t)) << 24 | 0x080C1C; }
+            night = Ui.strip("title-night", l, true);
         }
-        float vw = Math.min(W * 0.32f, 220 * u);
-        Ui.image(vigL, 0, 0, vw, H, 0, 0, 32, 1, 32, 1);
-        Ui.image(vigR, W - vw, 0, vw, H, 0, 0, 32, 1, 32, 1);
+        Ui.image(night, 0, 0, W * 0.66f, H, 0, 0, 512, 1, 512, 1);
+        Ui.rrect(0, H - 130 * u, W, H, 0, 0x00080C1C, 0xC0080C1C);
     }
 
     // ------------------------------------------------------------------ top bar: lockup, tabs, icon buttons, account
     private static final String[] TABS = { "Play", "Wardrobe", "Social", "Stats" };
     private static boolean more;   // the ⋮ menu: Realms, Mods, Language, Accessibility, Classic menu
-    private static void nav(int mx, int my) throws Exception {
-        float m = 14 * u, bh = 24 * u, cy = bh / 2;
-        Ui.rrect(0, 0, W, bh, 0, 0x8C07080B);
-        Ui.rrect(0, bh, W, bh + Math.max(0.5f, 1 / Ui.scale()), 0, 0x12FFFFFF);
-        Ui.word(m, cy - 5.5f * u, 11 * u, false, 0xFFFFFFFF);
-        // tabs, centred: the open one sits on a soft pill
-        float ts = 0.7f * u, gap = 6 * u, padX = 8 * u, total = 0;
-        for (String t : TABS) total += Ui.width(t, ts) + 2 * padX;
-        total += gap * (TABS.length - 1);
-        float x = W / 2 - total / 2;
+    private static void nav() throws Exception {
+        float cy = 17 * u, px = 1 / Ui.scale();
+        float x = X() + Ui.word(X(), cy - 5.5f * u, 11 * u, false, 0xFFFFFFFF) + 20 * u, ts = 0.7f * u;
         for (int i = 0; i < TABS.length; i++) {
-            float w = Ui.width(TABS[i], ts) + 2 * padX;
+            float w = Ui.width(TABS[i], ts);
             int id = H_PLAY_TAB + i;
             boolean on = i == 0 && !social || i == 2 && social;
-            float ph = 15 * u, py = cy - ph / 2;
-            if (on) Ui.rrect(x, py, x + w, py + ph, ph / 2, 0x24FFFFFF);
-            else if (a(id) > 0.01f) Ui.rrect(x, py, x + w, py + ph, ph / 2, (Math.round(0x12 * a(id)) << 24) | 0xFFFFFF);
-            Ui.text(TABS[i], x + padX, cy - 3.5f * ts, on ? 0xFFFFFFFF : mix(0x8CFFFFFF, 0xFFFFFFFF, a(id)), ts);
-            hit(x, py, x + w, py + ph, id);
-            x += w + gap;
+            Ui.text(TABS[i], x, cy - 3.5f * ts, on ? 0xFFFFFFFF : mix(0x99FFFFFF, 0xFFFFFFFF, a(id)), ts);
+            if (on) Ui.rrect(x, cy + 6.5f * u, x + w, cy + 6.5f * u + Math.max(1 * u, px), 0.5f * u, 0xFF000000 | YELLOW);
+            hit(x - 6 * u, cy - 9 * u, x + w + 6 * u, cy + 9 * u, id);
+            x += w + 18 * u;
         }
-        // right: mods, settings, more | account | quit
-        float ib = 16 * u, rx = W - m;
-        rx = iconButton(rx - ib, cy - ib / 2, ib, "close", H_QUIT) - 3 * u;
-        rx = iconButton(rx - ib, cy - ib / 2, ib, "full", H_FULL) - 6 * u;
-        String name = name();
-        float ns = 0.66f * u, nw = Ui.width(name, ns), hs = 12 * u, chipW = nw + hs + 14 * u, ch = 16 * u;
-        float cx1 = rx - chipW;
-        Ui.rrect(cx1, cy - ch / 2, rx, cy + ch / 2, 4 * u, mix(0x14FFFFFF, 0x24FFFFFF, a(H_ACCOUNT)));
-        Ui.text(name, cx1 + 6 * u, cy - 3.5f * ns, 0xFFF4F5F8, ns);
-        myHead(rx - hs - 2 * u, cy - hs / 2, hs);
-        hit(cx1, cy - ch / 2, rx, cy + ch / 2, H_ACCOUNT);
-        rx = cx1 - 8 * u;
-        Ui.rrect(rx, cy - 6 * u, rx + Math.max(0.5f, 1 / Ui.scale()), cy + 6 * u, 0, 0x1FFFFFFF);
-        rx -= 6 * u;
-        rx = iconButton(rx - ib, cy - ib / 2, ib, "more", H_MORE) - 3 * u;
-        rx = iconButton(rx - ib, cy - ib / 2, ib, "cog", H_SETTINGS) - 3 * u;
-        if (modsLink() >= 0) iconButton(rx - ib, cy - ib / 2, ib, "mods", H_MODS);
+        // right: more, settings | you | fullscreen, quit
+        float ib = 16 * u, rx = W - 14 * u;
+        rx = iconButton(rx - ib, cy - ib / 2, ib, "close", H_QUIT) - 2 * u;
+        rx = iconButton(rx - ib, cy - ib / 2, ib, "full", H_FULL) - 7 * u;
+        float hs = 13 * u;
+        if (a(H_ACCOUNT) > 0.01f) Ui.rrect(rx - hs - 1.5f * u, cy - hs / 2 - 1.5f * u, rx + 1.5f * u, cy + hs / 2 + 1.5f * u, 3 * u, Math.round(0x50 * a(H_ACCOUNT)) << 24 | 0xFFFFFF);
+        myHead(rx - hs, cy - hs / 2, hs);
+        hit(rx - hs - 2 * u, cy - ib / 2, rx + 2 * u, cy + ib / 2, H_ACCOUNT);
+        rx -= hs + 7 * u;
+        rx = iconButton(rx - ib, cy - ib / 2, ib, "more", H_MORE) - 2 * u;
+        iconButton(rx - ib, cy - ib / 2, ib, "cog", H_SETTINGS);
     }
-    /** A square icon button, the icon drawn from rounded boxes (the menu font has no symbol glyphs); returns its left edge. */
+    /** The left edge of everything. */
+    private static float X() { return 24 * u; }
     private static float iconButton(float x, float y, float s, String glyph, int id) throws Exception {
         boolean on = id == H_MORE && more;
         if (on || a(id) > 0.01f) Ui.rrect(x, y, x + s, y + s, 4 * u, on ? 0x24FFFFFF : (Math.round(0x1C * a(id)) << 24) | 0xFFFFFF);
@@ -526,8 +509,8 @@ public final class TitleMenu {
     }
 
     private static void model(Object ctx, int mx, int my, long now) throws Exception {
-        float feet = H - 40 * u, topY = 46 * u, size = Math.min((feet - topY) / 2.7f, W * 0.16f);
-        float homeX = W / 2, floorY = feet - size * 0.9f;
+        float feet = H - 26 * u, topY = 62 * u, size = Math.min((feet - topY) / 2.2f, W * 0.19f);
+        float homeX = W * 0.70f, floorY = feet - size * 0.9f;
         float dt = Math.min(0.05f, Math.max(0.001f, (now - lastModel) / 1000f));
         lastModel = now;
         if (TEST_DRAG) {   // -Dorbit.test.drag: a scripted grab, swing and throw, for screenshots
@@ -543,9 +526,8 @@ public final class TitleMenu {
         float cx = bx, cy = by;
         // floor: a soft shadow under the feet that shrinks as the player leaves the ground
         float lift = Math.max(0, Math.min(1, (floorY - cy) / (size * 2.5f))), fw = size * 0.9f * (1 - 0.6f * lift);
-        int sa = Math.round(0x40 * (1 - 0.7f * lift)), ra = Math.round(0x30 * (1 - lift));
-        Ui.rrect(cx - fw, feet - 2.5f * u, cx + fw, feet + 3.5f * u, 3 * u, sa << 24);
-        if (ra > 0) Ui.rrect(cx - fw * 0.55f, feet - 1.2f * u, cx + fw * 0.55f, feet + 1.6f * u, 1.4f * u, ra << 24 | RED);
+        int sa = Math.round(0x1C * (1 - 0.7f * lift));
+        for (int i = 0; i < 4; i++) { float k = 1 - i * 0.2f; Ui.rrect(cx - fw * k, feet + (0.5f - 3.5f * k) * u, cx + fw * k, feet + (0.5f + 3.5f * k) * u, 3.5f * k * u, sa << 24); }
         boolean still = !dragging && cy >= floorY - 0.5f && Math.abs(theta) < 0.05f && limbAmp < 0.05f;
         if (!modelOff) {
             float yaw = (float) Math.atan((cx - mx) / (40f * u)), pitch = (float) Math.atan((cy - size * 0.75f - my) / (40f * u));
@@ -553,25 +535,18 @@ public final class TitleMenu {
             turn += ((walkDir == 0 ? 0f : -walkDir * 90f) - turn) * (1 - (float) Math.exp(-dt / 0.12f));   // face the way it walks
             try {
                 float fs = 1 - 0.5f * fly;   // the camera rising away from you
-                drawModel(ctx, cx, cy + fly * size * 0.7f, size * fs, yaw * 20f + turn, yaw * 20f, pitch * 20f, now, ROLL_SIGN * theta, limbPhase, limbAmp);
+                drawModel(ctx, cx, cy + fly * size * 0.7f, size * fs, yaw * 16f - 14f + turn, yaw * 14f, pitch * 9f, now, ROLL_SIGN * theta, limbPhase, limbAmp, 2.1f);
             } catch (Throwable t) { modelOff = true; System.out.println("[Orbit] title menu: player model off: " + t); }
         }
         if (dragging || !still) hit(cx - size * 0.6f, cy - size * 0.9f, cx + size * 0.6f, cy + size * 0.9f, H_MODEL);
         else hit(cx - size * 0.4f, cy - size * 0.95f, cx + size * 0.4f, cy + size * 0.9f, H_MODEL);
         // name tag over the head, following the player
-        String name = name(), tier = sr >= 1000 ? Ranked.tierOf(sr) : null;
-        float ts = 0.8f * u, nw = Ui.width(name, ts), cw = tier == null ? 0 : Ui.width(tier, 0.62f * u) + 6 * u;
+        String name = name();
+        float ts = 0.68f * u, nw = Ui.width(name, ts), th = 12 * u;
         float hx = cx - (float) Math.sin(theta) * size * 0.95f, hy = cy - (float) Math.cos(theta) * size * 0.95f;
-        float tw = nw + 12 * u + (tier == null ? 0 : cw + 4 * u), th = 13 * u, ty2 = Math.min(hy, cy) - 4 * u - size * 0.05f;
-        float tx = hx - tw / 2;
-        Ui.rrect(tx, ty2 - th, tx + tw, ty2, th / 2, 0x8C08090B);
-        Ui.rrect(tx, ty2 - th, tx + tw, ty2, th / 2, 0x10FFFFFF);
-        Ui.text(name, tx + 6 * u, ty2 - th + (th - 7 * ts) / 2, 0xFFFFFFFF, ts);
-        if (tier != null) {
-            float x = tx + 6 * u + nw + 4 * u;
-            Ui.rrect(x, ty2 - th + 2.5f * u, x + cw, ty2 - 2.5f * u, 2 * u, 0xFF000000 | RED);
-            Ui.text(tier, x + 3 * u, ty2 - th + (th - 7 * 0.62f * u) / 2, 0xFFFFFFFF, 0.62f * u);
-        }
+        float ty2 = Math.min(hy, cy) - 6 * u - size * 0.05f, tx = hx - nw / 2;
+        Ui.rrect(tx - 5 * u, ty2 - th, tx + nw + 5 * u, ty2, 1.5f * u, 0x78000000);
+        Ui.text(name, tx, ty2 - th + (th - 7 * ts) / 2, 0xFFFFFFFF, ts);
     }
     private static long lastModel;
     private static float turn;
@@ -579,10 +554,15 @@ public final class TitleMenu {
     /** Draws your player (centre cx, cy; size = GUI units per block): body turned bodyDeg from facing you, head headDeg
      *  further, looking pitchDeg up. Works without a world (no entity: a render state with your skin). */
     static void drawModel(Object ctx, float cx, float cy, float size, float bodyDeg, float headDeg, float pitchDeg, long now) throws Throwable {
-        drawModel(ctx, cx, cy, size, bodyDeg, headDeg, pitchDeg, now, 0f, 0f, 0f);
+        drawModel(ctx, cx, cy, size, bodyDeg, headDeg, pitchDeg, now, 0f, 0f, 0f, 1.2f);
     }
-    /** roll: radians, turning the whole player in the screen plane about (cx, cy); limbs: walk-cycle phase and amplitude. */
-    static void drawModel(Object ctx, float cx, float cy, float size, float bodyDeg, float headDeg, float pitchDeg, long now, float roll, float limbPhase, float limbAmp) throws Throwable {
+    /** On the main menu you stand close and alone: Pets leaves out the auras, trails and hand flames, which are made of
+     *  squares that only look like light from further away. */
+    static final boolean TEST_WEAR = Boolean.getBoolean("orbit.test.titlewear");   // test only: the menu's player wears your clothes without your account
+    static boolean close(Object st) { return st == state && System.currentTimeMillis() - lastModel < 200; }
+    /** roll: radians, turning the whole player in the screen plane about (cx, cy); limbs: walk-cycle phase and amplitude;
+     *  room: how far the picture reaches from the middle, in blocks (big wings need more than the body). */
+    static void drawModel(Object ctx, float cx, float cy, float size, float bodyDeg, float headDeg, float pitchDeg, long now, float roll, float limbPhase, float limbAmp, float room) throws Throwable {
         skins(now);
         if (state == null) {
             ClassLoader cl = ctx.getClass().getClassLoader();
@@ -611,19 +591,12 @@ public final class TitleMenu {
         q.getMethod("rotateX", float.class).invoke(rot, (float) Math.toRadians(p * 0.5f));
         float c = 0.9f + 0.0625f;   // keep the body's middle on (cx, cy) whatever the roll: the pose turns about the feet
         Object at = v.getConstructor(float.class, float.class, float.class).newInstance((float) (-c * Math.sin(roll)), (float) (c * Math.cos(roll)), 0f);
-        int half = Math.round(size * 1.2f);
+        int half = Math.round(size * room);
         int x1 = Math.round(cx) - half, y1 = Math.round(cy) - half, x2 = Math.round(cx) + half, y2 = Math.round(cy) + half;
         hAddEntity.invoke(ctx, state, size, at, rot, null, x1, y1, x2, y2);
     }
 
-    // ------------------------------------------------------------------ left: profile, FPS, party
-    private static void glass(float x1, float y1, float x2, float y2) throws Exception {
-        float r = 6 * u;
-        Ui.rrect(x1, y1, x2, y2, r, 0xB80C0D10);
-        Ui.rrect(x1, y1, x2, y2, r, 0x0CFFFFFF, 0x03FFFFFF);
-        float hl = Math.max(0.5f, 1 / Ui.scale());
-        Ui.rrect(x1 + r, y1, x2 - r, y1 + hl, 0, 0x1AFFFFFF);   // top edge catching the light
-    }
+    // ------------------------------------------------------------------ small words
     private static void label(String t, float x, float y) throws Exception { Ui.text(t, x, y, 0x80FFFFFF, 0.56f * u); }
 
     // ------------------------------------------------------------------ the hidden title buttons (shown in the ⋮ menu)
@@ -647,147 +620,120 @@ public final class TitleMenu {
         links = l; linkNames = n;
     }
 
-    // ------------------------------------------------------------------ bottom left: FPS, music, friends
-    private static void left(Object self, long now) throws Exception {
+    // ------------------------------------------------------------------ your numbers, as one quiet line
+    private static float chipX;
+    private static void chip(String big, String small, int id) throws Exception {
+        float bs = 0.68f * u, ss = 0.6f * u, bw = Ui.width(big, bs), w = bw + (small.isEmpty() ? 0 : 3 * u + Ui.width(small, ss)) + 14 * u, y = 38 * u, h = 15 * u;
+        Ui.rrect(chipX, y, chipX + w, y + h, h / 2, mix(0xCC1C2442, 0xE62A3560, a(id)), mix(0xCC0C1126, 0xE6161D3C, a(id)));
+        Ui.text(big, chipX + 7 * u, y + (h - 7 * bs) / 2, 0xFFF4F5F8, bs);
+        if (!small.isEmpty()) Ui.text(small, chipX + 10 * u + bw, y + (h - 7 * ss) / 2 + 0.3f * u, 0x99FFFFFF, ss);
+        if (id > 0) hit(chipX, y, chipX + w, y + h, id);
+        chipX += w + 5 * u;
+    }
+    private static void chips(Object self, long now) throws Exception {
         if (now - srAt > 2000) { srAt = now; try { sr = Ranked.sr(); } catch (Throwable t) { sr = -1; } }
-        float x1 = 14 * u, x2 = x1 + 150 * u, pad = 7 * u, gap = 5 * u;
-        float foot = H - 9 * u;
-        String v = "ORBIT  ·  Minecraft 1.21.11";
-        Ui.text(v, x1, foot, 0x4DFFFFFF, 0.52f * u);
-        // friends: your party's heads, or an invite hint
-        float fy2 = foot - 5 * u, fy1 = fy2 - 18 * u;
-        glass(x1, fy1, x2, fy2);
-        List<Party.Member> ms = Party.members(self.getClass().getClassLoader());
-        if (ms.size() < 2) {
-            myHead(x1 + pad, fy1 + 4 * u, 10 * u);
-            Ui.text("Press Enter to play  ·  Tab to switch", x1 + pad + 15 * u, fy1 + 6 * u, 0x80FFFFFF, 0.56f * u);
-        } else {
-            float hx = x1 + pad;
-            for (Party.Member pm : ms) {
-                Party.head(pm, hx, fy1 + 4 * u, 10 * u);
-                if (pm.speaking()) Ui.rrect(hx, fy1 + 15 * u, hx + 10 * u, fy1 + 15.8f * u, 0, 0xFF4ADE80);
-                hx += 13 * u;
-            }
-            Ui.text("Party  ·  " + ms.size(), hx + 3 * u, fy1 + 6 * u, 0xB3FFFFFF, 0.6f * u);
-        }
-        // music: what Windows says is playing (Spotify, a video...), with its controls
-        float my2 = fy1 - gap, my1 = my2 - 46 * u;
-        glass(x1, my1, x2, my2);
-        boolean live = Music.live();
-        float ic = 24 * u, ix = x1 + pad, iy = my1 + pad;
-        Ui.rrect(ix, iy, ix + ic, iy + ic, 5 * u, 0xFF1A1C21);
-        Ui.text("♫", ix + (ic - Ui.width("♫", 1.1f * u)) / 2, iy + (ic - 7.7f * u) / 2, live && Music.playing() ? 0xFF000000 | RED : 0xB3FFFFFF, 1.1f * u);
-        float tx = ix + ic + 7 * u, tw = x2 - pad - 18 * u - tx;
-        String lyric = live ? Music.lyricNow() : "";
-        Ui.text(fit(live ? Music.title() : "Nothing playing", tw, 0.7f * u), tx, iy + 3 * u, 0xFFF4F5F8, 0.7f * u);
-        String sub = live ? (!lyric.isEmpty() ? lyric : Music.artist().isEmpty() ? "Now playing" : Music.artist()) : "Play something in another app";
-        Ui.text(fit(sub, tw, 0.56f * u), tx, iy + 13 * u, !lyric.isEmpty() ? 0xD9FFFFFF : 0x80FFFFFF, 0.56f * u);
-        float pb = 15 * u, px = x2 - pad - pb, py = iy + (ic - pb) / 2;
-        Ui.rrect(px, py, px + pb, py + pb, pb / 2, mix(0x1FFFFFFF, 0x38FFFFFF, a(H_MPLAY)));
-        String pg = live && Music.playing() ? "❚❚" : "▶";
-        Ui.text(pg, px + (pb - Ui.width(pg, 0.6f * u)) / 2 + (pg.equals("▶") ? 0.5f * u : 0), py + (pb - 4.2f * u) / 2, 0xFFFFFFFF, 0.6f * u);
-        hit(px, py, px + pb, py + pb, H_MPLAY);
-        // progress
-        float by = my2 - pad - 4 * u, ts = 0.5f * u;
-        double len = live ? Music.length() : 0, pos = live ? Music.position() : 0;
-        String l = clock(pos), r = clock(len);
-        float prevX = x1 + pad, lx = prevX + 10 * u, bx1 = lx + Ui.width(l, ts) + 5 * u, nextX = x2 - pad - 8 * u, bx2 = nextX - Ui.width(r, ts) - 7 * u;
-        Ui.text("◀◀", prevX - 1 * u, by - 1 * u, mix(0x80FFFFFF, 0xFFFFFFFF, a(H_MPREV)), 0.42f * u);
-        hit(prevX - 3 * u, by - 4 * u, prevX + 8 * u, by + 6 * u, H_MPREV);
-        Ui.text(l, lx, by - 1 * u, 0x80FFFFFF, ts);
-        Ui.rrect(bx1, by + 0.5f * u, bx2, by + 1.7f * u, 0.6f * u, 0x1FFFFFFF);
-        if (len > 0) Ui.rrect(bx1, by + 0.5f * u, bx1 + (bx2 - bx1) * (float) Math.min(1, pos / len), by + 1.7f * u, 0.6f * u, 0xE6FFFFFF);
-        Ui.text(r, bx2 + 5 * u, by - 1 * u, 0x80FFFFFF, ts);
-        Ui.text("▶▶", nextX, by - 1 * u, mix(0x80FFFFFF, 0xFFFFFFFF, a(H_MNEXT)), 0.42f * u);
-        hit(nextX - 3 * u, by - 4 * u, nextX + 9 * u, by + 6 * u, H_MNEXT);
-        // FPS
+        chipX = X();
+        if (sr >= 0) chip(sr >= 1000 ? Ranked.tierOf(sr) + " " + sr : String.valueOf(sr), "SR", H_STATS_CHIP);
         int fps;
         try { fps = (Integer) Refl.method(mc(), "method_47599").invoke(mc()); } catch (Throwable t) { fps = 0; }
-        float py2 = my1 - gap, py1 = py2 - 18 * u;
-        glass(x1, py1, x2, py2);
-        Ui.rrect(x1 + pad, py1 + 7.5f * u, x1 + pad + 3 * u, py1 + 10.5f * u, 1.5f * u, 0xFF4ADE80);
-        Ui.text(fps + " FPS", x1 + pad + 7 * u, py1 + 5.5f * u, 0xFFF4F5F8, 0.66f * u);
-        String ms2 = fps > 0 ? String.format(java.util.Locale.ROOT, "%.1f ms", 1000f / fps) : "– ms";
-        Ui.text(ms2, x2 - pad - Ui.width(ms2, 0.6f * u), py1 + 6 * u, 0x80FFFFFF, 0.6f * u);
-    }
-    private static String clock(double s) { int x = (int) Math.max(0, s); return x / 60 + ":" + String.format("%02d", x % 60); }
-
-    // ------------------------------------------------------------------ right: the play card (your recent worlds or servers)
-    private static void right(int mx, int my, float dt) throws Exception {
-        float m = 14 * u, cw = 172 * u, x1 = W - m - cw, x2 = W - m, pad = 9 * u, rowH = 24 * u;
-        List<Entry> list = mp ? servers : worlds;
-        int shown = Math.min(5, list.size()), rows = Math.max(1, shown);
-        float h = 9 * u + 18 * u + 12 * u + 10 * u + rows * rowH + 6 * u + 28 * u + 22 * u;
-        float y1 = Math.max(32 * u, Math.min(H - 14 * u - h, H / 2 - h / 2 + 10 * u)), y = y1;
-        cardTop = y1; cardLeft = x1;
-        glass(x1, y1, x2, y1 + h);
-        // singleplayer / multiplayer, the red knob sliding between them
-        y += 9 * u;
-        float sh = 18 * u, half = (cw - 2 * pad) / 2;
-        Ui.rrect(x1 + pad, y, x2 - pad, y + sh, sh / 2, 0x1AFFFFFF);
-        segAnim += ((mp ? 1 : 0) - segAnim) * (1 - (float) Math.exp(-dt / 0.07f));
-        float knob = x1 + pad + segAnim * half;
-        Ui.rrect(knob + 1.5f * u, y + 1.5f * u, knob + half - 1.5f * u, y + sh - 1.5f * u, (sh - 3 * u) / 2, 0x33FFFFFF);
-        String[] seg = { "Singleplayer", "Multiplayer" };
-        for (int i = 0; i < 2; i++) {
-            float sx = x1 + pad + i * half, ss = 0.68f * u;
-            boolean on = (i == 1) == mp;
-            Ui.text(seg[i], sx + (half - Ui.width(seg[i], ss)) / 2, y + (sh - 7 * ss) / 2, on ? 0xFFFFFFFF : mix(0x8CFFFFFF, 0xE6FFFFFF, a(H_SP + i)), ss);
-            hit(sx, y, sx + half, y + sh, H_SP + i);
-        }
-        y += sh + 12 * u;
-        int total = mp ? serverCount : worldCount;
-        label((mp ? "SERVERS" : "RECENT WORLDS") + (total > 0 ? "  ·  " + total : ""), x1 + pad, y);
-        y += 10 * u;
-        if (list.isEmpty()) {
-            String e = mp ? "No servers saved yet" : worldsLoaded ? "No worlds yet" : "Loading worlds…";
-            Ui.text(e, x1 + pad, y + 7 * u, 0x8CFFFFFF, 0.68f * u);
-        } else {
-            sel = Math.max(0, Math.min(shown - 1, sel));
-            selAnim += (sel - selAnim) * (1 - (float) Math.exp(-dt / 0.07f));
-            float hy = y + selAnim * rowH;
-            Ui.rrect(x1 + pad - 3 * u, hy, x2 - pad + 3 * u, hy + 22 * u, 4 * u, 0x17FFFFFF);
-            Ui.rrect(x1 + pad - 3 * u, hy + 5 * u, x1 + pad - 1.5f * u, hy + 17 * u, 0.75f * u, 0xFF000000 | RED);
-            for (int i = 0; i < shown; i++) {
-                Entry e = list.get(i);
-                float ry = y + i * rowH;
-                if (i != sel && a(H_ROW + i) > 0.01f) Ui.rrect(x1 + pad - 3 * u, ry, x2 - pad + 3 * u, ry + 22 * u, 4 * u, (Math.round(0x0E * a(H_ROW + i)) << 24) | 0xFFFFFF);
-                float ic = 16 * u, ix = x1 + pad + 2 * u, iy = ry + 3 * u;
-                entryIcon(e, ix, iy, ic, i == sel);
-                float tx = ix + ic + 7 * u, maxW = x2 - pad - tx;
-                Ui.text(fit(e.name, maxW, 0.74f * u), tx, ry + 4.5f * u, i == sel ? 0xFFFFFFFF : 0xD9FFFFFF, 0.74f * u);
-                String sub = mp ? e.sub : ago(e.when);
-                int subCol = 0x73FFFFFF;
-                if (mp) {   // live: players online and ping, with a coloured dot
-                    ServerPing.Result r = ServerPing.get(e.id);
-                    if (r != null && r.ok()) {
-                        Ui.rrect(tx, ry + 14.6f * u, tx + 3 * u, ry + 17.6f * u, 1.5f * u, r.ms() < 80 ? 0xFF4ADE80 : r.ms() < 160 ? 0xFFFACC15 : 0xFFF87171);
-                        tx += 5 * u; maxW -= 5 * u;
-                        sub = String.format(java.util.Locale.ROOT, "%,d online  ·  %d ms", r.online(), r.ms());
-                        subCol = 0x99FFFFFF;
-                    } else if (r != null) sub = "Offline  ·  " + e.sub;
-                }
-                if (!sub.isEmpty()) Ui.text(fit(sub, maxW, 0.58f * u), tx, ry + 13.5f * u, subCol, 0.58f * u);
-                hit(x1 + pad - 3 * u, ry, x2 - pad + 3 * u, ry + 22 * u, H_ROW + i);
+        chip(String.valueOf(fps), "FPS", 0);
+        List<Party.Member> ms = Party.members(self.getClass().getClassLoader());
+        if (ms.size() > 1) {
+            for (Party.Member pm : ms) {
+                Party.head(pm, chipX, 40 * u, 11 * u);
+                if (pm.speaking()) Ui.rrect(chipX, 52 * u, chipX + 11 * u, 53 * u, 0, 0xFF000000 | YELLOW);
+                chipX += 13 * u;
             }
         }
-        y += rows * rowH + 6 * u;
-        // PLAY
-        float bh = 28 * u, pa = a(H_PLAY);
-        Ui.rrect(x1 + pad, y, x2 - pad, y + bh, 5 * u, mix(0xFFEDEFF2, 0xFFFFFFFF, pa), mix(0xFFCDD2D9, 0xFFE2E6EB, pa));
-        Ui.rrect(x1 + pad + 5 * u, y, x2 - pad - 5 * u, y + Math.max(0.5f, 1 / Ui.scale()), 0, 0x40FFFFFF);
-        String play = list.isEmpty() ? (mp ? "ADD A SERVER" : "CREATE A WORLD") : "PLAY";
-        float ps = 0.95f * u;
-        Ui.text(play, (x1 + x2) / 2 - Ui.width(play, ps) / 2, y + (bh - 7 * ps) / 2, 0xFF121317, ps);
-        hit(x1 + pad, y, x2 - pad, y + bh, H_PLAY);
-        y += bh + 8 * u;
-        String all = mp ? "All servers" : "All worlds";
-        float as = 0.64f * u, aw = Ui.width(all + "  ›", as);
-        Ui.text(all + "  ›", (x1 + x2) / 2 - aw / 2, y, mix(0x8CFFFFFF, 0xFFFFFFFF, a(H_ALL)), as);
-        hit((x1 + x2) / 2 - aw / 2 - 4 * u, y - 3 * u, (x1 + x2) / 2 + aw / 2 + 4 * u, y + 9 * u, H_ALL);
     }
-    private static float segAnim;
-    private static float cardTop, cardLeft;
+
+    // ------------------------------------------------------------------ the names: wheel, arrows or a click turn them, the big one is where Play goes
+    private static float segAnim, cardTop, cardLeft;
+    private static final float BIG = 1.95f, SMALL = 0.92f;   // text size of the chosen name and its neighbours, in u
+    private static void wheel(float dt) throws Exception {
+        float x = X(), top = 86 * u, bot = H - 74 * u, tx = x + 38 * u, max = W * 0.46f - tx;
+        cardTop = top; cardLeft = W * 0.5f;
+        // two plain words above it
+        float ws = 0.68f * u, wx = x;
+        String[] seg = { "Singleplayer", "Multiplayer" };
+        for (int i = 0; i < 2; i++) {
+            boolean on = (i == 1) == mp;
+            float w = Ui.width(seg[i], ws);
+            Ui.text(seg[i], wx, top - 14 * u, on ? 0xFF000000 | YELLOW : mix(0x80FFFFFF, 0xFFFFFFFF, a(H_SP + i)), ws);
+            hit(wx - 4 * u, top - 20 * u, wx + w + 4 * u, top - 3 * u, H_SP + i);
+            wx += w + 12 * u;
+        }
+        List<Entry> list = mp ? servers : worlds;
+        if (list.isEmpty()) {
+            Ui.text(mp ? "No servers yet" : worldsLoaded ? "No worlds yet" : "Reading your worlds", x, (top + bot) / 2 - 7 * u, 0xD9FFFFFF, 1.5f * u);
+            return;
+        }
+        sel = Math.max(0, Math.min(list.size() - 1, sel));
+        selAnim += (sel - selAnim) * (1 - (float) Math.exp(-dt / 0.07f));
+        if (Math.abs(sel - selAnim) < 0.002f) selAnim = sel;
+        float mid = top + (bot - top) * 0.46f;
+        Ui.clip(0, top, W * 0.5f, bot);
+        try {
+            for (int i = 0; i < list.size(); i++) {
+                float d = i - selAnim, ad = Math.abs(d), near = Math.max(0, 1 - ad), fade = Math.max(0, 1 - Math.max(0, ad - 1) * 0.27f);
+                float y = mid + Math.signum(d) * (Math.min(1, ad) * 32 * u + Math.max(0, ad - 1) * 20 * u);
+                if (fade < 0.03f || y < top - 12 * u || y > bot + 12 * u) continue;
+                Entry e = list.get(i);
+                String name = plain(e.name);
+                float h = (20 + 22 * near) * u, big = Math.min(BIG * u, max * 0.99f / Math.max(1, Ui.width(name))), sc = SMALL * u + (Math.max(SMALL * u, big) - SMALL * u) * near, ic = (14 + 14 * near) * u;
+                float prev = Ui.alpha; Ui.alpha = prev * fade * (0.62f + 0.38f * Math.max(near, a(H_ROW + i)));
+                try {
+                    entryIcon(e, x + 14 * u - ic / 2, y - ic / 2, ic, near > 0.5f);
+                    Ui.text(fit(name, max, sc), tx, y - 3.5f * sc - 5 * u * near, 0xFFFFFFFF, sc);
+                    if (near > 0.5f) { Ui.alpha = prev * (near - 0.5f) * 2; Ui.text(fit(sub(e), max, 0.68f * u), tx + 0.5f * u, y + 7.5f * u, 0xFFC4D0E2, 0.68f * u); }
+                } finally { Ui.alpha = prev; }
+                hit(x, Math.max(top, y - h / 2), tx + max, Math.min(bot, y + h / 2), H_ROW + i);
+            }
+        } finally { Ui.unclip(); }
+    }
+    private static String sub(Entry e) {
+        if (!mp) return ago(e.when);
+        ServerPing.Result r = ServerPing.get(e.id);
+        return r == null ? e.sub : r.ok() ? String.format(java.util.Locale.ROOT, "%s  ·  %,d on  ·  %d ms", e.sub, r.online(), r.ms()) : e.sub + "  ·  offline";
+    }
+    /** Names without Minecraft's colour codes: one of them orange among white ones looks broken. */
+    static String plain(String s) { String t = s.replaceAll("\u00a7.", "").trim(); return t.isEmpty() ? s : t; }
+
+    // ------------------------------------------------------------------ Play, what is under it, and the song that is on
+    private static void foot() throws Exception {
+        List<Entry> list = mp ? servers : worlds;
+        float x = X(), w = 168 * u, h = 29 * u, y = H - 62 * u, r = h / 2, pa = a(H_PLAY), px = 1 / Ui.scale();
+        if (pa > 0.01f) Ui.glow(x, y, x + w, y + h, r, YELLOW, Math.round(70 * pa));
+        Ui.rrect(x, y, x + w, y + h, r, mix(0xFFFFEAC0, 0xFFFFF4DC, pa), mix(0xFFF7BE5E, 0xFFFFCE7E, pa));
+        Ui.rrect(x + r * 0.32f, y + 1 * u, x + w - r * 0.32f, y + h * 0.5f, h * 0.25f, 0x4DFFFFFF, 0x00FFFFFF);   // the shine
+        for (float i = 0; i < 6 * u; i += px) { float k = 5 * u * (1 - i / (6 * u)); Ui.rrect(x + 13 * u + i, y + h / 2 - k, x + 13 * u + i + px, y + h / 2 + k, 0, INK); }
+        String t = list.isEmpty() ? mp ? "ADD A SERVER" : "NEW WORLD" : "PLAY";
+        Ui.text(t, x + 25 * u, y + 6.5f * u, INK, 0.92f * u);
+        String to = list.isEmpty() ? "Your first one" : plain(list.get(Math.max(0, Math.min(list.size() - 1, sel))).name);
+        Ui.text(fit(to, w - 66 * u, 0.58f * u), x + 25 * u, y + 17 * u, 0xFF62461A, 0.58f * u);
+        float kw = Ui.width("ENTER", 0.48f * u) + 8 * u;
+        Ui.rrect(x + w - kw - 10 * u, y + h / 2 - 5 * u, x + w - 10 * u, y + h / 2 + 5 * u, 2.5f * u, 0x223C2608);
+        Ui.text("ENTER", x + w - kw - 6 * u, y + h / 2 - 1.7f * u, 0xFF62461A, 0.48f * u);
+        hit(x, y, x + w, y + h, H_PLAY);
+        String all = (mp ? "All servers" : "All worlds") + "  \u203a";
+        float as = 0.64f * u, ay = y + h + 9 * u;
+        Ui.text(all, x + 2 * u, ay, mix(0xB3FFFFFF, 0xFFFFFFFF, a(H_ALL)), as);
+        hit(x - 2 * u, ay - 5 * u, x + 6 * u + Ui.width(all, as), ay + 10 * u, H_ALL);
+        Ui.text(mp ? "Tab: singleplayer" : "Tab: multiplayer", x + 14 * u + Ui.width(all, as), ay, 0x66FFFFFF, as);
+        // what Windows says is playing, only while something is
+        if (!Music.live()) return;
+        String song = Music.artist().isEmpty() ? Music.title() : Music.title() + "  \u00b7  " + Music.artist();
+        float ss = 0.62f * u, x2 = W - 16 * u, my = H - 20 * u;
+        x2 = music("\u25b6\u25b6", x2, my, H_MNEXT); x2 = music(Music.playing() ? "\u275a\u275a" : "\u25b6", x2, my, H_MPLAY); x2 = music("\u25c0\u25c0", x2, my, H_MPREV);
+        song = fit(song, 150 * u, ss);
+        Ui.text(song, x2 - Ui.width(song, ss) - 2 * u, my, 0xCCFFFFFF, ss);
+    }
+    private static float music(String g, float x2, float y, int id) throws Exception {
+        float s = 0.5f * u, w = Ui.width(g, s);
+        Ui.text(g, x2 - w, y + 0.5f * u, mix(0x99FFFFFF, 0xFFFFFFFF, a(id)), s);
+        hit(x2 - w - 4 * u, y - 5 * u, x2 + 4 * u, y + 10 * u, id);
+        return x2 - w - 9 * u;
+    }
     /** A world's icon.png / a server's favicon, else its first letter on a tile. */
     private static void entryIcon(Entry e, float x, float y, float s, boolean on) throws Exception {
         Object tex = icon(e);
@@ -831,9 +777,9 @@ public final class TitleMenu {
         if (tour < 0 || social) return;
         float w = 168 * u, h = 64 * u, x, y;
         switch (tour) {
-            case 0 -> { x = cardLeft - w - 8 * u; y = cardTop; }
-            case 1 -> { x = W / 2 - w / 2; y = 30 * u; }
-            case 2 -> { x = W / 2 + 40 * u; y = H / 2 - h; }
+            case 0 -> { x = cardLeft - w * 0.4f; y = cardTop + 30 * u; }
+            case 1 -> { x = X() + 60 * u; y = 32 * u; }
+            case 2 -> { x = W * 0.5f - w * 0.4f; y = H / 2 - h; }
             default -> { x = W - 14 * u - w; y = 30 * u; }
         }
         x = Math.max(8 * u, Math.min(W - w - 8 * u, x));
@@ -980,7 +926,7 @@ public final class TitleMenu {
             case H_TOUR_SKIP -> { tour = -1; Hud.put("menu", "toured", "true"); Hud.save(); }
             case H_WARDROBE -> Wardrobe.open();
             case H_SOCIAL, H_CLOSE_MODAL -> { social = !social; socialAt = System.currentTimeMillis(); }
-            case H_STATS -> RankedView.open();
+            case H_STATS, H_STATS_CHIP -> RankedView.open();
             case H_SETTINGS -> setScreen.invoke(mc, newOptions.newInstance(self, fOptions.get(mc)));
             case H_QUIT -> Refl.method(mc, "method_1592").invoke(mc);
             case H_SP, H_MP -> { mp = id == H_MP; sel = 0; Hud.put("menu", "mode", mp ? "mp" : "sp"); Hud.save(); }
@@ -988,7 +934,7 @@ public final class TitleMenu {
             case H_ALL -> setScreen.invoke(mc, (mp ? newMulti : newSelectWorld).newInstance(self));
             case H_CLASSIC -> { classicOnce = true; setScreen.invoke(mc, titleClass.getConstructor().newInstance()); }
             default -> {
-                if (id >= H_ROW && id < H_ROW + 6) {
+                if (id >= H_ROW && id < H_ROW + ROWS) {
                     int i = id - H_ROW;
                     if (i == sel && System.currentTimeMillis() - lastRowClick < 400) play(self, list);   // double-click a row: play it
                     sel = i; lastRowClick = System.currentTimeMillis();

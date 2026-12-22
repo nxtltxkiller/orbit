@@ -49,6 +49,7 @@ public final class Join {
     }
     /** LevelLoadingScreen.render. */
     public static boolean level(Object screen, Object ctx, int mx, int my, float delta) {
+        if (Warm.TEST) WorldsTest.menu(screen, Warm.mc(screen.getClass()));
         return draw(screen, ctx, mx, my, 1);
     }
     /** End of MessageScreen.renderBackground ("Loading world", "Saving world"...): the card goes on its background layer. */

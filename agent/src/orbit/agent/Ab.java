@@ -30,12 +30,17 @@ public final class Ab {
     private static final java.util.HashMap<String, Long> now1 = new java.util.HashMap<>();   // this frame
     private static final java.util.HashMap<String, long[]> slowSum = new java.util.HashMap<>();  // the frames over SLOW: {ns, how often it was over 150 us}
     private static final long SLOW = Long.getLong("orbit.bench.slow", 900) * 1000;
-    private static long lastT, slowN, slowNs;
+    private static long lastT, slowN, slowNs; private static final java.util.ArrayList<String> list = new java.util.ArrayList<>();
     static void timeFrame() {
         long now = System.nanoTime(); frames++;
         long len = now - lastT; lastT = now;
         if (len > SLOW && len < 20_000_000) {
             slowN++; slowNs += len;
+            if (slowN % 6 == 0 && list.size() < 14) {   // one in six, whole: what comes together
+                StringBuilder f = new StringBuilder("[Orbit] FRAME " + len / 1000 + " us:");
+                now1.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue(), x.getValue())).filter(e -> e.getValue() > 90_000).forEach(e -> f.append(' ').append(e.getKey()).append(' ').append(e.getValue() / 1000));
+                list.add(f.toString());
+            }
             now1.forEach((k, v) -> { long[] a = slowSum.computeIfAbsent(k, x -> new long[2]); a[0] += v; if (v > 150_000) a[1]++; });
         }
         now1.clear();
@@ -47,6 +52,7 @@ public final class Ab {
             StringBuilder s = new StringBuilder(String.format(java.util.Locale.ROOT, "[Orbit] SLOW %d of %d, avg %.0f us", slowN, frames, slowNs / 1e3 / slowN));
             slowSum.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue()[0], x.getValue()[0])).forEach(e -> s.append(String.format(java.util.Locale.ROOT, " | %s %.0f (big in %d)", e.getKey(), e.getValue()[0] / 1e3 / slowN, e.getValue()[1])));
             System.out.println(s.toString());
+            list.forEach(System.out::println); list.clear();
             slowSum.clear(); slowN = 0; slowNs = 0;
         }
         spent.clear(); frames = 0; since = now;
@@ -106,6 +112,7 @@ public final class Ab {
         for (int i = 19999; i >= 0 && got < want; i--) { long c = Math.min(hist[k][i], want - got); got += c; sum += c * (double) i; }
         return sum / got;
     }
+    private static int pc(int k, double p) { long want = (long) (n[k] * p), got = 0; for (int i = 0; i < 20000; i++) if ((got += hist[k][i]) > want) return i; return 0; }
     /** Every frame, render thread. */
     static void frame() {
         long now = System.nanoTime();
@@ -114,7 +121,7 @@ public final class Ab {
         if (in > 300_000_000L && in < 2_000_000_000L) { int k = on ? 1 : 0; n[k]++; t[k] += now - last; hist[k][(int) Math.min(19999, (now - last) / 1000)]++; }
         if (in > 2_000_000_000L) {
             at = now; on = !on; skipping = on;
-            if (on) System.out.println(String.format(java.util.Locale.ROOT, "[Orbit] AB off %.1f us, on %.1f us, on is %.1f%% faster; slowest 1%%: off %.0f us, on %.0f us", t[0] / 1e3 / n[0], t[1] / 1e3 / n[1], 100 * (((double) t[0] / n[0]) / ((double) t[1] / n[1]) - 1), slow(0), slow(1)));
+            if (on) System.out.println(String.format(java.util.Locale.ROOT, "[Orbit] AB off %.1f us, on %.1f us, on is %.1f%% faster; slowest 1%%: off %.0f us, on %.0f us", t[0] / 1e3 / n[0], t[1] / 1e3 / n[1], 100 * (((double) t[0] / n[0]) / ((double) t[1] / n[1]) - 1), slow(0), slow(1)) + " | p99 off " + pc(0, .99) + " on " + pc(1, .99) + ", p99.9 off " + pc(0, .999) + " on " + pc(1, .999));
         }
         last = now;
     }

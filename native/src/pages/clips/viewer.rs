@@ -220,9 +220,9 @@ fn send_file(s: &mut TcpStream, p: &Path, range: Option<&String>) -> std::io::Re
     let len = f.metadata()?.len();
     let ctype = if p.extension().is_some_and(|e| e == "ts") { "video/mp2t" } else { "video/mp4" };
     let (start, end) = range.and_then(|r| r.strip_prefix("bytes=")).and_then(|r| r.split_once('-'))
-        .map(|(a, b)| { let a = a.parse::<u64>().unwrap_or(0); let b = b.parse::<u64>().unwrap_or(len - 1).min(len - 1); (a.min(len), b) })
+        .map(|(a, b)| { let a = a.parse::<u64>().unwrap_or(0); let b = b.parse::<u64>().unwrap_or(u64::MAX).min(len.saturating_sub(1)); (a.min(len), b) })
         .unwrap_or((0, len.saturating_sub(1)));
-    let n = if len == 0 { 0 } else { end + 1 - start };
+    let n = if len == 0 { 0 } else { (end + 1).saturating_sub(start) };
     if range.is_some() {
         write!(s, "HTTP/1.1 206 Partial Content\r\nContent-Type: {ctype}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{len}\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n")?;
     } else {

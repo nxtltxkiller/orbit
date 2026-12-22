@@ -77,6 +77,8 @@ struct App {
     page_at: Instant, // when the current page opened (fade-in like the web page change)
     wheel_pending: egui::Vec2, // smooth scrolling: wheel distance still to glide
     more_anchor: f32,
+    played: f64, // minutes, from the game (game_minutes); refreshed with ranked
+    nav_n: usize, // tabs of Page::MAIN that fit in the nav; the rest are in More
     states: HashMap<std::any::TypeId, Box<dyn std::any::Any>>, // per-page state, see App::state
     owner_pc: bool,
     acct_seen: Option<String>, // the account id the UI last set up for (skin, pages); None = not yet
@@ -125,7 +127,7 @@ fn tasklist_has(args: &[&str], needle: &str) -> bool {
 }
 
 /// A game marker's process still runs (and is still java, not a recycled pid).
-fn pid_alive(pid: u32) -> bool { tasklist_has(&["/FI", &format!("PID eq {pid}"), "/FI", "IMAGENAME eq java*"], &format!("\"{pid}\"")) }
+fn pid_alive(pid: u32) -> bool { pages::processes().iter().any(|(n, p)| *p == pid && n.starts_with("java")) }
 
 fn push_log_locked(s: &mut Shared, line: String) {
     if s.log.len() >= 4000 { s.log.pop_front(); }
@@ -267,7 +269,8 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
     let set = |st: State| { sh.lock().unwrap().state = st; ctx.request_repaint(); };
     let launched = std::cell::Cell::new(false);
     let result = (|| -> Result<(), String> {
-        if tasklist_has(&["/FI", "IMAGENAME eq Lunar Client.exe"], "Lunar Client.exe") {
+        let pressed = Instant::now();
+        if pages::processes().iter().any(|(n, _)| n == "lunar client.exe") {
             return Err("Lunar Client is open. Its Overwolf overlay injects into every Minecraft on this PC, Orbit's too (that caused your freezes). Close Lunar, then press Play.".into());
         }
         if let Some(prep) = alt.as_mut().and_then(|a| a.1.take()) { prep(&|t: &str| set(State::Busy(t.to_string())))?; }
@@ -320,6 +323,8 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
         let l = launch::build_launch_for(&paths, &account, &settings, &server, bot, alt.as_ref().map(|a| &a.0))?;
         let token = account.token.clone();
         let redact = move |s: &str| if token.len() > 8 { s.replace(&token, "<token>") } else { s.to_string() };
+        let ready = pressed.elapsed().as_millis();
+        push_log(&sh, format!("[Orbit] ready to start Java {ready} ms after Play"));
         push_log(&sh, format!("[Orbit] {}", l.java.display()));
         push_log(&sh, format!("[Orbit] {}", redact(&l.args.join(" "))));
         set(State::Busy("Starting Minecraft".into()));
@@ -344,6 +349,16 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
         let file = Arc::new(Mutex::new(std::fs::File::create(&cur).ok()));
         let errors = Arc::new(Mutex::new(VecDeque::<String>::new()));
         let sess = Arc::new(Mutex::new(session::Session::new(auth::now_ms(), renderer.clone(), expected)));
+        // how long the player waited, from the button: the game's window, then its title screen (the reader below)
+        { let (sh, file) = (sh.clone(), file.clone());
+          std::thread::spawn(move || for _ in 0..600 {
+            if sys::has_window(pid) {
+                let l = format!("[Orbit] Java started {ready} ms after Play, Minecraft's window opened {} ms after Play", pressed.elapsed().as_millis());
+                if let Some(f) = file.lock().unwrap().as_mut() { let _ = writeln!(f, "{l}"); }
+                push_log(&sh, l); return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+          }); }
         let mut readers = Vec::new();
         for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
             let (sh, file, errors, sess, redact, ctx) = (sh.clone(), file.clone(), errors.clone(), sess.clone(), redact.clone(), ctx.clone());
@@ -353,13 +368,30 @@ fn play(paths: Arc<launch::Paths>, mut settings: Value, sh: Arc<Mutex<Shared>>, 
                     if let Some(f) = file.lock().unwrap().as_mut() { let _ = writeln!(f, "{line}"); }
                     if line.contains("ERROR") || line.contains("FATAL") || line.contains("Exception") { let mut e = errors.lock().unwrap(); if e.len() > 40 { e.pop_front(); } e.push_back(line.chars().take(400).collect()); }
                     if let Some(note) = sess.lock().unwrap().line(&line) { push_log(&sh, format!("[Orbit] {note}")); sh.lock().unwrap().toast = Some((note, Instant::now())); }
+                    if line.contains("[Orbit] title screen ") {
+                        let l = format!("[Orbit] Play to title screen: {} ms", pressed.elapsed().as_millis());
+                        if let Some(f) = file.lock().unwrap().as_mut() { let _ = writeln!(f, "{l}"); }
+                        push_log(&sh, l);
+                    }
                     push_log(&sh, line);
                     ctx.request_repaint_after(Duration::from_millis(250));
                 }
             }));
         }
+        // the session so far, once a minute: a PC switched off mid-game keeps it (multi::recover)
+        { let (sess, data, at) = (sess.clone(), paths.data.clone(), sess.lock().unwrap().started_ms);
+          std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(60));
+            let s = sess.lock().unwrap(); // held while writing: the end of the game (below) deletes it after this
+            if s.ended.is_some() { return; }
+            if s.joined.is_some() { let (y, m, d) = sys::today(); multi::save_part(&data, &s.summary(&[]), &format!("{y}-{m:02}-{d:02}"), at, pid); }
+          }); }
         set(State::Running);
         launched.set(true);
+        if alt.is_none() && settings["loaderVersion"].as_str().is_none_or(|l| l == "auto") {
+            let (paths, mc) = (paths.clone(), settings["gameVersion"].as_str().unwrap_or("1.21.11").to_string());
+            std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(60)); install::update_loader(&paths, &mc); });
+        }
         // Lunar's Overwolf host injects into ANY Minecraft it sees: check ours stayed clean.
         { let (pid, sess, sh) = (child.id(), sess.clone(), sh.clone());
           std::thread::spawn(move || {
@@ -434,25 +466,40 @@ impl App {
         let mut fonts = egui::FontDefinitions::default();
         fonts.font_data.insert("poppins".into(), Arc::new(egui::FontData::from_static(include_bytes!("../../ui/fonts/Poppins-SemiBold.ttf"))));
         fonts.families.insert(FontFamily::Name("display".into()), vec!["poppins".into(), "Ubuntu-Light".into()]);
+        fonts.families.insert(FontFamily::Name("icons".into()), vec!["Ubuntu-Light".into()]);
         // Body text = Segoe UI Variable like the web Orbit; Segoe UI Symbol fills in arrows/symbols. Read from Windows'
         // own fonts at start (not bundled); egui's built-in fonts stay as the fallback if they are missing.
         let win = std::path::PathBuf::from(std::env::var("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
         for (name, file, front) in [("segoe", "SegUIVar.ttf", true), ("segoe-sym", "seguisym.ttf", false)] {
             if let Ok(b) = std::fs::read(win.join(file)) {
+                if front { fonts.font_data.insert("segoe-bold".into(), Arc::new(egui::FontData::from_owned(b.clone()).tweak(egui::FontTweak { coords: egui::epaint::text::VariationCoords::new([(b"wght", 640.0), (b"opsz", 14.0)]), ..Default::default() }))); }
                 fonts.font_data.insert(name.into(), Arc::new(egui::FontData::from_owned(b)));
                 let fam = fonts.families.entry(FontFamily::Proportional).or_default();
                 if front { fam.insert(0, name.into()); } else { fam.push(name.into()); }
                 if !front { fonts.families.entry(FontFamily::Name("display".into())).or_default().push(name.into()); }
             }
         }
+        // Windows 11's icon font, or Windows 10's with the same symbols
+        if let Some(b) = ["SegoeIcons.ttf", "segmdl2.ttf"].iter().find_map(|f| std::fs::read(win.join(f)).ok()) {
+            fonts.font_data.insert("icons".into(), Arc::new(egui::FontData::from_owned(b)));
+            fonts.families.get_mut(&FontFamily::Name("icons".into())).unwrap().insert(0, "icons".into());
+        }
+        fonts.families.insert(FontFamily::Name("bold".into()), [fonts.font_data.contains_key("segoe-bold").then(|| "segoe-bold".into()), Some("poppins".into()), Some("Ubuntu-Light".into())].into_iter().flatten().collect());
+        fonts.families.insert(FontFamily::Name("hand".into()), vec!["poppins".into(), "Ubuntu-Light".into()]);
+        if let Some(b) = ["Inkfree.ttf", "segoepr.ttf"].iter().find_map(|f| std::fs::read(win.join(f)).ok()) {
+            fonts.font_data.insert("hand".into(), Arc::new(egui::FontData::from_owned(b)));
+            fonts.families.get_mut(&FontFamily::Name("hand".into())).unwrap().insert(0, "hand".into());
+        }
         cc.egui_ctx.set_fonts(fonts);
         style(&cc.egui_ctx);
         let paths = Arc::new(launch::Paths::new());
+        let recovered = multi::recover(&paths.data, &settings_file(&paths), pages::clips::engine::alive);
         let settings = load_settings(&paths);
         pages::set_mc(settings["gameVersion"].as_str().unwrap_or(""));
         let account = accounts::active(&paths.data);
         let shared = Arc::new(Mutex::new(Shared { state: State::Idle, log: VecDeque::new(), account: account.clone(), signing_in: false, toast: None, mods: None, mods_busy: false,
             settings_patch: vec![], skin: None, panos: vec![], pings: HashMap::new(), games: Default::default(), finished: vec![] }));
+        match recovered { Ok(0) => {} Ok(n) => push_log(&shared, format!("[Orbit] recovered {n} session{} that ended with the PC or Orbit", if n == 1 { "" } else { "s" })), Err(e) => push_log(&shared, format!("[Orbit] could not recover a session: {e}")) }
         if paths.agent.is_none() { push_log(&shared, "[Orbit] stutter-agent.jar not found: the in-game HUD and menu theme are off".into()); }
         // background work: panoramas, skin, server pings, mod list (read-only)
         let ctx = cc.egui_ctx.clone();
@@ -469,15 +516,21 @@ impl App {
             std::thread::spawn(move || { let n = servers::ping(&ip); sh.lock().unwrap().pings.insert(ip, n); ctx.request_repaint(); });
         }
         refresh_mods(paths.clone(), shared.clone(), settings["renderer"].as_str().unwrap_or("opengl").into(), settings["overrides"].as_object().cloned().unwrap_or_default(), ctx, false);
+        // the game's files in memory and a fresh sign-in before Play is pressed: both used to make Play wait
+        if std::env::var_os("ORBIT_SHOT").is_none() {
+            let (paths, settings, sh) = (paths.clone(), settings.clone(), shared.clone());
+            std::thread::spawn(move || { let _ = pages::fresh_account(&sh, &paths.data.join("account.bin")); launch::prefetch(&paths, &settings); });
+        }
         { let (sh, data, ctx) = (shared.clone(), paths.data.clone(), cc.egui_ctx.clone());
           std::thread::spawn(move || match update::check(&data, false) {
             Ok(Some(m)) => { sh.lock().unwrap().toast = Some((m, Instant::now())); ctx.request_repaint(); }
             Ok(None) => {}
             Err(e) => push_log(&sh, format!("[Orbit] update: {e}")),
           }); }
+        pages::start_priority_loop();
         let (_, month, _) = sys::today();
         let winter = month == 12 || month == 1;
-        let ranked = read_ranked(&paths);
+        let (ranked, played) = (read_ranked(&paths), game_minutes(&paths));
         let foreign = Arc::new(std::sync::atomic::AtomicBool::new(!multi::markers(&paths.data, pid_alive).is_empty()));
         { let (f, data) = (Arc::downgrade(&foreign), paths.data.clone());
           std::thread::spawn(move || while let Some(f) = f.upgrade() { f.store(!multi::markers(&data, pid_alive).is_empty(), std::sync::atomic::Ordering::Relaxed); drop(f); std::thread::sleep(Duration::from_secs(3)); }); }
@@ -486,7 +539,7 @@ impl App {
             page: std::env::var("ORBIT_PAGE").ok().and_then(|p| Page::from_id(&p)).unwrap_or(Page::Games),
             paths, settings, shared, server: String::new(), offline: false, bot: true, search: String::new(),
             icons: HashMap::new(), panos: vec![], pano_px: vec![], skin_tex: None, servers, ranked, ranked_at: Instant::now(), mem: sys::mem_mb(), mem_at: Instant::now(), winter, account_menu: std::env::var("ORBIT_ACCOUNT_MENU").is_ok(), // test hook: open the avatar popup
-            more_menu: false, page_at: Instant::now(), wheel_pending: egui::Vec2::ZERO, more_anchor: 0.0, states: HashMap::new(),
+            more_menu: false, page_at: Instant::now(), wheel_pending: egui::Vec2::ZERO, more_anchor: 0.0, played, nav_n: Page::MAIN.len(), states: HashMap::new(),
             acct_seen: None,
             owner_pc: std::env::var("USERPROFILE").map(|h| std::path::Path::new(&h).join(".orbit-owner\\cape-signing-key.pem").exists()).unwrap_or(false),
         }
@@ -509,7 +562,7 @@ impl App {
         egui::Area::new(egui::Id::unique("more")).fixed_pos(pos2(self.more_anchor - 190.0, full.top() + 54.0)).show(ctx, |ui| {
             egui::Frame::new().fill(GLASS_HI).stroke(Stroke::new(1.0, Color32::from_white_alpha(22))).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(6)).show(ui, |ui| {
                 ui.set_width(190.0);
-                for p in Page::MORE.into_iter().filter(|p| !matches!(p, Page::Tune | Page::Rebounce) && (*p != Page::Admin || self.owner_pc)) {
+                for p in Page::MAIN[self.nav_n..].iter().copied().chain(Page::MORE).filter(|p| !matches!(p, Page::Tune | Page::Rebounce) && (*p != Page::Admin || self.owner_pc)) {
                     let (r, resp) = ui.allocate_exact_size(vec2(190.0, 34.0), Sense::click());
                     if resp.hovered() || self.page == p { ui.painter().rect_filled(r, CornerRadius::same(8), Color32::from_white_alpha(if self.page == p { 20 } else { 10 })); }
                     ui.painter().text(r.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, p.label(), FontId::proportional(14.0), if self.page == p { TEXT } else { MUTED });
@@ -596,12 +649,16 @@ struct AcctUi { list: Option<Vec<Value>>, for_id: String, arm: Option<(String, f
 fn read_ranked(p: &launch::Paths) -> Value {
     std::fs::read_to_string(p.data.join("ranked.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(|j| j["season"] == 2).unwrap_or(Value::Null)
 }
+/// Minutes in worlds and servers as the game itself counts them (Playtime.java): it also has sessions the launcher missed.
+fn game_minutes(p: &launch::Paths) -> f64 {
+    std::fs::read_to_string(p.data.join("playtime.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["minutes"].as_f64()).unwrap_or(0.0)
+}
 
 fn style(ctx: &egui::Context) {
     ctx.set_visuals(egui::Visuals::dark());
     ctx.all_styles_mut(|s| {
         let v = &mut s.visuals;
-        v.panel_fill = Color32::from_rgb(6, 7, 10);
+        v.panel_fill = BG;
         v.window_fill = Color32::from_rgb(16, 18, 22);
         v.extreme_bg_color = Color32::from_rgba_premultiplied(6, 7, 9, 220);
         v.override_text_color = Some(TEXT);
@@ -612,7 +669,7 @@ fn style(ctx: &egui::Context) {
             (&mut v.widgets.hovered, Color32::from_rgba_premultiplied(46, 50, 59, 240)), (&mut v.widgets.active, Color32::from_rgba_premultiplied(58, 63, 74, 245)), (&mut v.widgets.open, GLASS_HI)] {
             w.bg_fill = fill;
             w.weak_bg_fill = fill;
-            w.corner_radius = CornerRadius::same(10);
+            w.corner_radius = CornerRadius::same(RB.min(14));
             w.bg_stroke = Stroke::new(1.0, EDGE);
             w.fg_stroke.color = TEXT;
         }
@@ -634,10 +691,52 @@ fn style(ctx: &egui::Context) {
 
 
 
+/// Test hook: ORBIT_SHOT=<png> saves the window's own picture after ORBIT_SHOT_AT seconds (4) and quits, so test
+/// windows can stay off-screen (Windows never paints those for an outside screenshot tool).
+fn self_shot(ctx: &egui::Context) {
+    let Ok(out) = std::env::var("ORBIT_SHOT") else { return };
+    let at = std::env::var("ORBIT_SHOT_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0);
+    if ctx.input(|i| i.time) > at && ctx.data_mut(|d| !std::mem::replace(d.get_temp_mut_or_default::<bool>(egui::Id::unique("self-shot")), true)) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |c| {
+            let rgba: Vec<u8> = c.pixels().iter().flat_map(|p| p.to_array()).collect();
+            if let Err(e) = image::save_buffer(&out, &rgba, c.size()[0] as u32, c.size()[1] as u32, image::ColorType::Rgba8) { eprintln!("shot: {e}"); }
+            std::process::exit(0);
+        })));
+    }
+    ctx.request_repaint();
+}
+
+/// Test hook: ORBIT_DO="5 click 170 360|6 drag 1060 190 930 200|7 type hello" does that, seconds after the start
+/// (Windows delivers no made-up clicks to the off-screen window tests use).
+fn do_steps(raw: &mut egui::RawInput) {
+    if std::env::var_os("ORBIT_DO").is_none() { return; }
+    static PLAN: std::sync::OnceLock<Mutex<(Instant, VecDeque<(f32, egui::Event)>)>> = std::sync::OnceLock::new();
+    let mut plan = PLAN.get_or_init(|| {
+        let mut q = VecDeque::new();
+        for step in std::env::var("ORBIT_DO").unwrap_or_default().split('|') {
+            let mut w = step.trim().splitn(3, ' ');
+            let (Some(at), Some(what), Some(rest)) = (w.next().and_then(|t| t.parse::<f32>().ok()), w.next(), w.next()) else { continue };
+            if what == "type" { for (i, c) in rest.chars().enumerate() { q.push_back((at + i as f32 * 0.02, egui::Event::Text(c.to_string()))); } continue; }
+            let n: Vec<f32> = rest.split(' ').filter_map(|v| v.parse().ok()).collect();
+            let (a, b) = (pos2(n[0], n[1]), if n.len() > 3 { pos2(n[2], n[3]) } else { pos2(n[0], n[1]) });
+            let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            q.push_back((at, egui::Event::PointerMoved(a)));
+            q.push_back((at + 0.05, press(a, true)));
+            if a != b { for i in 1..=10 { q.push_back((at + 0.08 + i as f32 * 0.03, egui::Event::PointerMoved(a.lerp(b, i as f32 / 10.0)))); } }
+            q.push_back((at + if a != b { 0.45 } else { 0.12 }, press(b, false)));
+        }
+        Mutex::new((Instant::now(), q))
+    }).lock().unwrap();
+    let now = plan.0.elapsed().as_secs_f32();
+    while plan.1.front().is_some_and(|e| e.0 <= now) { raw.events.push(plan.1.pop_front().unwrap().1); }
+    if !plan.1.is_empty() { raw.focused = true; }
+}
+
 impl eframe::App for App {
     /// Smooth scrolling like the web Orbit: each mouse-wheel notch glides instead of jumping. Wheel deltas are
     /// held back and released with an exponential ease (~90% in 0.3 s). Trackpads and Ctrl+wheel (zoom) pass through.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        do_steps(raw);
         if !self.motion() { return; }
         let mut mods = egui::Modifiers::NONE;
         raw.events.retain(|e| match e {
@@ -661,6 +760,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self_shot(&ctx);
         // merge worker results
         {
             let mut sh = self.shared.lock().unwrap();
@@ -668,7 +768,7 @@ impl eframe::App for App {
             let done: Vec<_> = sh.finished.drain(..).collect();
             if !done.is_empty() {
                 match multi::record_file(&settings_file(&self.paths), &done) {
-                    Ok(disk) => for k in multi::RECORDED { self.settings[k] = disk[k].clone(); },
+                    Ok(disk) => { for k in multi::RECORDED { self.settings[k] = disk[k].clone(); } for g in &done { multi::drop_part(&self.paths.data, g.3); } }
                     Err(e) => push_log_locked(&mut sh, format!("[Orbit] could not save the session: {e}")),
                 }
             }
@@ -694,84 +794,17 @@ impl eframe::App for App {
             load_skin(self.shared.clone(), self.paths.data.clone(), self.account(), ctx.clone());
         }
         if self.mem_at.elapsed() > Duration::from_secs(2) { self.mem = sys::mem_mb(); self.mem_at = Instant::now(); }
-        if self.ranked_at.elapsed() > Duration::from_secs(10) { self.ranked = read_ranked(&self.paths); self.ranked_at = Instant::now(); }
+        if self.ranked_at.elapsed() > Duration::from_secs(10) { self.ranked = read_ranked(&self.paths); self.played = game_minutes(&self.paths); self.ranked_at = Instant::now(); }
         let t = ctx.input(|i| i.time) as f32;
         let full = ui.max_rect();
         let anim = self.motion();
 
         self.paint_background(ui, full, t);
 
-        // ---- nav bar
-        let nav = Rect::from_min_size(full.min, vec2(full.width(), 58.0));
-        let drag = ui.interact(nav, ui.scope_id().with("drag"), Sense::click_and_drag());
-        if drag.drag_started() { ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag); }
-        if drag.double_clicked() { let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false)); ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!m)); }
-        ui.scope_builder(egui::UiBuilder::new().max_rect(nav.shrink2(vec2(18.0, 0.0))).layout(Layout::left_to_right(Align::Center)), |ui| {
-            ui.add(egui::Image::from_bytes("bytes://logo.png", LOGO).fit_to_exact_size(vec2(26.0, 26.0)));
-            ui.label(RichText::new("O R B I T").font(display(14.0)).color(TEXT));
-            ui.add_space(26.0);
-            for page in Page::MAIN {
-                if nav_tab(ui, page.label(), self.page == page) { self.go(page, &ctx); }
-            }
-            let in_more = Page::MORE.contains(&self.page) && !matches!(self.page, Page::Tune | Page::Rebounce);
-            let more = nav_more(ui, in_more || self.more_menu);
-            if more { self.more_menu = !self.more_menu; self.account_menu = false; }
-            self.more_anchor = ui.min_rect().right();
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for close in [true, false] {
-                    let (b, resp) = ui.allocate_exact_size(vec2(34.0, 30.0), Sense::click());
-                    if resp.hovered() { ui.painter().rect_filled(b, CornerRadius::same(8), Color32::from_white_alpha(14)); }
-                    let (c, st) = (b.center(), Stroke::new(1.3, if resp.hovered() { TEXT } else { MUTED }));
-                    if close { ui.painter().line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], st); ui.painter().line_segment([c + vec2(5.0, -5.0), c + vec2(-5.0, 5.0)], st); }
-                    else { ui.painter().line_segment([c + vec2(-5.0, 0.0), c + vec2(5.0, 0.0)], st); }
-                    if resp.clicked() { ctx.send_viewport_cmd(if close { egui::ViewportCommand::Close } else { egui::ViewportCommand::Minimized(true) }); }
-                }
-                ui.add_space(8.0);
-                ui.add_space(4.0);
-                pages::party_dock(self, ui);
-            });
-        });
-        // ---- slim side rail: Tune, LiquidRebounce, and your profile (skin face) at the bottom
-        const RAIL: f32 = 58.0;
-        let side = Rect::from_min_max(pos2(full.left(), full.top() + 58.0), pos2(full.left() + RAIL, full.bottom()));
-        let mut go = None;
-        for (i, page) in [Page::Tune, Page::Rebounce].into_iter().enumerate() {
-            let r = Rect::from_center_size(pos2(side.center().x, side.top() + 34.0 + i as f32 * 52.0), vec2(42.0, 42.0));
-            let resp = ui.interact(r, ui.scope_id().with(("rail", i)), Sense::click()).on_hover_text(page.label());
-            let sel = self.page == page;
-            let h = ctx.animate_bool_with_time(resp.id, sel || resp.hovered(), 0.12);
-            ui.painter().rect_filled(r, CornerRadius::same(10), Color32::from_white_alpha((6.0 + h * if sel { 16.0 } else { 9.0 }) as u8));
-            let col = if sel { TEXT } else { MUTED };
-            let (c, st) = (r.center(), Stroke::new(1.6, col));
-            if page == Page::Tune {   // three sliders
-                for (k, x) in [(-6.0f32, 3.0f32), (0.0, -4.0), (6.0, 1.0)] {
-                    ui.painter().line_segment([c + vec2(-9.0, k), c + vec2(9.0, k)], st);
-                    ui.painter().circle_filled(c + vec2(x * 1.6, k), 2.6, col);
-                }
-            } else {   // a bolt: LiquidRebounce boosts the PC
-                let pts = [c + vec2(2.0, -10.0), c + vec2(-5.0, 1.0), c + vec2(0.5, 1.0), c + vec2(-2.0, 10.0), c + vec2(5.0, -1.5), c + vec2(-0.5, -1.5), c + vec2(2.0, -10.0)];
-                ui.painter().add(egui::Shape::line(pts.to_vec(), st));
-            }
-            if sel { ui.painter().rect_filled(Rect::from_min_size(pos2(side.left() + 2.0, r.center().y - 8.0), vec2(2.5, 16.0)), CornerRadius::same(2), TEXT); }
-            if resp.clicked() { go = Some(page); }
-        }
-        if let Some(p) = go { self.go(p, &ctx); }
-        {
-            let r = Rect::from_center_size(pos2(side.center().x, side.bottom() - 30.0), vec2(40.0, 40.0));
-            let name = self.account().and_then(|a| a["profile"]["name"].as_str().map(str::to_string)).unwrap_or_else(|| "Sign in".into());
-            let resp = ui.interact(r, ui.scope_id().with("rail-acct"), Sense::click()).on_hover_text(format!("{name}  ·  switch account"));
-            let h = ctx.animate_bool_with_time(resp.id, resp.hovered() || self.account_menu, 0.12);
-            ui.painter().rect_filled(r, CornerRadius::same(10), Color32::from_white_alpha((14.0 + h * 12.0) as u8));
-            if let Some((_, f, _, _)) = &self.skin_tex {
-                ui.painter().image(f.id(), r.shrink(7.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            }
-            if resp.clicked() { self.account_menu = !self.account_menu; self.more_menu = false; }
-        }
-        if self.winter { self.paint_lights(ui, full, t); }
+        let content = self.shell(ui, full);
+        if self.winter { self.paint_lights(ui, full, full.top() + 60.0, t); }
 
         // ---- page
-        let content = Rect::from_min_max(pos2(full.left() + 58.0 + 14.0, full.top() + 84.0), pos2(full.right() - 28.0, full.bottom() - 20.0));
         // page change: fade + rise in over ~0.3 s (web page-fx), skipped with Reduce motion
         let k = (self.page_at.elapsed().as_secs_f32() / 0.3).min(1.0);
         let e = if self.motion() { 1.0 - (1.0 - k).powi(3) } else { 1.0 };
@@ -823,6 +856,84 @@ impl eframe::App for App {
 
 
 impl App {
+    /// Today's frame: the top nav and the slim side rail. Returns where the page goes.
+    fn shell(&mut self, ui: &mut egui::Ui, full: Rect) -> Rect {
+        let ctx = ui.ctx().clone();
+        // ---- nav bar
+        let nav = Rect::from_min_size(full.min, vec2(full.width(), 58.0));
+        let drag = ui.interact(nav, ui.scope_id().with("drag"), Sense::click_and_drag());
+        if drag.drag_started() { ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag); }
+        if drag.double_clicked() { let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false)); ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!m)); }
+        ui.scope_builder(egui::UiBuilder::new().max_rect(nav.shrink2(vec2(18.0, 0.0))).layout(Layout::left_to_right(Align::Center)), |ui| {
+            ui.add(egui::Image::from_bytes("bytes://logo.png", LOGO).fit_to_exact_size(vec2(26.0, 26.0)));
+            ui.label(RichText::new("O R B I T").font(display(14.0)).color(TEXT));
+            ui.add_space(26.0);
+            // a narrow window: less padding first, then the last tabs move into More (148 = party button, minimise, close)
+            let w = |s: &str| ui.painter().layout_no_wrap(s.into(), FontId::proportional(14.0), TEXT).size().x;
+            let (tabs, more, gap) = (Page::MAIN.map(|p| w(p.label())), w("More") + 38.0, ui.spacing().item_spacing.x);
+            let fits = |n: usize, pad: f32| tabs[..n].iter().map(|t| t + pad + gap).sum::<f32>() + more <= ui.available_width() - 148.0;
+            let pad = [24.0, 20.0, 16.0].into_iter().find(|p| fits(tabs.len(), *p)).unwrap_or(20.0);
+            self.nav_n = (1..=tabs.len()).rev().find(|n| fits(*n, pad)).unwrap_or(1);
+            for page in Page::MAIN.into_iter().take(self.nav_n) {
+                if nav_tab(ui, page.label(), self.page == page, pad) { self.go(page, &ctx); }
+            }
+            let in_more = !Page::MAIN[..self.nav_n].contains(&self.page) && !matches!(self.page, Page::Tune | Page::Rebounce);
+            let more = nav_more(ui, in_more || self.more_menu);
+            if more { self.more_menu = !self.more_menu; self.account_menu = false; }
+            self.more_anchor = ui.min_rect().right();
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for close in [true, false] {
+                    let (b, resp) = ui.allocate_exact_size(vec2(34.0, 30.0), Sense::click());
+                    if resp.hovered() { ui.painter().rect_filled(b, CornerRadius::same(8), Color32::from_white_alpha(14)); }
+                    let (c, st) = (b.center(), Stroke::new(1.3, if resp.hovered() { TEXT } else { MUTED }));
+                    if close { ui.painter().line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], st); ui.painter().line_segment([c + vec2(5.0, -5.0), c + vec2(-5.0, 5.0)], st); }
+                    else { ui.painter().line_segment([c + vec2(-5.0, 0.0), c + vec2(5.0, 0.0)], st); }
+                    if resp.clicked() { ctx.send_viewport_cmd(if close { egui::ViewportCommand::Close } else { egui::ViewportCommand::Minimized(true) }); }
+                }
+                ui.add_space(8.0);
+                ui.add_space(4.0);
+                pages::party_dock(self, ui);
+            });
+        });
+        // ---- slim side rail: Tune, LiquidRebounce, and your profile (skin face) at the bottom
+        const RAIL: f32 = 58.0;
+        let side = Rect::from_min_max(pos2(full.left(), full.top() + 58.0), pos2(full.left() + RAIL, full.bottom()));
+        let mut go = None;
+        for (i, page) in [Page::Tune, Page::Rebounce].into_iter().enumerate() {
+            let r = Rect::from_center_size(pos2(side.center().x, side.top() + 34.0 + i as f32 * 52.0), vec2(42.0, 42.0));
+            let resp = ui.interact(r, ui.scope_id().with(("rail", i)), Sense::click()).on_hover_text(page.label());
+            let sel = self.page == page;
+            let h = ctx.animate_bool_with_time(resp.id, sel || resp.hovered(), 0.12);
+            ui.painter().rect_filled(r, CornerRadius::same(10), Color32::from_white_alpha((6.0 + h * if sel { 16.0 } else { 9.0 }) as u8));
+            let col = if sel { TEXT } else { MUTED };
+            let (c, st) = (r.center(), Stroke::new(1.6, col));
+            if page == Page::Tune {   // three sliders
+                for (k, x) in [(-6.0f32, 3.0f32), (0.0, -4.0), (6.0, 1.0)] {
+                    ui.painter().line_segment([c + vec2(-9.0, k), c + vec2(9.0, k)], st);
+                    ui.painter().circle_filled(c + vec2(x * 1.6, k), 2.6, col);
+                }
+            } else {   // a bolt: LiquidRebounce boosts the PC
+                let pts = [c + vec2(2.0, -10.0), c + vec2(-5.0, 1.0), c + vec2(0.5, 1.0), c + vec2(-2.0, 10.0), c + vec2(5.0, -1.5), c + vec2(-0.5, -1.5), c + vec2(2.0, -10.0)];
+                ui.painter().add(egui::Shape::line(pts.to_vec(), st));
+            }
+            if sel { ui.painter().rect_filled(Rect::from_min_size(pos2(side.left() + 2.0, r.center().y - 8.0), vec2(2.5, 16.0)), CornerRadius::same(2), ACCENT); }
+            if resp.clicked() { go = Some(page); }
+        }
+        if let Some(p) = go { self.go(p, &ctx); }
+        {
+            let r = Rect::from_center_size(pos2(side.center().x, side.bottom() - 30.0), vec2(40.0, 40.0));
+            let name = self.account().and_then(|a| a["profile"]["name"].as_str().map(str::to_string)).unwrap_or_else(|| "Sign in".into());
+            let resp = ui.interact(r, ui.scope_id().with("rail-acct"), Sense::click()).on_hover_text(format!("{name}  ·  switch account"));
+            let h = ctx.animate_bool_with_time(resp.id, resp.hovered() || self.account_menu, 0.12);
+            ui.painter().rect_filled(r, CornerRadius::same(10), Color32::from_white_alpha((14.0 + h * 12.0) as u8));
+            if let Some((_, f, _, _)) = &self.skin_tex {
+                ui.painter().image(f.id(), r.shrink(7.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            if resp.clicked() { self.account_menu = !self.account_menu; self.more_menu = false; }
+        }
+        Rect::from_min_max(pos2(full.left() + 58.0 + 14.0, full.top() + 84.0), pos2(full.right() - 28.0, full.bottom() - 20.0))
+    }
     /// The backdrop's panorama faces: textures, plus 96 px copies for pano_at.
     fn set_panos(&mut self, ctx: &egui::Context, imgs: Vec<egui::ColorImage>, name: &str) {
         self.pano_px = imgs.iter().map(|im| {
@@ -858,44 +969,50 @@ impl App {
 
     fn paint_background(&self, ui: &egui::Ui, full: Rect, t: f32) {
         let p = ui.painter();
-        p.rect_filled(full, CornerRadius::ZERO, Color32::from_rgb(6, 7, 10));
-        if !self.panos.is_empty() {
-            // the four side faces of the panorama, stitched and slowly panned, like the title screen
-            let side = full.height().max(full.width() / 2.0);
-            let speed = if self.motion() && matches!(self.page, Page::Play | Page::Games) { 6.0 } else { 0.0 };
-            let span = side * self.panos.len() as f32;
-            let off = (t * speed) % span;
-            let tint = Color32::from_gray(if matches!(self.page, Page::Play | Page::Games) { 150 } else { 70 });
-            let mut x = full.left() - off;
-            let mut i = 0usize;
-            while x < full.right() {
-                if x + side > full.left() {
-                    let tex = &self.panos[i % self.panos.len()];
-                    p.image(tex.id(), Rect::from_min_size(pos2(x, full.center().y - side / 2.0), vec2(side, side)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
-                }
-                x += side;
-                i += 1;
-            }
+        p.rect_filled(full, CornerRadius::ZERO, BG);
+        self.paint_world(p, full, t, match self.page { Page::Play => 180, Page::Games => 95, _ => 70 });
+        if self.page == Page::Play { // blue night, deep behind the words
+            const NIGHT: Color32 = Color32::from_rgb(8, 12, 28);
+            grad(p, Rect::from_min_size(full.min, vec2(full.width() * 0.62, full.height())), NIGHT.gamma_multiply(0.86), Color32::TRANSPARENT, false);
+            grad(p, Rect::from_min_max(pos2(full.left(), full.bottom() - 260.0), full.max), Color32::TRANSPARENT, NIGHT.gamma_multiply(0.80), true);
         }
         grad(p, Rect::from_min_size(full.min, vec2(full.width(), 140.0)), Color32::from_black_alpha(200), Color32::TRANSPARENT, true);
         grad(p, Rect::from_min_max(pos2(full.left(), full.bottom() - 200.0), full.max), Color32::TRANSPARENT, Color32::from_black_alpha(190), true);
         if self.page != Page::Play { page_glow(p, full, scroll_frac(ui.ctx())); } // web page-fx .page-glow
-        if self.winter && self.motion() {
-            for i in 0..80u32 {
-                let speed = 18.0 + hash(i) * 26.0;
-                let h = full.height() + 20.0;
-                let y = full.top() - 10.0 + (hash(i + 500) * h + t * speed) % h;
-                let x = full.left() + hash(i + 900) * full.width() + (t * 0.6 + i as f32).sin() * 14.0;
-                let r = 1.0 + hash(i + 1300) * 1.8;
-                p.circle_filled(pos2(x, y), r, Color32::from_white_alpha((120.0 + hash(i + 77) * 110.0) as u8));
+        self.paint_snow(p, full, t);
+    }
+    /// The four side faces of the panorama, stitched and slowly panned over `full`, like the title screen.
+    fn paint_world(&self, p: &egui::Painter, full: Rect, t: f32, tint: u8) {
+        if self.panos.is_empty() { return; }
+        let side = full.height().max(full.width() / 2.0);
+        let speed = if self.motion() && matches!(self.page, Page::Play | Page::Games) { 6.0 } else { 0.0 };
+        let span = side * self.panos.len() as f32;
+        let mut x = full.left() - (t * speed) % span;
+        let mut i = 0usize;
+        while x < full.right() {
+            if x + side > full.left() {
+                let tex = &self.panos[i % self.panos.len()];
+                p.image(tex.id(), Rect::from_min_size(pos2(x, full.center().y - side / 2.0), vec2(side, side)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_gray(tint));
             }
+            x += side;
+            i += 1;
+        }
+    }
+    fn paint_snow(&self, p: &egui::Painter, full: Rect, t: f32) {
+        if !self.winter || !self.motion() { return; }
+        for i in 0..80u32 {
+            let speed = 18.0 + hash(i) * 26.0;
+            let h = full.height() + 20.0;
+            let y = full.top() - 10.0 + (hash(i + 500) * h + t * speed) % h;
+            let x = full.left() + hash(i + 900) * full.width() + (t * 0.6 + i as f32).sin() * 14.0;
+            let r = 1.0 + hash(i + 1300) * 1.8;
+            p.circle_filled(pos2(x, y), r, Color32::from_white_alpha((120.0 + hash(i + 77) * 110.0) as u8));
         }
     }
 
     /// The string of Christmas lights under the nav (gold, green, blue, white, pink; no red).
-    fn paint_lights(&self, ui: &egui::Ui, full: Rect, t: f32) {
+    fn paint_lights(&self, ui: &egui::Ui, full: Rect, y0: f32, t: f32) {
         let p = ui.painter();
-        let y0 = full.top() + 60.0;
         let hooks = ((full.width() / 120.0) as i32).max(4);
         let seg = full.width() / hooks as f32;
         let wire = |x: f32| { let u = ((x - full.left()) % seg) / seg; y0 + 8.0 * 4.0 * u * (1.0 - u) };
@@ -1054,6 +1171,7 @@ fn main() -> eframe::Result {
     }
     // `orbit.exe --clip-test [secs]`: the clip engine alone, no window: waits for Minecraft, buffers, clips once, prints.
     // `orbit.exe --update-check`: one update check, printed (tests the feed, the exe and the agent update).
+    if argv.get(1).is_some_and(|a| a == "--version") { println!("{}", update::VERSION); return Ok(()); }
     if argv.get(1).is_some_and(|a| a == "--update-check") {
         println!("{:?}", update::check(&launch::Paths::new().data, true));
         return Ok(());
@@ -1088,8 +1206,9 @@ fn main() -> eframe::Result {
     let icon = eframe::icon_data::from_png_bytes(LOGO).ok();
     let mut vp = egui::ViewportBuilder::default().with_title("Orbit").with_inner_size([1200.0, 740.0]).with_min_inner_size([1000.0, 640.0]).with_decorations(false);
     if let Some(i) = icon { vp = vp.with_icon(Arc::new(i)); }
+    if let Some((w, h)) = std::env::var("ORBIT_SIZE").ok().and_then(|s| { let (w, h) = s.split_once('x')?; Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)) }) { vp = vp.with_inner_size([w, h]); } // test hook: 1000x640
     if std::env::var("ORBIT_NO_FOCUS").is_ok() { vp = vp.with_active(false).with_position([-4000.0, -4000.0]).with_taskbar(false); } // test runs: off-screen, no focus, no taskbar (he may be gaming)
-    let r = eframe::run_native("Orbit", eframe::NativeOptions { viewport: vp, centered: true, ..Default::default() }, Box::new(|cc| Ok(Box::new(App::new(cc)))));
+    let r = eframe::run_native("Orbit", eframe::NativeOptions { viewport: vp, centered: std::env::var("ORBIT_NO_FOCUS").is_err() /* centring would pull a test window back onto the screen */, ..Default::default() }, Box::new(|cc| Ok(Box::new(App::new(cc)))));
     // The window is closed. A game still running keeps this process alive, windowless, until it exits, so its
     // playtime, history and media loop are still recorded; settings the closed UI could not apply are saved here.
     let games: Vec<_> = GAME.lock().unwrap().drain(..).collect();
@@ -1098,7 +1217,7 @@ fn main() -> eframe::Result {
     for (h, sh, paths) in games { let _ = h.join(); keep = Some((sh, paths)); }
     if let Some((sh, paths)) = keep {
         let (patches, done): (Vec<_>, Vec<_>) = { let mut s = sh.lock().unwrap(); (s.settings_patch.drain(..).collect(), s.finished.drain(..).collect()) };
-        if !done.is_empty() { let _ = multi::record_file(&settings_file(&paths), &done); }
+        if !done.is_empty() && multi::record_file(&settings_file(&paths), &done).is_ok() { for g in &done { multi::drop_part(&paths.data, g.3); } }
         if !patches.is_empty() { let _ = multi::patch_file(&settings_file(&paths), &patches); }
     }
     update::apply();
@@ -1137,5 +1256,29 @@ mod tests {
         assert_eq!(crate::kit::day_key(z), "2026-12-11");
         assert_eq!(crate::kit::day_key(z - 11), "2026-11-30");
         assert_eq!((z + 3).rem_euclid(7), 4); // Friday (0 = Monday)
+    }
+}
+
+#[cfg(test)]
+mod launch_time {
+    use super::*;
+    /// How long the steps between Play and Java take on this PC. Reads only: nothing is renamed or written.
+    /// cargo test --release launch_time -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn steps_before_java() {
+        let (p, s) = (launch::Paths::new(), load_settings(&launch::Paths::new()));
+        let mc = s["gameVersion"].as_str().unwrap_or("1.21.11").to_string();
+        let none = Default::default();
+        let time = |name: &str, f: &mut dyn FnMut()| { let t = Instant::now(); f(); println!("{name:<44} {:>6} ms", t.elapsed().as_millis()); };
+        time("before: tasklist.exe", &mut || { tasklist_has(&["/FI", "IMAGENAME eq Lunar Client.exe"], "Lunar Client.exe"); });
+        time("now:    process list from Windows", &mut || { pages::processes(); });
+        time("before: ask Fabric for its newest loader", &mut || { install::latest_loader(&mc); });
+        time("now:    is everything installed", &mut || assert_eq!(install::ensure(&p, &mc, "", &|_| {}), Ok(false)));
+        for n in ["mods, first look", "mods, again"] { time(n, &mut || { mods::apply_renderer(&p.mods(), &p.instance, "opengl", s["overrides"].as_object().unwrap_or(&none), false); }); }
+        time("before: read every mod's info 4 times", &mut || for _ in 0..4 { for e in std::fs::read_dir(p.mods()).unwrap().flatten() { mods::read_entry(&e.path(), "fabric.mod.json"); } });
+        time("now:    the same from memory", &mut || for _ in 0..4 { for e in std::fs::read_dir(p.mods()).unwrap().flatten() { modcheck::info(&e.path()); } });
+        time("the game's files in memory, 1st", &mut || launch::prefetch(&p, &s));
+        time("the game's files in memory, 2nd", &mut || launch::prefetch(&p, &s));
     }
 }

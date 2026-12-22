@@ -312,12 +312,12 @@ struct Run {
     win: GameWin, last_seg: Instant, err: Arc<Mutex<String>>, audio_noted: bool,
 }
 
-struct Pending { secs: f64, tag: String, reply: Option<std::net::SocketAddr>, ready_at: Instant, after_run: usize, after_n: usize, deadline: Instant }
+struct Pending { secs: f64, tag: String, reply: Option<std::net::SocketAddr>, ready_at: Instant, after_run: usize, after_n: u64, deadline: Instant }
 
 struct Recorder {
     st: Arc<Mutex<Status>>, cfg: Value, run: Option<Run>, runs: Vec<(PathBuf, Vec<&'static str>, bool)>,
-    segs: Vec<Seg>, locked: Arc<Mutex<HashMap<PathBuf, usize>>>, pending: Vec<Pending>,
-    fails: u32, retry_at: Instant, encoder_i: usize,
+    segs: Vec<Seg>, seen: u64, locked: Arc<Mutex<HashMap<PathBuf, usize>>>, pending: Vec<Pending>, // seen: segments ever finished (segs is pruned)
+    fails: u32, retry_at: Instant, encoder_i: usize, idle: Option<Instant>, wrote: Option<(Instant, String)>,
 }
 
 const ENCODERS: [&str; 4] = ["hevc_amf", "hevc_nvenc", "hevc_qsv", "libx264"];
@@ -326,8 +326,8 @@ impl Recorder {
     fn new(st: Arc<Mutex<Status>>) -> Self {
         // Old buffers from an earlier Orbit session: gone (they'd be clips of a game you already closed).
         let _ = std::fs::remove_dir_all(root().join("buf"));
-        Recorder { st, cfg: load_cfg(), run: None, runs: Vec::new(), segs: Vec::new(), locked: Arc::default(), pending: Vec::new(),
-            fails: 0, retry_at: Instant::now(), encoder_i: 0 }
+        Recorder { st, cfg: load_cfg(), run: None, runs: Vec::new(), segs: Vec::new(), seen: 0, locked: Arc::default(), pending: Vec::new(),
+            fails: 0, retry_at: Instant::now(), encoder_i: 0, idle: None, wrote: None }
     }
     fn set(&self, state: &str, detail: impl Into<String>) {
         let mut s = self.st.lock().unwrap();
@@ -371,25 +371,36 @@ impl Recorder {
                 if !why.is_empty() {
                     eprintln!("[Orbit] clips: run ended: {why}");
                     if !had { self.fails += 1; if self.fails % 2 == 0 { self.encoder_i = (self.encoder_i + 1) % ENCODERS.len(); } }
-                    self.retry_at = Instant::now() + Duration::from_secs(if had { 1 } else { 3 });
+                    self.retry_at = Instant::now() + Duration::from_secs(if self.fails >= 8 { 60 } else if had { 1 } else { 3 }); // keeps failing: once a minute
                     if self.fails >= 8 { self.set("error", format!("Can't record: {why}")); }
                 }
             }
         }
         if self.run.is_none() {
             match game {
-                Some(g) if g.w >= 200 && g.h >= 150 && Instant::now() >= self.retry_at && self.fails < 8 => {
-                    if let Err(e) = self.start(g) { self.fails += 1; self.retry_at = Instant::now() + Duration::from_secs(5); self.set("error", e); }
+                Some(g) if g.w >= 200 && g.h >= 150 && Instant::now() >= self.retry_at => {
+                    if let Err(e) = self.start(g) { self.fails += 1; self.retry_at = Instant::now() + Duration::from_secs(if self.fails >= 8 { 60 } else { 5 }); self.set("error", e); }
                 }
-                None => self.set(if enabled { "waiting" } else { "off" }, ""),
+                Some(g) if g.w < 200 || g.h < 150 => self.set("waiting", "Paused: Minecraft is minimised"),
+                None => { self.fails = 0; self.set(if enabled { "waiting" } else { "off" }, ""); } // the next game starts fresh
                 _ => {}
             }
         }
         self.poll();
         self.prune();
         self.serve_pending();
+        // No game for 5 minutes: its buffer (hundreds of MB) goes. Until then the last moments can still be clipped.
+        if game.is_some() || self.run.is_some() { self.idle = None; }
+        else if self.idle.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(300) && !self.runs.is_empty() && self.pending.is_empty() && self.st.lock().unwrap().saving == 0 {
+            self.segs.clear();
+            self.runs.clear();
+            let _ = std::fs::remove_dir_all(root().join("buf"));
+        }
         if let Some(f) = FETCH.lock().unwrap().clone() { let mut s = self.st.lock().unwrap(); if self.run.is_none() { s.state = if f.starts_with("Downloading") { "starting" } else { "error" }.into(); s.detail = f; } }
-        write_status(&self.st.lock().unwrap());
+        // on every change, else once a second (readers take a file older than 5 s for a dead recorder)
+        let s = self.st.lock().unwrap().clone();
+        let key = format!("{}|{}|{}|{}|{:?}", s.state, s.detail, s.saving, s.version, s.last);
+        if self.wrote.as_ref().is_none_or(|(t, k)| *k != key || t.elapsed() >= Duration::from_secs(1)) { write_status(&s); self.wrote = Some((Instant::now(), key)); }
     }
 
     fn ffmpeg_error(&mut self) -> String {
@@ -499,6 +510,7 @@ impl Recorder {
             if p.len() < 3 || !p[0].ends_with(".ts") { continue; }
             let dur = p[2].parse::<f64>().unwrap_or(0.0) - p[1].parse::<f64>().unwrap_or(0.0);
             self.segs.push(Seg { path: r.dir.join(p[0]), dur: dur.clamp(0.0, 5.0), run: run_i });
+            self.seen += 1;
         }
         r.list_off += end as u64 + 1;
         r.last_seg = Instant::now();
@@ -531,7 +543,7 @@ impl Recorder {
     fn queue(&mut self, secs: f64, post: f64, tag: String, reply: Option<std::net::SocketAddr>) {
         let now = Instant::now();
         self.pending.push(Pending { secs: secs + post, tag, reply, ready_at: now + Duration::from_secs_f64(post),
-            after_run: self.runs.len(), after_n: self.segs.len(), deadline: now + Duration::from_secs_f64(post + 3.0) });
+            after_run: self.runs.len(), after_n: self.seen, deadline: now + Duration::from_secs_f64(post + 3.0) });
     }
 
     /// A clip waits for its post-roll, then for the segment that was being written at the press to be finished
@@ -542,7 +554,7 @@ impl Recorder {
         let mut i = 0;
         while i < self.pending.len() {
             let p = &self.pending[i];
-            let newer = self.segs.len() > p.after_n || self.runs.len() > p.after_run;
+            let newer = self.seen > p.after_n || self.runs.len() > p.after_run;
             if now < p.ready_at || (recording && !newer && now < p.deadline) { i += 1; continue; }
             let p = self.pending.remove(i);
             self.save(p);
@@ -592,6 +604,10 @@ impl Recorder {
     }
 }
 
+/// A save's working folder: gone however the save ends.
+struct Scratch(PathBuf);
+impl Drop for Scratch { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+
 struct SaveJob { segs: Vec<Seg>, tracks: Vec<&'static str>, hevc: bool, tag: String, cfg: Value, runs: Vec<PathBuf> }
 
 pub fn sanitize(s: &str) -> String {
@@ -637,6 +653,7 @@ impl SaveJob {
         let tmp = dir.join(format!(".{n}.saving.mp4"));
         let scratch = root().join("buf").join(format!("save-{n}"));
         let _ = std::fs::create_dir_all(&scratch);
+        let _gone = Scratch(scratch.clone());
 
         // One input: byte-joined segments of each run (their timestamps continue), joined across runs by the concat demuxer.
         let mut groups: Vec<(usize, Vec<&Seg>)> = Vec::new();
@@ -711,7 +728,6 @@ impl SaveJob {
             let d: f64 = self.segs.iter().map(|s| s.dur).sum();
             (raw, d)
         };
-        let _ = std::fs::remove_dir_all(&scratch);
         let s = file.to_string_lossy().to_string();
         let id = library::id_for(&s);
         let th = thumb(&file, &id, dur);

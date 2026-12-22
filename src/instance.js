@@ -19,6 +19,7 @@ const COPIED_FILES = ['options.txt', 'servers.dat'];
 // the moment its pause menu opens (two hs_err logs, 2026-11-20/21).
 const OFF_IN_VULKAN = new Set(['sodium', 'sodium-extra', 'moreculling', 'immediatelyfast', 'iris', 'reeses-sodium-options',
   'exordium', 'nvidium', 'betterblockentities', 'distanthorizons', 'voxy', 'essential-container', 'essential']);
+const OK_IN_VULKAN = new Set(['entityculling', 'walksylib']);   // their only OpenGL calls are ones VulkanMod answers itself (a settings screen)
 const offInVulkan = id => OFF_IN_VULKAN.has(id) || /^xaero/.test(id);
 const OFF_IN_OPENGL = new Set(['vulkanmod']);
 
@@ -148,10 +149,10 @@ function applyRenderer(renderer, overrides = {}) {
     const info = readModInfo(path.join(MODS, f)) || { id: f, name: f, version: '', description: '', iconPath: null, breaks: {} };
     if (REMOVED.has(info.id)) { try { fs.rmSync(path.join(MODS, f), { force: true }); } catch {} continue; }   // removed from Orbit for everyone
     // Vulkan: the known list, plus any mod that declares it breaks VulkanMod or calls OpenGL itself (scanned once, cached)
-    const vkClash = renderer === 'vulkan' && info.id !== 'vulkanmod' && ('vulkanmod' in (info.breaks || {}) || 'vulkanmod' in (info.conflicts || {}) || usesOpenGL(path.join(MODS, f)));
+    const vkClash = renderer === 'vulkan' && info.id !== 'vulkanmod' && ('vulkanmod' in (info.breaks || {}) || 'vulkanmod' in (info.conflicts || {}) || !OK_IN_VULKAN.has(info.id) && usesOpenGL(path.join(MODS, f)));
     const blocked = (renderer === 'vulkan' ? offInVulkan(info.id) || vkClash : OFF_IN_OPENGL.has(info.id)) || (info.id === 'iris' && !shadersOn);
     const key = `${renderer}:${info.id}`;
-    list.push({ ...info, file: f, enabled: key in overrides ? !!overrides[key] : !blocked && !DEFAULT_OFF.has(info.id), blocked, tag: DEFAULT_OFF.get(info.id) || undefined, clash: vkClash && !offInVulkan(info.id) ? 'Uses OpenGL directly: off in Vulkan' : undefined });
+    list.push({ ...info, file: f, enabled: key in overrides ? !!overrides[key] : !blocked && !DEFAULT_OFF.has(info.id) && !(renderer === 'vulkan' && info.id !== 'vulkanmod' && overrides['opengl:' + info.id] === false), blocked, tag: DEFAULT_OFF.get(info.id) || undefined, clash: vkClash && !offInVulkan(info.id) ? 'Uses OpenGL directly: off in Vulkan' : undefined });
   }
   {   // auto libraries: on only while something enabled needs them (fixpoint: OneConfig itself needs PolyCompose)
     const libs = list.filter(m => AUTO_LIBS.has(m.id) && !m.blocked && !(`${renderer}:${m.id}` in overrides));

@@ -54,8 +54,22 @@ public final class Perf {
         menuCap = Hud.b("perf", "menuCap", false); bgCap = Hud.b("perf", "bgCap", false); precise = Hud.b("perf", "precise", false);
         menuFps = (int) Hud.f("perf", "menuFps", 60); bgFps = (int) Hud.f("perf", "bgFps", 30);
     }
+    /** The cap this frame waits for when it is below the player's own FPS limit (menus, AFK, tabbed out), else 0. The
+     *  meter leaves frames at that pace out: they are not slow, the game is waiting on purpose. */
+    static volatile int idleCap;
+    private static int ownMax; private static long ownAt;
     /** The frame cap Minecraft will use this frame (vanilla's, or lower). */
     public static int fps(int vanilla) {
+        int r = cap(vanilla);
+        long now = System.nanoTime();
+        if (Hud.ready() && (ownMax == 0 || now - ownAt > 1_000_000_000L)) {
+            ownAt = now;
+            try { ownMax = ((Number) get(option("method_42524"))).intValue(); } catch (Throwable t) { ownMax = -1; }
+        }
+        idleCap = r < ownMax ? r : 0;
+        return r;
+    }
+    private static int cap(int vanilla) {
         if (broken || !Hud.ready()) return vanilla;
         try {
             settings();

@@ -28,6 +28,9 @@ impl Answers {
 
 pub struct Plan { pub options: Map<String, Value>, pub sodium: Value, pub vulkan: Value, pub gnetum: Value, pub ram_mb: i64, pub disable_mods: Vec<String>, pub changes: Vec<String> }
 
+/// Mods that only change how things look, and cost a weak PC a lot.
+pub const HEAVY: [&str; 10] = ["entity_texture_features", "entity_model_features", "continuity", "lambdynlights", "skinlayers3d", "waveycapes", "animatica", "particlerain", "visuality", "falling_leaves"];
+
 pub fn plan(a: &Answers, total_ram_mb: i64, refresh_hz: i64) -> Plan {
     let rd = a.render.clamp(2, 32);
     let sd = a.sim.clamp(5, 32);
@@ -66,7 +69,6 @@ pub fn plan(a: &Answers, total_ram_mb: i64, refresh_hz: i64) -> Plan {
     ram = ram.min((total - 7168).max(2560));
 
     let low = a.low_end;
-    const HEAVY: [&str; 10] = ["entity_texture_features", "entity_model_features", "continuity", "lambdynlights", "skinlayers3d", "waveycapes", "animatica", "particlerain", "visuality", "falling_leaves"];
     let mut disable_mods: Vec<String> = vec![];
     if a.trim_mods || low { disable_mods.push("sound_physics_remastered".into()); }
     if low { disable_mods.extend(HEAVY.iter().map(|s| s.to_string())); }

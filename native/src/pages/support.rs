@@ -29,7 +29,8 @@ fn hero_card_body(ui: &mut egui::Ui, kicker: &str, title: &str, sub: &str) {
     grad(ui.painter(), Rect::from_min_max(r.min + vec2(1.0, 1.0), pos2(r.right() - 1.0, r.top() + 40.0)), Color32::from_white_alpha(10), Color32::TRANSPARENT, true);
 }
 
-pub(crate) fn column(content: Rect) -> Rect { Rect::from_min_size(pos2(content.left() + 38.0, content.top()), vec2(848f32.min(content.width() - 38.0), content.height())) }
+pub(crate) fn column(content: Rect) -> Rect {
+    Rect::from_min_size(pos2(content.left() + 38.0, content.top()), vec2(848f32.min(content.width() - 38.0), content.height())) }
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui, content: Rect, t: f32) {
     let mut st = std::mem::take(app.state::<Sup>());
@@ -59,41 +60,46 @@ fn page(app: &mut App, st: &mut Sup, ui: &mut egui::Ui) {
     if owner { hero_card(ui, "Owner inbox", &format!("{} message{} from players", list.len(), if list.len() == 1 { "" } else { "s" }), "Questions, ideas and bug reports sent to you from Orbit. Reply under any of them: it goes back to that player only."); }
     else { hero_card(ui, "Support", "Ask anything, suggest anything", "Questions, ideas for Orbit, or something broken: it goes straight to the Orbit owner, encrypted so only they can read it. Replies show up here."); }
     ui.add_space(14.0);
-    if !owner {
-        reveal(ui, "sup-form", |ui| glass(ui, false, |ui| {
-            ui.horizontal(|ui| { let mut k = st.kind; if segmented(ui, &["Question", "Suggestion", "Bug"], &mut k) { st.kind = k; } });
-            ui.add_space(4.0);
-            egui::Frame::new().fill(Color32::from_rgba_premultiplied(4, 5, 7, 200)).stroke(Stroke::new(1.0, Color32::from_white_alpha(22))).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(12)).show(ui, |ui| {
-                ui.add(egui::TextEdit::multiline(&mut st.text).hint_text(RichText::new("Write it here...").color(DIM)).frame(egui::Frame::NONE).desired_rows(5).desired_width(f32::INFINITY).char_limit(1500));
+    if !owner { form(app, st, ui, busy); ui.add_space(14.0); }
+    messages(app, st, ui, &list, owner, busy);
+}
+
+fn form(app: &mut App, st: &mut Sup, ui: &mut egui::Ui, busy: bool) {
+    reveal(ui, "sup-form", |ui| glass(ui, false, |ui| {
+        ui.horizontal(|ui| { let mut k = st.kind; if segmented(ui, &["Question", "Suggestion", "Bug"], &mut k) { st.kind = k; } });
+        ui.add_space(4.0);
+        egui::Frame::new().fill(FIELD).stroke(Stroke::new(1.0, Color32::from_white_alpha(22))).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(12)).show(ui, |ui| {
+            ui.add(egui::TextEdit::multiline(&mut st.text).hint_text(RichText::new("Write it here...").color(DIM)).frame(egui::Frame::NONE).desired_rows(5).desired_width(f32::INFINITY).char_limit(1500));
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{} / 1500", st.text.chars().count())).size(12.0).color(DIM));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.add_enabled_ui(!busy, |ui| candy_button(ui, "Send", vec2(90.0, 36.0))).inner.clicked() {
+                    let acc = app.account();
+                    let name = acc.as_ref().and_then(|a| a["profile"]["name"].as_str().map(str::to_string)).unwrap_or_else(|| app.settings["offlineName"].as_str().filter(|s| !s.is_empty()).unwrap_or("Player").to_string());
+                    let uuid = acc.as_ref().and_then(|a| a["profile"]["id"].as_str().map(str::to_string)).unwrap_or_default();
+                    let (d, kind, text, sh, b, c) = (app.paths.data.clone(), ["question", "idea", "bug"][st.kind].to_string(), st.text.clone(), app.shared.clone(), st.busy.clone(), ui.ctx().clone());
+                    *b.lock().unwrap() = true;
+                    st.text.clear();
+                    std::thread::spawn(move || {
+                        let r = chat::send(&d, &kind, &text, &name, &uuid);
+                        *b.lock().unwrap() = false;
+                        sh.lock().unwrap().toast = Some((r.err().unwrap_or_else(|| "Sent to the Orbit owner".into()), std::time::Instant::now()));
+                        c.request_repaint();
+                    });
+                    st.loaded_at = -10.0;
+                }
+                if busy { ui.spinner(); }
             });
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{} / 1500", st.text.chars().count())).size(12.0).color(DIM));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add_enabled_ui(!busy, |ui| candy_button(ui, "Send", vec2(90.0, 36.0))).inner.clicked() {
-                        let acc = app.account();
-                        let name = acc.as_ref().and_then(|a| a["profile"]["name"].as_str().map(str::to_string)).unwrap_or_else(|| app.settings["offlineName"].as_str().filter(|s| !s.is_empty()).unwrap_or("Player").to_string());
-                        let uuid = acc.as_ref().and_then(|a| a["profile"]["id"].as_str().map(str::to_string)).unwrap_or_default();
-                        let (d, kind, text, sh, b, c) = (app.paths.data.clone(), ["question", "idea", "bug"][st.kind].to_string(), st.text.clone(), app.shared.clone(), st.busy.clone(), ui.ctx().clone());
-                        *b.lock().unwrap() = true;
-                        st.text.clear();
-                        std::thread::spawn(move || {
-                            let r = chat::send(&d, &kind, &text, &name, &uuid);
-                            *b.lock().unwrap() = false;
-                            sh.lock().unwrap().toast = Some((r.err().unwrap_or_else(|| "Sent to the Orbit owner".into()), std::time::Instant::now()));
-                            c.request_repaint();
-                        });
-                        st.loaded_at = -10.0;
-                    }
-                    if busy { ui.spinner(); }
-                });
-            });
-        }));
-        ui.add_space(14.0);
-    }
+        });
+    }));
+}
+
+fn messages(app: &mut App, st: &mut Sup, ui: &mut egui::Ui, list: &[Value], owner: bool, busy: bool) {
     ui.label(RichText::new(if owner { "Inbox" } else { "Your messages" }).font(display(16.0)).color(TEXT));
     ui.add_space(4.0);
     if list.is_empty() { ui.label(RichText::new(if owner { "Nothing yet. Messages from players land here." } else { "Nothing sent yet." }).color(MUTED)); }
-    for t in &list {
+    for t in list {
         let id = t["id"].as_str().unwrap_or("").to_string();
         reveal(ui, ("sup-msg", id.clone()), |ui| glass(ui, false, |ui| {
             ui.horizontal(|ui| {

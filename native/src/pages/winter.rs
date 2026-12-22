@@ -32,20 +32,11 @@ struct WinterState {
     scroll_init: bool,
 }
 
-/// Orbit's assets folder (capes, packs): next to the exe, the installed Electron Orbit, or the source tree.
-pub(crate) fn assets_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    let home = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default());
-    let local = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default());
-    [exe.join("assets"), local.join("Programs\\Orbit\\resources\\app\\assets"), home.join("Downloads\\orbit\\assets")].into_iter().find(|p| p.join("capes").is_dir())
-}
-
 /// The front of a cape texture (x 1..11, y 1..17 of a 64x32 layout), at whatever resolution the file has.
-fn cape_front(path: &std::path::Path) -> Option<egui::ColorImage> {
-    let img = image::open(path).ok()?.to_rgba8();
-    let (u, v) = (img.width() as f32 / 64.0, img.height() as f32 / 32.0);
-    let crop = image::imageops::crop_imm(&img, u.round() as u32, v.round() as u32, (10.0 * u).round() as u32, (16.0 * v).round() as u32).to_image();
-    let crop = if crop.width() > 200 { image::imageops::resize(&crop, 160, 256, image::imageops::FilterType::Triangle) } else { crop };
+fn cape_front(id: &str) -> Option<egui::ColorImage> {
+    let img = super::skins::capes::open(&format!("{id}.jpg"))?;
+    let k = img.width() / 64;
+    let crop = image::imageops::crop_imm(&img, k, k, 10 * k, 16 * k).to_image();
     Some(egui::ColorImage::from_rgba_unmultiplied([crop.width() as usize, crop.height() as usize], crop.as_raw()))
 }
 
@@ -78,9 +69,8 @@ fn page(app: &mut App, st: &mut WinterState, ui: &mut egui::Ui, content: Rect, t
         st.loaded = true;
         let (out, ctx2) = (st.decoded.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let Some(dir) = assets_dir() else { return };
             for (id, ..) in cal::CAL {
-                if let Some(img) = cape_front(&dir.join("capes").join(format!("{id}.png"))) { out.lock().unwrap().insert(id.to_string(), vec![img]); ctx2.request_repaint(); }
+                if let Some(img) = cape_front(id) { out.lock().unwrap().insert(id.to_string(), vec![img]); ctx2.request_repaint(); }
             }
         });
     }
@@ -121,7 +111,7 @@ fn page(app: &mut App, st: &mut WinterState, ui: &mut egui::Ui, content: Rect, t
 pub(crate) fn section_head(ui: &mut egui::Ui, title: &str, note: &str) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).font(display(16.0)).color(TEXT));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(note).size(12.0).color(Color32::from_rgb(122, 128, 144))));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(note).size(12.0).color(FAINT)));
     });
 }
 
@@ -138,12 +128,12 @@ fn hero(app: &App, ui: &mut egui::Ui, s: &cal::Winter) {
     let x = r.left() + 25.0;
     p.text(pos2(x, r.top() + 32.0), Align2::LEFT_CENTER, "O R B I T   W I N T E R", FontId::proportional(11.0), GOLD);
     p.text(pos2(x, r.top() + 62.0), Align2::LEFT_CENTER, "Play every day to New Year", display(25.0), TEXT);
-    p.text(pos2(x, r.top() + 92.0), Align2::LEFT_CENTER, format!("A day counts after {} minutes in any world. Every 3 days played unlock a cape, and day 27 gives the Job cape and the Tryhard rank.", cal::DAY_MIN), FontId::proportional(13.0), SOFT);
     // points
     let pts = p.layout_no_wrap(format_count(s.points), display(54.0), TEXT);
     let unit = p.layout_no_wrap("points".into(), display(14.0), SOFT);
     let ux = r.right() - 25.0 - unit.size().x;
     let px = ux - 6.0 - pts.size().x;
+    crate::pages::mods_page::look::text_fit(p, pos2(x, r.top() + 92.0), &format!("A day counts after {} minutes in any world. Every 3 days unlock a cape, day 27 the Job cape and the Tryhard rank.", cal::DAY_MIN), FontId::proportional(13.0), SOFT, px - 16.0 - x);
     let ny = r.top() + 30.0;
     let baseline = ny + pts.size().y * 0.80;
     p.galley(pos2(px, ny), pts, TEXT);
@@ -161,12 +151,12 @@ fn hero(app: &App, ui: &mut egui::Ui, s: &cal::Winter) {
         if let Some(rw) = marks.get(&d) {
             let c = cell_r(22.0);
             let resp = ui.interact(c, ui.scope_id().with(("wt-day", d)), Sense::hover());
-            if on { p.rect_filled(c, CornerRadius::same(4), Color32::from_rgb(236, 238, 242)); }
+            if on { p.rect_filled(c, CornerRadius::same(4), FILL); }
             else { p.rect_filled(c, CornerRadius::same(4), Color32::from_white_alpha(22)); p.rect_stroke(c, CornerRadius::same(4), Stroke::new(1.0, GOLD.gamma_multiply(0.45)), egui::StrokeKind::Inside); }
-            p.text(c.center(), Align2::CENTER_CENTER, d.to_string(), FontId::proportional(10.0), if on { Color32::from_rgb(18, 19, 23) } else { SOFT });
+            p.text(c.center(), Align2::CENTER_CENTER, d.to_string(), FontId::proportional(10.0), if on { ON_ACCENT } else { SOFT });
             resp.on_hover_text(format!("Day {d}: {}", rw.name));
         } else {
-            p.rect_filled(cell_r(10.0), CornerRadius::same(4), if on { Color32::from_rgb(232, 234, 237) } else { Color32::from_white_alpha(20) });
+            p.rect_filled(cell_r(10.0), CornerRadius::same(4), if on { FILL } else { Color32::from_white_alpha(20) });
         }
     }
     // meta
@@ -200,36 +190,36 @@ fn lock_icon(p: &egui::Painter, c: egui::Pos2) {
 
 fn grid(app: &mut App, st: &mut WinterState, ui: &mut egui::Ui, s: &cal::Winter, t: f32, path: &std::path::Path, today: (&str, u32, u32)) {
     let avail = ui.available_width();
+    let gap = 12.0;
     let cols = ((avail + 12.0) / 180.0).floor().max(1.0) as usize;
-    let cw = (avail - 12.0 * (cols as f32 - 1.0)) / cols as f32;
+    let cw = (avail - gap * (cols as f32 - 1.0)) / cols as f32;
     let ch = 246.0;
     let top = ui.cursor().min;
     let mut buy_click = None;
     for (i, r) in s.rewards.iter().enumerate() {
-        let rect = Rect::from_min_size(top + vec2((i % cols) as f32 * (cw + 12.0), (i / cols) as f32 * (ch + 12.0)), vec2(cw, ch));
+        let rect = Rect::from_min_size(top + vec2((i % cols) as f32 * (cw + gap), (i / cols) as f32 * (ch + gap)), vec2(cw, ch));
         if !ui.is_rect_visible(rect) { continue; }
         reveal_at(ui, ("wt-card", r.id), rect, |ui| {
         let resp = ui.interact(rect, ui.scope_id().with(("wt-card", r.id)), Sense::hover());
         let h = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.2);
         let rect = rect.translate(vec2(0.0, -2.0 * h));
         let p = ui.painter();
-        p.rect_filled(rect, CornerRadius::same(R), GLASS);
         // the picture
         let pic = Rect::from_min_size(rect.min, vec2(cw, 170.0));
-        p.rect_filled(pic.shrink(1.0), CornerRadius { nw: 13, ne: 13, sw: 0, se: 0 }, Color32::from_rgb(16, 17, 22));
-        p.circle_filled(pos2(pic.center().x, pic.top() + 68.0), 70.0, Color32::from_white_alpha(6));
         let cape = Rect::from_center_size(pic.center(), vec2(80.0, 128.0));
+        p.rect_filled(rect, CornerRadius::same(R), GLASS);
+        p.rect_filled(pic.shrink(1.0), CornerRadius { nw: 13, ne: 13, sw: 0, se: 0 }, Color32::from_rgb(16, 17, 22));
+        p.circle_filled(pos2(pic.center().x, pic.center().y - 17.0), 70.0, if r.owned { Color32::from_white_alpha(6) } else { Color32::from_white_alpha(6) });
         p.rect_filled(cape.expand(4.0), CornerRadius::same(5), Color32::from_black_alpha(90));
         // animated capes play on hover
         let mut tex = st.fronts.get(r.id).map(|f| if r.owned { f.0.id() } else { f.1.id() });
         if resp.hovered() {
-            if let Some(fr) = st.frames.get(r.id).filter(|f| !f.is_empty()) { tex = Some(fr[((t / 0.12) as usize) % fr.len()].id()); ui.ctx().request_repaint(); }
+            if let Some(fr) = st.frames.get(r.id).filter(|f| !f.is_empty()) { tex = Some(fr[((t * 1000.0 / super::skins::capes::frame_ms(r.id) as f32) as usize) % fr.len()].id()); ui.ctx().request_repaint(); }
             else if !st.frames_asked.iter().any(|x| x == r.id) {
                 st.frames_asked.push(r.id.to_string());
                 let (out, id, ctx) = (st.frames_in.clone(), r.id.to_string(), ui.ctx().clone());
                 std::thread::spawn(move || {
-                    let Some(dir) = assets_dir() else { return };
-                    let fr: Vec<_> = (0..12).map_while(|k| cape_front(&dir.join("capes").join(format!("{id}_{k}.png")))).collect();
+                    let fr: Vec<_> = super::skins::capes::faces(&id).into_iter().map(|f| f.0).collect();
                     out.lock().unwrap().insert(id, fr);
                     ctx.request_repaint();
                 });
@@ -247,7 +237,9 @@ fn grid(app: &mut App, st: &mut WinterState, ui: &mut egui::Ui, s: &cal::Winter,
         let how = if r.special { "Play on 25 Dec".to_string() } else { format!("Day {}", r.need) };
         let state = if r.owned { if r.bought && !r.earned { "Bought".into() } else { "Unlocked".to_string() } } else { how };
         let sy = pic.bottom() + 49.0;
-        p.text(pos2(ix, sy), Align2::LEFT_CENTER, state, FontId::proportional(12.0), if r.owned { TEXT } else { SOFT });
+        let whole = false; // nothing on the right: the words go in the middle
+        let state = if whole && !r.owned { format!("{state}, earn only") } else { state };
+        p.text(pos2(ix + 0.0, sy), if whole { Align2::CENTER_CENTER } else { Align2::LEFT_CENTER }, state, FontId::proportional(12.0), if r.owned { TEXT } else { SOFT });
         if !r.owned && r.price > 0 {
             let can = s.points >= r.price;
             let armed = st.armed.as_ref().is_some_and(|(id, at)| id == r.id && at.elapsed().as_secs_f32() < 4.0);
@@ -268,13 +260,13 @@ fn grid(app: &mut App, st: &mut WinterState, ui: &mut egui::Ui, s: &cal::Winter,
                 if bresp.clicked() { st.armed = Some((r.id.to_string(), Instant::now())); }
                 if !can { bresp.on_hover_text(format!("Costs {} points, you have {}", r.price, s.points)); }
             }
-        } else if !r.owned {
+        } else if !r.owned && !whole {
             ui.painter().text(pos2(rect.right() - 12.0, sy), Align2::RIGHT_CENTER, "Earn only", FontId::proportional(11.0), GOLD);
         }
         });
     }
     let rows = s.rewards.len().div_ceil(cols) as f32;
-    ui.allocate_rect(Rect::from_min_size(top, vec2(avail, rows * (ch + 12.0) - 12.0)), Sense::hover());
+    ui.allocate_rect(Rect::from_min_size(top, vec2(avail, rows * (ch + gap) - gap)), Sense::hover());
     if let Some(id) = buy_click {
         st.armed = None;
         match cal::buy(path, id, today.0, today.1, today.2) {

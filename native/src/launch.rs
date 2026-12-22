@@ -144,6 +144,30 @@ pub fn rules_allow_pub(rules: &Value) -> bool { rules_allow(rules, &Map::new()) 
 /// True when the Fabric profile, every library (and old-version native jar), the client jar and the asset index are on disk.
 pub fn complete(p: &Paths, mc: &str, loader: &str) -> bool { game_complete(p, mc, loader) }
 
+/// Reads the files a start needs (Java, Minecraft, libraries, mods) once, so Windows already has them in memory when Java
+/// asks: a start with cold files takes several seconds longer. `s` = settings.json.
+pub fn prefetch(p: &Paths, s: &Value) {
+    let mc = s["gameVersion"].as_str().unwrap_or("1.21.11");
+    let loader = match s["loaderVersion"].as_str() { Some("auto") | None => "", Some(l) => l };
+    let mut files: Vec<PathBuf> = find_fabric_version(p, mc, loader).and_then(|id| load_version(p, &id)).map(|v| { let java = find_java(p, v.java_major); let mut f = classpath(p, &v).0; f.extend(java); f }).unwrap_or_default();
+    if let Some(bin) = files.last().filter(|f| f.ends_with("javaw.exe")).and_then(|f| f.parent()).map(Path::to_path_buf) {
+        files.extend([bin.join("server\\jvm.dll"), bin.join("server\\classes.jsa"), bin.join("server\\classes_coh.jsa"), bin.with_file_name("lib").join("modules")]);
+    }
+    files.extend(p.agent.clone());
+    let jars = |dir: PathBuf, deep: bool| fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).flat_map(|f| if deep && f.is_dir() { fs::read_dir(f).into_iter().flatten().flatten().map(|e| e.path()).collect() } else { vec![f] })
+        .filter(|f| f.extension().is_some_and(|x| x == "jar")).collect::<Vec<_>>();
+    files.extend(jars(p.mods(), false));
+    files.extend(jars(p.instance.join(".fabric\\processedMods"), false));
+    files.extend(jars(p.instance.join(".fabric\\remappedJars"), true));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|sc| for _ in 0..3 { sc.spawn(|| {
+        let mut buf = vec![0u8; 1 << 20];
+        while let Some(f) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            if let Ok(mut f) = fs::File::open(f) { while std::io::Read::read(&mut f, &mut buf).is_ok_and(|n| n > 0) {} }
+        }
+    }); });
+}
+
 pub fn java_major(exe: &Path) -> u32 {
     let rel = exe.parent().and_then(Path::parent).map(|d| d.join("release"));
     rel.and_then(|r| fs::read_to_string(r).ok())
@@ -299,7 +323,14 @@ pub fn build_launch_for(p: &Paths, acc: &Account, s: &Value, server: &str, bot: 
         let phone = agent.with_file_name("pocket-phone.jar"); // loaded from here, so only Orbit has it; off until switched on in Right Shift
         // it needs Fabric API, and a missing dependency would stop the whole game from starting
         let api = std::fs::read_dir(p.instance.join("mods")).is_ok_and(|d| d.flatten().any(|f| { let n = f.file_name().to_string_lossy().to_lowercase(); n.starts_with("fabric-api-") && n.ends_with(".jar") }));
-        if api && phone.exists() { jvm.push(format!("-Dfabric.addMods={}", phone.display())); }
+        let mut extra: Vec<String> = Vec::new();
+        if api && phone.exists() { extra.push(phone.display().to_string()); }
+        // Orbit Vulkan (vulkan-mod): made for this exact VulkanMod; next to another one Fabric would refuse to start
+        let vk = agent.with_file_name("orbit-vulkan.jar");
+        let vkmod = || std::fs::read_dir(p.instance.join("mods")).is_ok_and(|d| d.flatten().any(|f| { let n = f.file_name().to_string_lossy().to_lowercase();
+            n.starts_with("vulkanmod") && n.ends_with(".jar") && crate::mods::read_mod_info(&f.path()).is_some_and(|m| m.id == "vulkanmod" && m.version == "0.6.8+1.21.11") }));
+        if s["renderer"] == "vulkan" && vk.exists() && vkmod() { extra.push(vk.display().to_string()); }
+        if !extra.is_empty() { jvm.push(format!("-Dfabric.addMods={}", extra.join(";"))); }
     }
     if let Some(tier) = s["hw"]["tier"].as_str() { jvm.push(format!("-Dorbit.hw.tier={tier}")); jvm.push(format!("-Dorbit.hw.threads={}", s["hw"]["threads"].as_u64().unwrap_or(0))); }
     jvm.extend(split_args(s["extraJvmArgs"].as_str().unwrap_or("")));

@@ -77,6 +77,8 @@ public final class Director {
             lastX = x; lastZ = z;
             if (speed > 0.3) stillSince = now; else if (stillSince == 0) stillSince = now;
 
+            Hud.steps();
+            if (System.getProperty("orbit.vk.on") != null) System.setProperty("orbit.warp", Hud.b("perf", "warp", true) ? "on" : "off");   // Orbit Vulkan (vulkan-mod) reads it
             String lm = Hud.s("perf", "lobby", "off");
             boolean inLobby = "on".equals(lm) || "auto".equals(lm) && now - combatAt > 10_000 && !(Boolean) singleplayer.invoke(mc) && adventure(mc);   // auto: off by default (adventure-mode duel arenas exist), and any fight ends it
             boolean glide = false;

@@ -8,6 +8,7 @@ pub(crate) mod pack;
 mod pctweaks;
 pub(crate) mod sh;
 mod versions;
+mod weak;
 
 use crate::kit::*;
 use crate::{App, launch};
@@ -82,17 +83,15 @@ fn refresh_pc(app: &App, st: &Tune, ctx: &egui::Context) {
 }
 
 fn page(app: &mut App, st: &mut Tune, ui: &mut egui::Ui) {
-    reveal(ui, "tune-head", |ui| ui.horizontal(|ui| {
-        tools_title(ui, "Tune", app.winter);
-        let mut s = st.sub;
-        if tools_seg_right(ui, &["FPS Boost", "Video", "Launcher"], &mut s) { st.sub = s; }
-    }));
+    reveal(ui, "tune-head", |ui| head_tabs(ui, "Tune", app.winter, &["FPS Boost", "Video", "Launcher"], &mut st.sub));
     ui.add_space(10.0);
     let mut sa = egui::ScrollArea::vertical().auto_shrink(false).id_salt(("tune", st.sub));
     if let Some(y) = st.scroll.take() { sa = sa.vertical_scroll_offset(y); }
     let o = sa.show(ui, |ui| {
         ui.set_width(ui.available_width() - 6.0);
-        match st.sub { 0 => perf(app, st, ui), 1 => video(app, st, ui), _ => launcher(app, st, ui) }
+        // Drift keeps its settings in a narrow column in the middle
+        let side = 0.0;
+        egui::Frame::new().inner_margin(Margin::symmetric(side as i8, 0)).show(ui, |ui| match st.sub { 0 => perf(app, st, ui), 1 => video(app, st, ui), _ => launcher(app, st, ui) });
         ui.add_space(30.0);
     });
     track_scroll(ui.ctx(), &o);
@@ -107,8 +106,7 @@ fn card(ui: &mut egui::Ui, winter: bool, w: f32, margin: i8, add: impl FnOnce(&m
 /// `card` without its own reveal (for blocks that paint over the card afterwards and reveal as a whole).
 fn card_plain(ui: &mut egui::Ui, winter: bool, w: f32, margin: i8, add: impl FnOnce(&mut egui::Ui)) -> Rect {
     ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
-        let r = egui::Frame::new().fill(GLASS).stroke(Stroke::new(1.0, Color32::from_white_alpha(18))).corner_radius(CornerRadius::same(R)).inner_margin(Margin::same(margin))
-            .show(ui, |ui| { ui.set_width(w - 2.0 * margin as f32 - 2.0); add(ui) }).response.rect;
+        let r = card_frame(Margin::same(margin)).show(ui, |ui| { ui.set_width(w - 2.0 * margin as f32 + 2.0); add(ui) }).response.rect;
         if winter { snow_cap(ui.painter(), r); }
         r
     }).inner
@@ -141,38 +139,57 @@ fn perf(app: &mut App, st: &mut Tune, ui: &mut egui::Ui) {
     let btn = Rect::from_center_size(pos2(rect.right() - 75.0, rect.center().y), vec2(100.0, 44.0));
     let resp = ui.interact(rect, ui.scope_id().with("autocard"), Sense::click());
     let h = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-    ui.painter().rect_filled(btn.expand(h * 2.0), CornerRadius::same(12), Color32::from_rgb(222, 226, 233).lerp_to_gamma(Color32::WHITE, h));
-    ui.painter().text(btn.center() - vec2(10.0, 0.0), Align2::CENTER_CENTER, "Start", FontId::proportional(15.0), Color32::from_rgb(14, 15, 19));
-    tools_arrow(ui.painter(), btn.center() + vec2(24.0, 0.0), 5.5, Color32::from_rgb(14, 15, 19));
+    gold(ui.painter(), btn, 12.0, h, resp.is_pointer_button_down_on());
+    ui.painter().text(btn.center() - vec2(10.0, 0.0), Align2::CENTER_CENTER, "Start", FontId::proportional(15.0), ON_ACCENT);
+    tools_arrow(ui.painter(), btn.center() + vec2(24.0, 0.0), 5.5, ON_ACCENT);
     if resp.clicked() {
         if locked { app.toast("Close Minecraft first: it overwrites its settings when it exits."); } else { open_wizard(app, st); }
     }
     (rect, ())
     }));
 
+    // Weak PC
+    ui.add_space(8.0);
+    let mut weak_on = weak::is_on(&app.settings);
+    let mut flipped = false;
+    card(ui, false, full, 16, |ui| {
+        flipped = tools_switch_row(ui, &mut weak_on, if app.settings["hw"]["tier"] == "low" { "Weak PC  ·  recommended for this one" } else { "Weak PC" },
+            "One switch for a slow PC: at most 6 chunks, and no clouds, shadows, custom skies or heavy looks mods. Simple capes, a lighter HUD. Turn it off and everything is back as it was.");
+    });
+    if flipped {
+        if locked { app.toast("Close Minecraft first: it overwrites its settings when it exits."); }
+        else {
+            let (inst, ram) = (app.paths.instance.clone(), app.mem.1 as i64);
+            match if weak_on { weak::on(&inst, &mut app.settings, ram) } else { weak::off(&inst, &mut app.settings) } {
+                Ok(()) => { st.opts = None; app.persist(); app.reload_mods(ui.ctx()); app.toast(if weak_on { "Weak PC is on. Press Play." } else { "Weak PC is off. Everything is back as it was." }); }
+                Err(e) => app.toast(e),
+            }
+        }
+    }
+
     // Presets
     tools_section(ui, "Presets");
-    let w = (full - 30.0) / 4.0;
+    let w = (full - 28.0) / 3.0;
     let mut chosen = None;
     ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        for (id, name, tag, desc) in options::PRESETS {
-            let on = app.settings["fpsPreset"] == id;
-            reveal(ui, ("preset", id), |ui| lean(ui, ("preset", id), false, |ui| {
-            let r = card_plain(ui, winter, w, 18, |ui| {
-                ui.set_min_height(100.0);
-                ui.spacing_mut().item_spacing.y = 4.0;
-                ui.label(RichText::new(name).font(display(17.0)).color(TEXT));
-                ui.label(RichText::new(tag).size(12.0).color(GOOD).strong());
-                ui.add(egui::Label::new(RichText::new(desc).size(12.5).color(MUTED)).wrap());
-            });
-            let resp = ui.interact(r, ui.scope_id().with(id), Sense::click());
-            if on || resp.hovered() { ui.painter().rect_stroke(r, CornerRadius::same(R), Stroke::new(if on { 1.5 } else { 1.0 }, Color32::from_white_alpha(if on { 150 } else { 50 })), egui::StrokeKind::Inside); }
-            if resp.clicked() { chosen = Some((id, name)); }
-            (r, ())
-            }));
-        }
-    });
+           ui.spacing_mut().item_spacing.x = 10.0;
+           for (id, name, tag, desc) in options::PRESETS {
+               let on = app.settings["fpsPreset"] == id;
+               reveal(ui, ("preset", id), |ui| lean(ui, ("preset", id), false, |ui| {
+               let r = card_plain(ui, winter, w, 18, |ui| {
+                   ui.set_min_height(100.0);
+                   ui.spacing_mut().item_spacing.y = 4.0;
+                   ui.label(RichText::new(name).font(display(17.0)).color(TEXT));
+                   ui.label(RichText::new(tag).size(12.0).color(GOOD).strong());
+                   ui.add(egui::Label::new(RichText::new(desc).size(12.5).color(MUTED)).wrap());
+               });
+               let resp = ui.interact(r, ui.scope_id().with(id), Sense::click());
+               if on || resp.hovered() { ui.painter().rect_stroke(r, CornerRadius::same(R), Stroke::new(if on { 1.5 } else { 1.0 }, Color32::from_white_alpha(if on { 150 } else { 50 })), egui::StrokeKind::Inside); }
+               if resp.clicked() { chosen = Some((id, name)); }
+               (r, ())
+               }));
+           }
+       });
     if let Some((id, name)) = chosen {
         if locked { app.toast("Close Minecraft first: it overwrites these settings when it exits."); }
         else {
@@ -185,7 +202,7 @@ fn perf(app: &mut App, st: &mut Tune, ui: &mut egui::Ui) {
 
     // System
     tools_section(ui, "System");
-    let sw = 760f32.min(full);
+    let sw = full;
     let mut changed = false;
     let mut on = app.settings["highPriority"] == true;
     card(ui, false, sw, 16, |ui| { if tools_switch_row(ui, &mut on, "High CPU priority", "Windows runs Minecraft ahead of Discord, browsers and background apps.") { app.settings["highPriority"] = on.into(); changed = true; } });
@@ -227,7 +244,7 @@ fn perf(app: &mut App, st: &mut Tune, ui: &mut egui::Ui) {
     tools_section(ui, "This PC");
     let (items, busy) = { let p = st.pc.lock().unwrap(); (p.items.clone(), p.busy) };
     let changed_ids: Vec<String> = app.settings["pcTweaks"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
-    card(ui, false, 980f32.min(full), 20, |ui| {
+    card(ui, false, full, 20, |ui| {
         ui.label(RichText::new("Windows settings that cost Minecraft frames. Orbit only changes them when you say so, needs no admin rights, and remembers the old values.").size(13.0).color(MUTED));
         ui.add_space(4.0);
         match &items {
@@ -275,7 +292,7 @@ fn perf(app: &mut App, st: &mut Tune, ui: &mut egui::Ui) {
     // Your PC (web: pc-report.js)
     tools_section(ui, "Your PC");
     let rep = st.hw.lock().unwrap().clone();
-    card(ui, false, 980f32.min(full), 20, |ui| match rep {
+    card(ui, false, full, 20, |ui| match rep {
         None => { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Reading your hardware...").color(MUTED)); }); }
         Some(r) => {
             ui.horizontal(|ui| {
@@ -512,10 +529,11 @@ fn video(app: &mut App, st: &mut Tune, ui: &mut egui::Ui) {
     let items: Vec<_> = VIDEO.iter().filter(|(k, ..)| opts.contains_key(*k)).collect();
     let full = ui.available_width();
     let cols = 3;
-    let w = (full - 10.0 * (cols as f32 - 1.0)) / cols as f32;
+    let gap = 10.0;
+    let w = (full - gap * (cols as f32 - 1.0)) / cols as f32;
     for chunk in items.chunks(cols) {
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.spacing_mut().item_spacing.x = gap;
             for (key, label, hint) in chunk {
                 let val = opts[*key].clone();
                 lean(ui, ("video", *key), false, |ui| (card(ui, false, w, 16, |ui| {
@@ -568,7 +586,7 @@ fn field_block(ui: &mut egui::Ui, label: &str, hint: &str, add: impl FnOnce(&mut
 }
 
 fn launcher(app: &mut App, st: &mut Tune, ui: &mut egui::Ui) {
-    let w = 760f32.min(ui.available_width());
+    let w = ui.available_width();
     let locked = app.busy();
     let mut changed = false;
     // version list (network) on first visit
@@ -689,8 +707,8 @@ fn updates_and_setup(app: &mut App, st: &mut Tune, ui: &mut egui::Ui, w: f32) {
                 if !msg.is_empty() { ui.label(RichText::new(&msg).size(12.5).color(MUTED)); }
             });
             ui.horizontal(|ui| {
-                let r = egui::Frame::new().fill(Color32::from_rgba_premultiplied(4, 5, 7, 200)).stroke(Stroke::new(1.0, Color32::from_white_alpha(22))).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(12, 8))
-                    .show(ui, |ui| ui.add(egui::TextEdit::singleline(&mut st.upd_key).password(true).hint_text(RichText::new("Update key (github_pat_...) - only if Orbit's owner gave you one").color(DIM)).frame(egui::Frame::NONE).desired_width(w - 190.0))).inner;
+                let r = egui::Frame::new().fill(Color32::from_rgba_premultiplied(4, 5, 7, 200)).stroke(Stroke::new(1.0, Color32::from_white_alpha(22))).corner_radius(CornerRadius::same(RB)).inner_margin(Margin::symmetric(12, 8))
+                    .show(ui, |ui| ui.add(egui::TextEdit::singleline(&mut st.upd_key).password(true).hint_text(RichText::new("Update key (github_pat_...) - only if Orbit's owner gave you one").color(DIM)).frame(egui::Frame::NONE).vertical_align(Align::Center).desired_width(w - 190.0))).inner;
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if ghost_button(ui, "Save key").clicked() || enter {
                     match crate::update::set_key(&app.paths.data, &st.upd_key) {
@@ -733,8 +751,8 @@ fn setups_card(app: &mut App, st: &mut Tune, ui: &mut egui::Ui, w: f32) {
                 });
             }
             ui.horizontal(|ui| {
-                let r = egui::Frame::new().fill(Color32::from_rgba_premultiplied(4, 5, 7, 200)).stroke(Stroke::new(1.0, Color32::from_white_alpha(22))).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(12, 8))
-                    .show(ui, |ui| ui.add(egui::TextEdit::singleline(&mut st.setup_name).hint_text(RichText::new("New setup name (e.g. Bedwars)").color(DIM)).frame(egui::Frame::NONE).desired_width(w - 260.0))).inner;
+                let r = egui::Frame::new().fill(Color32::from_rgba_premultiplied(4, 5, 7, 200)).stroke(Stroke::new(1.0, Color32::from_white_alpha(22))).corner_radius(CornerRadius::same(RB)).inner_margin(Margin::symmetric(12, 8))
+                    .show(ui, |ui| ui.add(egui::TextEdit::singleline(&mut st.setup_name).hint_text(RichText::new("New setup name (e.g. Bedwars)").color(DIM)).frame(egui::Frame::NONE).vertical_align(Align::Center).desired_width(w - 260.0))).inner;
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if ghost_button(ui, "Save current as new").clicked() || enter { act = Some(("new", st.setup_name.clone())); }
             });

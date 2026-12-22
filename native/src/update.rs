@@ -71,7 +71,8 @@ fn key(data: &Path) -> String { std::fs::read_to_string(data.join("update-key"))
 
 fn fetch_latest(data: &Path) -> Result<(Value, Vec<(String, String)>), String> {
     let k = key(data);
-    if k.is_empty() { return net::get_json(FEED).map(|v| (v, vec![])).map_err(|e| if e.contains("404") { "Updates are private: paste the update key in Tune.".into() } else { e }); }
+    // ORBIT_UPDATE_FEED: try a release before it is the newest one (the signatures are checked all the same)
+    if k.is_empty() { return net::get_json(&std::env::var("ORBIT_UPDATE_FEED").unwrap_or_else(|_| FEED.into())).map(|v| (v, vec![])).map_err(|e| if e.contains("404") { "Updates are private: paste the update key in Tune.".into() } else { e }); }
     let auth = vec![("Authorization".to_string(), format!("Bearer {k}")), ("X-GitHub-Api-Version".to_string(), "2022-11-28".to_string())];
     let rel = req_json(&format!("https://api.github.com/repos/{REPO}/releases/latest"), &auth, "application/vnd.github+json")?;
     let asset = rel["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"] == "latest.json")).ok_or("The newest release has no update files.")?;
@@ -106,9 +107,14 @@ pub fn check(data: &Path, manual: bool) -> Result<Option<String>, String> {
     apply_agent();
     let (latest, auth) = fetch_latest(data)?;
     let n = &latest["native"];
-    if let Err(err) = fetch_agent(&n["agent"], &auth) { eprintln!("[Orbit] agent update: {err}"); }
+    let mut packed = false;
+    if n["pack"].is_object() {   // native.agent is then the last agent for launchers that do not know the pack: not for this one
+        if n["version"].as_str().is_some_and(|v| crate::mods::cmp_ver(v, VERSION) <= 0) {   // a newer pack belongs to a newer launcher: that one first
+            match fetch_pack(&n["pack"], &auth) { Ok(p) => packed = p, Err(err) => eprintln!("[Orbit] pack: {err}") }
+        }
+    } else if let Err(err) = fetch_agent(&n["agent"], &auth) { eprintln!("[Orbit] agent update: {err}"); }
     let Some(ver) = n["version"].as_str() else { return Ok(manual.then(|| format!("Orbit {VERSION} is the newest."))) };
-    if crate::mods::cmp_ver(ver, VERSION) <= 0 { return Ok(manual.then(|| format!("Orbit {VERSION} is the newest."))); }
+    if crate::mods::cmp_ver(ver, VERSION) <= 0 { return Ok(if packed { Some("Orbit's newest capes and mods are in.".into()) } else { manual.then(|| format!("Orbit {VERSION} is the newest.")) }); }
     let new = with_ext(&e, ".new");
     let stamp = with_ext(&e, ".new.version");
     let (sha, sig) = (n["sha256"].as_str().unwrap_or(""), n["sig"].as_str().unwrap_or(""));
@@ -145,6 +151,57 @@ fn fetch_agent(a: &Value, auth: &[(String, String)]) -> Result<(), String> {
     std::fs::write(with_ext(&jar, ".new.sig"), format!("{}\n{sig}", sha.to_ascii_lowercase())).map_err(|e| e.to_string())?;
     apply_agent();
     Ok(())
+}
+
+/// latest.json native.pack = { url, sha256, sig }: a zip with everything of a zip install besides the exe (agent\\*.jar,
+/// assets\\...), sig over "pack\n<sha256>" with the update key. assets\\pack.sha256 says which one is in place. True: it was new.
+fn fetch_pack(a: &Value, auth: &[(String, String)]) -> Result<bool, String> {
+    let (Some(url), Some(sha), Some(sig)) = (a["url"].as_str(), a["sha256"].as_str(), a["sig"].as_str()) else { return Ok(false) };
+    let Some(dir) = agent_jar().and_then(|j| j.parent()?.parent().map(Path::to_path_buf)) else { return Ok(false) };
+    if !verify_sig("pack", sha, sig) { return Err("not signed by Orbit: refused".into()); }
+    if std::fs::read_to_string(dir.join("assets\\pack.sha256")).is_ok_and(|s| s.trim().eq_ignore_ascii_case(sha)) { return Ok(false); }
+    let b = req_bytes(url, auth)?;
+    if !net::sha256_hex(&b).eq_ignore_ascii_case(sha) { return Err("the download was corrupted".into()); }
+    unpack(&dir, &b, sha)?;
+    Ok(true)
+}
+
+/// Puts a (checked) pack in place: assets first and the agent last, so a new agent never runs without its pictures. Stopped
+/// half-way, the mark is missing and the next start does it again.
+fn unpack(dir: &Path, zip: &[u8], sha: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let err = |e: std::io::Error| e.to_string();
+    let (file, tmp) = (dir.join("pack.part.zip"), dir.join("pack.new"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(err)?;
+    std::fs::write(&file, zip).map_err(err)?;
+    let tar = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("System32\\tar.exe");
+    let done = std::process::Command::new(tar).arg("-xf").arg(&file).arg("-C").arg(&tmp).creation_flags(0x0800_0000).status().map_err(err)?;
+    let _ = std::fs::remove_file(&file);
+    if !done.success() { return Err("the pack could not be unpacked".into()); }
+    let mut files = vec![];
+    walk(&tmp, &mut files);
+    let rel = |f: &PathBuf| f.strip_prefix(&tmp).unwrap_or(f).to_path_buf();
+    files.sort_by_key(|f| (rel(f).starts_with("agent"), rel(f)));
+    if files.is_empty() { return Err("the pack is empty".into()); }
+    for f in &files {
+        let to = dir.join(rel(f));
+        if let Some(d) = to.parent() { std::fs::create_dir_all(d).map_err(err)?; }
+        let old = with_ext(&to, ".old");
+        let _ = std::fs::remove_file(&old);
+        if to.exists() { std::fs::rename(&to, &old).map_err(|e| format!("{}: {e}", to.display()))?; }   // a running game keeps reading the one it opened
+        if let Err(e) = std::fs::rename(f, &to) { let _ = std::fs::rename(&old, &to); return Err(format!("{}: {e}", to.display())); }
+        let _ = std::fs::remove_file(&old);
+    }
+    // capes were png sheets up to 2.0.3: nothing reads them any more (170 MB)
+    if let Ok(d) = std::fs::read_dir(dir.join("assets\\capes")) {
+        for f in d.flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|x| x == "png") && !files.iter().any(|n| n.file_name() == f.file_name())) { let _ = std::fs::remove_file(f); }
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::write(dir.join("assets\\pack.sha256"), sha.to_ascii_lowercase()).map_err(err)
+}
+fn walk(d: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(d).into_iter().flatten().flatten() { let p = e.path(); if p.is_dir() { walk(&p, out) } else { out.push(p) } }
 }
 
 /// Swaps a downloaded agent in by renaming (a game that has the old jar open keeps reading it; if Windows refuses, the
@@ -198,6 +255,25 @@ mod tests {
         std::fs::write(&stamp, format!("9.9.9\n{}\nAAAA", net::sha256_hex(b"exe"))).unwrap();
         assert!(staged(&new, &stamp).is_none());
         let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn a_pack_replaces_what_was_there() {
+        let d = std::env::temp_dir().join(format!("orbit-pack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for (f, t) in [("src/agent/stutter-agent.jar", "new"), ("src/agent/orbit-vulkan.jar", "vk"), ("src/assets/capes/a.jpg", "a"), ("in/agent/stutter-agent.jar", "old"), ("in/assets/capes/old_0.png", "x"), ("in/assets/fonts/f.ttf", "keep")] {
+            let p = d.join(f); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(p, t).unwrap();
+        }
+        let zip = d.join("p.zip");
+        assert!(std::process::Command::new("C:\\Windows\\System32\\tar.exe").args(["-a", "-cf"]).arg(&zip).arg("-C").arg(d.join("src")).args(["agent", "assets"]).status().unwrap().success());
+        let to = d.join("in");
+        unpack(&to, &std::fs::read(&zip).unwrap(), "ABC").unwrap();
+        let read = |f: &str| std::fs::read_to_string(to.join(f)).ok();
+        assert_eq!((read("agent/stutter-agent.jar").as_deref(), read("agent/orbit-vulkan.jar").as_deref(), read("assets/capes/a.jpg").as_deref(), read("assets/fonts/f.ttf").as_deref()), (Some("new"), Some("vk"), Some("a"), Some("keep")));
+        assert_eq!((read("assets/capes/old_0.png"), read("assets/pack.sha256").as_deref()), (None, Some("abc")));
+        assert!(!to.join("pack.new").exists() && !to.join("pack.part.zip").exists() && !to.join("agent/stutter-agent.jar.old").exists());
+        assert!(unpack(&to, b"not a zip", "x").is_err());
+        assert_eq!(read("agent/stutter-agent.jar").as_deref(), Some("new"), "a broken pack changes nothing");
+        std::fs::remove_dir_all(&d).unwrap();
     }
     /// Run by hand with ORBIT_SIG_TEST="version|sha256|sig" from tools/sign-update.ps1 to prove the key pair matches.
     #[test]

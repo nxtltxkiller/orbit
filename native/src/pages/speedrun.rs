@@ -6,7 +6,7 @@ use super::mods_page::look::{self, Confirm, FAINT, Icons};
 use super::packs::{self, instances::{self, Inst, SrMod}};
 use crate::App;
 use crate::kit::*;
-use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Layout, Margin, Rect, RichText, Sense, Stroke, pos2, vec2};
+use eframe::egui::{self, Align2, Align, Color32, CornerRadius, FontId, Layout, Margin, Rect, RichText, Sense, Stroke, pos2, vec2};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -41,6 +41,22 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui, content: Rect, _t: f32) {
     *app.state::<St>() = st;
 }
 
+/// The "Create instance" button and what it is doing (`w` > 0: a big one that wide).
+fn create(app: &mut App, ui: &mut egui::Ui, st: &St, job: &str, ready: bool, w: f32) {
+    let ctx = ui.ctx().clone();
+    let (mc, cat) = (VERSIONS[st.mc].0, CATS[st.cat].0);
+    let label = if !job.is_empty() { "Setting up...".to_string() } else { format!("Create {mc} {} instance", cat.to_uppercase()) };
+    let on = job.is_empty() && ready;
+    let pressed = if w > 0.0 { ui.add_enabled_ui(on, |ui| candy_button(ui, &label, vec2(w, 48.0))).inner.clicked() && on } else { look::primary(ui, &label, false, on).clicked() };
+    if pressed {
+        let data = app.paths.data.clone();
+        if !packs::run_job(&ctx, "Reading the legal mods list", move |say| {
+            instances::create_speedrun(&data, mc, cat, say).map(|i| format!("{} is ready with {} legal mods. Press Play, then F6 resets a run.", i.name, i.mods))
+        }) { app.toast("Another install is still running."); }
+    }
+    if !job.is_empty() { ui.spinner(); ui.label(RichText::new(job).size(13.0).color(MUTED)); }
+}
+
 fn page(app: &mut App, st: &mut St, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     packs::poll_jobs(app);
@@ -72,6 +88,7 @@ fn page(app: &mut App, st: &mut St, ui: &mut egui::Ui) {
     look::title(ui, app.winter, "Speedrun", "", |_| {});
     ui.add_space(12.0);
     let o = egui::ScrollArea::vertical().id_salt("sr-scroll").auto_shrink(false).show(ui, |ui| {
+        {
         // ---- hero: what speedrunning is + version / category / create
         reveal(ui, "sr-hero", |ui| {
         let r = egui::Frame::new().fill(GLASS).stroke(Stroke::new(1.0, Color32::from_white_alpha(16))).corner_radius(CornerRadius::same(R)).inner_margin(Margin::symmetric(24, 22)).show(ui, |ui| {
@@ -85,7 +102,7 @@ fn page(app: &mut App, st: &mut St, ui: &mut egui::Ui) {
                     ui.label(RichText::new("Get into Minecraft speedrunning").font(display(21.0)).color(TEXT));
                     ui.add_space(4.0);
                     let mut job = egui::text::LayoutJob::default();
-                    let f = |c: Color32, bold: bool| { let mut t = egui::TextFormat::simple(if bold { display(14.0) } else { FontId::proportional(14.5) }, c); t.line_height = Some(23.0); t };
+                    let f = |c: Color32, b: bool| { let mut t = if b { bold(14.5) } else { egui::TextFormat::simple(FontId::proportional(14.5), c) }; t.line_height = Some(23.0); t };
                     job.append("Beat the game as fast as you can. The classic category is ", 0.0, f(MUTED, false));
                     job.append("Any% RSG", 0.0, f(TEXT, true));
                     job.append(": a random seed, kill the Ender Dragon, timer stops. Only mods the speedrun community has verified are allowed, so Orbit builds the setup straight from their official legal-mods list and keeps Orbit's own HUD out of it.", 0.0, f(MUTED, false));
@@ -100,14 +117,7 @@ fn page(app: &mut App, st: &mut St, ui: &mut egui::Ui) {
                     look::subtabs(ui, &CATS.map(|c| c.1), &mut st.cat, true);
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        let label = if !job.is_empty() { "Setting up...".to_string() } else { format!("Create {mc} {} instance", cat.to_uppercase()) };
-                        if look::primary(ui, &label, false, job.is_empty() && preview.as_ref().is_some_and(|p| !p.is_empty())).clicked() {
-                            let data = app.paths.data.clone();
-                            if !packs::run_job(&ctx, "Reading the legal mods list", move |say| {
-                                instances::create_speedrun(&data, mc, cat, say).map(|i| format!("{} is ready with {} legal mods. Press Play, then F6 resets a run.", i.name, i.mods))
-                            }) { app.toast("Another install is still running."); }
-                        }
-                        if !job.is_empty() { ui.spinner(); ui.label(RichText::new(&job).size(13.0).color(MUTED)); }
+                        create(app, ui, st, &job, preview.as_ref().is_some_and(|p| !p.is_empty()), 0.0);
                     });
                 });
             });
@@ -155,9 +165,9 @@ fn page(app: &mut App, st: &mut St, ui: &mut egui::Ui) {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         ui.add_sized([14.0, 20.0], egui::Label::new(RichText::new(format!("{}.", n + 1)).size(13.5).color(MUTED)));
                         let mut job = egui::text::LayoutJob::default();
-                        let fmt = |c: Color32, f: FontId| { let mut t = egui::TextFormat::simple(f, c); t.line_height = Some(21.0); t };
-                        if !b.is_empty() { job.append(b, 0.0, fmt(TEXT, display(13.5))); }
-                        job.append(rest, 0.0, fmt(MUTED, FontId::proportional(13.5)));
+                        let fmt = |f: egui::TextFormat| egui::TextFormat { line_height: Some(21.0), ..f };
+                        if !b.is_empty() { job.append(b, 0.0, fmt(bold(13.5))); }
+                        job.append(rest, 0.0, fmt(egui::TextFormat::simple(FontId::proportional(13.5), MUTED)));
                         job.wrap.max_width = cw - 24.0;
                         ui.add(egui::Label::new(job).wrap());
                     });
@@ -169,6 +179,8 @@ fn page(app: &mut App, st: &mut St, ui: &mut egui::Ui) {
                 });
             });
         }));
+
+        }
 
         // ---- your speedrun instances
         if !st.list.is_empty() {

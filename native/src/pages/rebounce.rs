@@ -1,17 +1,20 @@
 // LiquidRebounce: Dashboard / Boost / Latency / Network / Games & Apps / Privacy. Port of web Orbit's page-nitro
 // (ui/rebounce.js + ui/nitro.js). Stats are live; every button that changes the PC asks Windows (UAC) where needed.
-mod engine;
+pub(crate) mod engine;
+pub use engine::start_priority_loop;
 
 use super::tune::booster;
 use crate::App;
 use crate::kit::*;
-use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Margin, Rect, RichText, Sense, Stroke, pos2, vec2};
+use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Layout, Margin, Rect, RichText, Sense, Stroke, pos2, vec2};
 use engine::*;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 struct Data {
+    hist: Vec<[Option<f32>; 3]>, // cpu %, ram %, ping: one per 2 s, the last 2 minutes
+    trail: HashMap<String, Vec<Option<f64>>>, // each server's last 64 tries
     status: Option<Status>, status_busy: bool, status_at: f64,
     tweaks: Option<Result<Vec<Tweak>, String>>, tweaks_busy: bool,
     nx_msg: String, nx_log: Vec<String>, nx_busy: bool,
@@ -23,7 +26,7 @@ struct Data {
 type Sh = Arc<Mutex<Data>>;
 
 #[derive(Default)]
-struct Lr { sub: usize, started: bool, loaded: [bool; 6], d: Sh, ticked: HashSet<String>, targets: Vec<Target>, live: bool, ping_at: f64, host: String, port: String, prio: Option<bool>, confirm_renew: bool }
+struct Lr { sub: usize, started: bool, loaded: [bool; 6], d: Sh, want: HashMap<String, bool>, group: usize, confirm_boost: bool, confirm_undo: bool, targets: Vec<Target>, live: bool, ping_at: f64, host: String, port: String, prio: Option<bool>, confirm_renew: bool }
 
 const TABS: [&str; 6] = ["Dashboard", "Boost", "Latency", "Network", "Games & Apps", "Privacy"];
 
@@ -38,7 +41,6 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui, content: Rect, t: f32) {
         st.started = true;
         st.sub = TABS.iter().position(|x| std::env::var("ORBIT_SUBTAB").is_ok_and(|s| x.to_lowercase().starts_with(&s.to_lowercase()))).unwrap_or(0);
         st.targets = app.settings["lrTargets"].as_array().map(|a| a.iter().filter_map(|t| Some(Target { name: t["name"].as_str()?.into(), host: t["host"].as_str()?.into(), port: t["port"].as_u64()? as u16 })).collect()).unwrap_or_else(default_targets);
-        start_priority_loop();
     }
     let ctx = ui.ctx().clone();
     let r = center_col(content, 990.0);
@@ -78,42 +80,132 @@ fn logo(ui: &mut egui::Ui) {
 }
 
 fn page(app: &mut App, st: &mut Lr, ui: &mut egui::Ui, t: f64) {
-    reveal(ui, "lr-head", |ui| ui.horizontal(|ui| {
-        logo(ui);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ui.label(RichText::new("LiquidRebounce").font(display(24.0)).color(TEXT));
-            ui.label(RichText::new("FPS, ping and smooth gaming. Every change can be undone.").size(13.0).color(MUTED));
-        });
-        let mut s = st.sub;
-        if tools_seg_right(ui, &TABS, &mut s) { st.sub = s; }
-    }));
+    let seg_w: f32 = TABS.iter().map(|x| ui.painter().layout_no_wrap(x.to_string(), FontId::proportional(13.5), TEXT).size().x + 32.0).sum::<f32>() + 6.0;
+    let wide = ui.available_width() > seg_w + 440.0;
+    let mut s = st.sub;
+    reveal(ui, "lr-head", |ui| {
+           ui.horizontal(|ui| {
+               logo(ui);
+               ui.vertical(|ui| {
+                   ui.spacing_mut().item_spacing.y = 0.0;
+                   ui.label(RichText::new("LiquidRebounce").font(display(24.0)).color(TEXT));
+                   ui.label(RichText::new("FPS, ping and smooth gaming. Every change can be undone.").size(13.0).color(MUTED));
+               });
+               if wide { tools_seg_right(ui, &TABS, &mut s); }
+           });
+           if !wide { ui.add_space(6.0); segmented(ui, &TABS, &mut s); }
+       });
+    st.sub = s;
     ui.add_space(14.0);
     let first = !st.loaded[st.sub];
     st.loaded[st.sub] = true;
     let ctx = ui.ctx().clone();
-    // what each tab needs, the first time it opens (and the dashboard every 4 s)
-    {
+    // measuring stops while another window (a game) is in front
+    let awake = ctx.input(|i| i.viewport().focused.unwrap_or(true)) || std::env::var("ORBIT_NO_FOCUS").is_ok();
+    // what each tab needs, the first time it opens (and the dashboard every 2 s)
+    if st.sub == 0 && awake {
         let mut d = st.d.lock().unwrap();
-        if st.sub == 0 && !d.status_busy && (d.status.is_none() || t - d.status_at > 4.0) { d.status_busy = true; d.status_at = t; drop(d); job(&st.d, &ctx, |d| { let s = status(); let mut g = d.lock().unwrap(); g.status = Some(s); g.status_busy = false; }); }
+        if !d.status_busy && (d.status.is_none() || t - d.status_at > 2.0) {
+            d.status_busy = true; d.status_at = t; drop(d);
+            job(&st.d, &ctx, |d| {
+                let s = status();
+                let mut g = d.lock().unwrap();
+                g.hist.push([Some(s.cpu as f32), Some(s.ram_used as f32 / s.ram_total.max(1) as f32 * 100.0), s.ping.map(|p| p as f32)]);
+                let extra = g.hist.len().saturating_sub(60);
+                g.hist.drain(..extra);
+                g.status = Some(s); g.status_busy = false;
+            });
+        }
     }
     if (st.sub == 0 || st.sub == 1) && { let d = st.d.lock().unwrap(); d.tweaks.is_none() && !d.tweaks_busy } { load_tweaks(&st.d, &ctx); }
-    if st.sub == 2 && (first || (st.live && t - st.ping_at > 6.0)) { st.ping_at = t; ping(st, &ctx); }
+    if st.sub == 2 && (first || (st.live && awake && t - st.ping_at > 3.0)) { st.ping_at = t; ping(st, &ctx); }
     if st.sub == 3 && first { dns_run(&st.d, &ctx); }
     if st.sub == 4 && first { games_load(&st.d, &ctx); apps_scan(&st.d, &ctx); }
     if st.sub == 5 && first { ip_load(&st.d, &ctx); }
-    let o = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        ui.set_width(ui.available_width() - 4.0);
+    let bar = st.sub == 1 && !st.want.is_empty(); // the unsaved-changes bar keeps its place under the list
+    let area = ui.available_rect_before_wrap();
+    let list = Rect::from_min_max(area.min, pos2(area.right(), area.bottom() - if bar { 70.0 } else { 0.0 }));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| smooth_scroll(ui, &format!("lr{}", st.sub), None, |ui| {
         match st.sub { 0 => dash(app, st, ui), 1 => boost(st, ui), 2 => latency_tab(app, st, ui), 3 => network_tab(st, ui), 4 => games_tab(st, ui), _ => privacy_tab(st, ui) }
         ui.add_space(24.0);
+    }));
+    if bar { ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(area.left(), area.bottom() - 60.0), area.max)), |ui| change_bar(st, ui)); }
+    confirms(st, &ctx);
+    if awake && (st.live || st.sub == 0) { ctx.request_repaint_after(std::time::Duration::from_millis(1000)); }
+}
+
+/// Turns tweaks on and off in the background (Windows asks for admin where a tweak needs it), then reads them back.
+fn run(st: &mut Lr, ctx: &egui::Context, on: Vec<String>, off: Vec<String>) {
+    st.want.clear();
+    let mut d = st.d.lock().unwrap();
+    if d.nx_busy || on.is_empty() && off.is_empty() { return; }
+    let all = d.tweaks.as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default();
+    d.nx_busy = true; d.nx_log.clear();
+    d.nx_msg = format!("Changing {} tweak{}... (accept the admin prompt if Windows asks)", on.len() + off.len(), if on.len() + off.len() == 1 { "" } else { "s" });
+    drop(d);
+    job(&st.d, ctx, move |d| {
+        let (mut ok, mut log) = (true, vec![]);
+        for (action, ids) in [("apply", &on), ("undo", &off)] { if !ids.is_empty() { let r = nitro_run(action, ids, &all); ok &= r.0; log.extend(r.1); } }
+        let restart = all.iter().any(|t| (on.contains(&t.id) || off.contains(&t.id)) && t.after.to_lowercase().contains("restart"));
+        let fresh = nitro_list();
+        let mut g = d.lock().unwrap();
+        // what Windows shows now decides, not what the script said
+        let missed = fresh.as_ref().map(|l| l.iter().filter(|t| on.contains(&t.id) && !t.done).count()).unwrap_or(0);
+        g.nx_msg = format!("{}{}", if ok && missed == 0 { "Done.".to_string() } else if missed > 0 { format!("{missed} did not take effect.") } else { "Finished with problems.".into() }, if restart { " Restart the PC to finish." } else { "" });
+        g.nx_log = if ok { vec![] } else { log };
+        if fresh.is_ok() || g.tweaks.is_none() { g.tweaks = Some(fresh); }
+        g.nx_busy = false;
     });
-    track_scroll(&ctx, &o);
-    if st.live || st.sub == 0 { ctx.request_repaint_after(std::time::Duration::from_millis(1000)); }
+}
+
+fn tweaks(st: &Lr) -> Vec<Tweak> { st.d.lock().unwrap().tweaks.as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default() }
+
+fn confirms(st: &mut Lr, ctx: &egui::Context) {
+    if !st.confirm_boost && !st.confirm_undo { return; }
+    let boost = st.confirm_boost;
+    let list: Vec<Tweak> = tweaks(st).into_iter().filter(|t| if boost { t.wanted() } else { t.applied }).collect();
+    let (mut go, mut no) = (false, false);
+    let (_, bg) = tools_modal(ctx, "boost", 460.0, |ui| {
+        ui.label(RichText::new(if boost { format!("Turn on {} tweak{}?", list.len(), if list.len() == 1 { "" } else { "s" }) } else { "Undo everything?".into() }).font(display(22.0)));
+        ui.add(egui::Label::new(RichText::new(if boost { "Each one can be undone later." } else { "Every setting Orbit changed goes back to what it was before." }).color(MUTED)).wrap());
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical().max_height(230.0).show(ui, |ui| for t in &list {
+            ui.horizontal(|ui| { tools_dot(ui, if t.admin { WARN } else { GOOD }); ui.add(egui::Label::new(RichText::new(&t.title).color(TEXT)).truncate()); });
+        });
+        if list.iter().any(|t| t.admin) { ui.add_space(4.0); ui.horizontal(|ui| { tools_dot(ui, WARN); ui.label(RichText::new("needs admin: Windows asks once").size(12.5).color(MUTED)); }); }
+        ui.add_space(10.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if candy_button(ui, if boost { "Boost" } else { "Undo all" }, vec2(110.0, 36.0)).clicked() { go = true; } if ghost_button(ui, "Cancel").clicked() { no = true; } });
+    });
+    if go { let ids: Vec<String> = list.into_iter().map(|t| t.id).collect(); if boost { run(st, ctx, ids, vec![]); } else { run(st, ctx, vec![], ids); } }
+    if go || no || bg { st.confirm_boost = false; st.confirm_undo = false; }
+}
+
+/// "3 changes" with Discard and Apply, under the tweak list while a switch differs from the PC.
+fn change_bar(st: &mut Lr, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let busy = st.d.lock().unwrap().nx_busy;
+    let (on, off): (Vec<_>, Vec<_>) = st.want.iter().partition(|(_, v)| **v);
+    let ids = |v: Vec<(&String, &bool)>| v.into_iter().map(|x| x.0.clone()).collect::<Vec<String>>();
+    let (on, off) = (ids(on), ids(off));
+    let (mut go, mut drop_all) = (false, false);
+    egui::Frame::new().fill(GLASS_HI).stroke(Stroke::new(1.0, Color32::from_white_alpha(30))).corner_radius(CornerRadius::same(R)).inner_margin(Margin::symmetric(18, 10)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let n = on.len() + off.len();
+            ui.label(RichText::new(format!("{n} change{}", if n == 1 { "" } else { "s" })).color(TEXT).strong());
+            ui.label(RichText::new([(on.len(), "on"), (off.len(), "off")].iter().filter(|x| x.0 > 0).map(|x| format!("{} {}", x.0, x.1)).collect::<Vec<_>>().join(", ")).color(MUTED));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_enabled_ui(!busy, |ui| { go = candy_button(ui, "Apply", vec2(110.0, 36.0)).clicked(); });
+                drop_all = ghost_button(ui, "Discard").clicked();
+            });
+        });
+    });
+    if go { run(st, &ctx, on, off); } else if drop_all { st.want.clear(); }
 }
 
 fn load_tweaks(d: &Sh, ctx: &egui::Context) {
     { let mut g = d.lock().unwrap(); g.tweaks_busy = true; g.nx_msg = "Reading your PC...".into(); }
-    job(d, ctx, |d| { let r = nitro_list(); let mut g = d.lock().unwrap(); g.nx_msg = match &r { Ok(l) => format!("{} of {} tweaks on", l.iter().filter(|t| t.applied).count(), l.len()), Err(e) => format!("Could not read the tweaks: {e}") }; g.tweaks = Some(r); g.tweaks_busy = false; });
+    job(d, ctx, |d| { let r = nitro_list(); let mut g = d.lock().unwrap(); g.nx_msg = match &r { Ok(l) => { let back = l.iter().filter(|t| t.reverted()).count(); if back > 0 { format!("Windows put {back} tweak{} back", if back == 1 { "" } else { "s" }) } else { String::new() } }, Err(e) => format!("Could not read the tweaks: {e}") }; g.tweaks = Some(r); g.tweaks_busy = false; });
 }
 
 fn glass_w(ui: &mut egui::Ui, w: f32, h: f32, add: impl FnOnce(&mut egui::Ui)) -> Rect {
@@ -124,146 +216,178 @@ fn glass_w(ui: &mut egui::Ui, w: f32, h: f32, add: impl FnOnce(&mut egui::Ui)) -
 /// `glass_w` without its own reveal (cards with a button painted over them reveal as a whole).
 fn glass_w_plain(ui: &mut egui::Ui, w: f32, h: f32, add: impl FnOnce(&mut egui::Ui)) -> Rect {
     ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::Min), |ui| {
-        egui::Frame::new().fill(GLASS).stroke(Stroke::new(1.0, Color32::from_white_alpha(18))).corner_radius(CornerRadius::same(R)).inner_margin(Margin::symmetric(18, 14))
-            .show(ui, |ui| { ui.set_width(w - 38.0); ui.set_min_height(h - 30.0); add(ui) }).response.rect
+        let r = card_frame(Margin::symmetric(18, 14)).show(ui, |ui| { ui.set_width(w - 38.0); ui.set_min_height(h - 30.0); add(ui) }).response.rect;
+        r
     }).inner
 }
 
 // ------------------------------------------------------------------ Dashboard
 fn dash(app: &mut App, st: &mut Lr, ui: &mut egui::Ui) {
     let full = ui.available_width();
-    let (s, tw) = { let d = st.d.lock().unwrap(); (d.status.clone(), d.tweaks.clone()) };
-    let list = tw.as_ref().and_then(|r| r.as_ref().ok()).cloned();
-    let rec: Vec<&Tweak> = list.iter().flatten().filter(|t| t.rec == "do" && t.unavailable.is_empty()).collect();
-    let rec_on = rec.iter().filter(|t| t.applied).count();
-    let all_on = list.is_some() && !rec.is_empty() && rec_on == rec.len();
-    reveal(ui, "lr-ready", |ui| {
-    let r = glass_w_plain(ui, full, 108.0, |ui| {
-        ui.add_space(6.0);
-        ui.label(RichText::new("Ready to boost your PC?").font(display(22.0)).color(TEXT));
-        ui.label(RichText::new(if all_on { "Every recommended tweak is on. Check Latency and Network next." } else { "Applies every recommended tweak in one go. Windows asks for admin once." }).size(13.5).color(MUTED));
-    });
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(pos2(r.right() - 106.0, r.center().y), vec2(156.0, 50.0))));
-    if candy_button(&mut child, if all_on { "Review tweaks" } else { "Start boosting" }, vec2(156.0, 50.0)).clicked() {
-        st.sub = 1;
-        if !all_on { app.toast("Review the recommended tweaks, then press Apply all recommended. Windows asks for admin once."); }
-    }
-    });
+    let (s, err, hist, msg, busy) = { let d = st.d.lock().unwrap(); (d.status.clone(), d.tweaks.as_ref().and_then(|r| r.as_ref().err()).cloned(), d.hist.clone(), d.nx_msg.clone(), d.nx_busy) };
+    let list = tweaks(st);
+    let rec: Vec<&Tweak> = list.iter().filter(|t| t.rec == "do" && t.unavailable.is_empty()).collect();
+    let (left, back): (Vec<&Tweak>, usize) = (rec.iter().filter(|t| t.wanted()).copied().collect(), list.iter().filter(|t| t.reverted()).count());
+    let ready = !rec.is_empty();
+    let frac = if ready { (rec.len() - left.len()) as f32 / rec.len() as f32 } else { 0.0 };
+    let any_on = list.iter().any(|t| t.applied);
+    let (title, sub) = if let Some(e) = err { ("Tweaks are unavailable".to_string(), e) }
+        else if !ready { ("Reading your PC...".into(), "Checking what Windows already does right.".into()) }
+        else if left.is_empty() { ("Your PC is boosted".into(), "Every recommended tweak is in effect. Next: check Latency and Network.".into()) }
+        else if back > 0 { (format!("{} to go", left.len()), format!("Windows put {back} of them back since you turned them on. Boost sets them again.")) }
+        else { (format!("{} to go", left.len()), "Boost turns on every recommended tweak that is still off.".into()) };
+    let sub = if busy || !msg.is_empty() && !msg.starts_with("Windows put") { msg.clone() } else { sub };
+    let all_done = left.is_empty();
+    let buttons = |st: &mut Lr, ui: &mut egui::Ui, w: f32| {
+        ui.add_enabled_ui(ready && !busy, |ui| if candy_button(ui, if all_done { "See tweaks" } else { "Boost now" }, vec2(w, 46.0)).clicked() { if all_done { st.sub = 1; } else { st.confirm_boost = true; } });
+        if any_on { ui.add_enabled_ui(!busy, |ui| {
+            let (r, resp) = ui.allocate_exact_size(vec2(w, 24.0), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, !busy, "Undo everything"));
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "Undo everything", FontId::proportional(12.5), if resp.hovered() { TEXT } else { MUTED });
+            if resp.clicked() { st.confirm_undo = true; }
+        }); }
+    };
+    let score = |ui: &egui::Ui, c: egui::Pos2, rad: f32| {
+        let f = ui.ctx().animate_value_with_time(egui::Id::unique("lr-score"), frac, 0.6);
+        ring(ui.painter(), c, rad, rad * 0.14, f, if frac > 0.99 { GOOD } else { ACCENT });
+        ui.painter().text(c - vec2(0.0, rad * 0.1), egui::Align2::CENTER_CENTER, if ready { format!("{:.0}", f * 100.0) } else { "--".into() }, display(rad * 0.62), TEXT);
+        ui.painter().text(c + vec2(0.0, rad * 0.37), egui::Align2::CENTER_CENTER, "BOOSTED %", FontId::proportional((rad * 0.18).clamp(9.5, 13.0)), MUTED);
+    };
+    reveal(ui, "lr-ready", |ui| glass_w_plain(ui, full, 150.0, |ui| { ui.horizontal(|ui| {
+           let (r, _) = ui.allocate_exact_size(vec2(116.0, 116.0), Sense::hover());
+           score(ui, r.center(), 52.0);
+           ui.add_space(16.0);
+           ui.allocate_ui_with_layout(vec2((ui.available_width() - 190.0).max(120.0), 116.0), Layout::top_down(Align::Min), |ui| {
+               ui.add_space(18.0);
+               ui.spacing_mut().item_spacing.y = 4.0;
+               ui.label(RichText::new(&title).font(display(24.0)).color(TEXT));
+               ui.add(egui::Label::new(RichText::new(&sub).size(13.5).color(MUTED)).wrap());
+           });
+           ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.vertical(|ui| {
+               ui.add_space(if any_on { 18.0 } else { 34.0 });
+               buttons(st, ui, 150.0);
+           }));
+       }); }));
     ui.add_space(10.0);
-    let w4 = (full - 30.0) / 4.0;
+    // live graphs, the last two minutes
+    let gap = 10.0;
+    let w3 = (full - 2.0 * gap) / 3.0;
+    let gb = |mb: u64| format!("{:.1}", mb as f64 / 1024.0);
+    let ping_col = match s.as_ref().and_then(|s| s.ping) { Some(p) => ms_col(Some(p)), None => MUTED };
     ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let checks = match &s {
-            Some(s) => [(s.online, if s.online { "Internet connected".to_string() } else { "No internet".into() }), (s.os_ok, format!("{} supported", s.os_name)),
-                (list.is_some(), if list.is_some() { "Tweak engine ready".into() } else if matches!(tw, Some(Err(_))) { "Tweak engine missing".into() } else { "Reading tweaks...".into() }), (s.warp_on, if s.warp_on { "IP hidden (WARP)".into() } else { "Real IP visible".into() })],
-            None => [(false, "Checking...".to_string()), (false, "Checking...".into()), (false, "Checking...".into()), (false, "Checking...".into())],
-        };
-        for (ok, text) in checks {
-            glass_w(ui, w4, 42.0, |ui| { ui.horizontal(|ui| { tools_dot(ui, if ok { GOOD } else { WARN }); ui.label(RichText::new(text).size(13.5).color(TEXT)); }); });
-        }
-    });
-    ui.add_space(10.0);
-    let w5 = (full - 40.0) / 5.0;
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let on = list.as_ref().map(|l| l.iter().filter(|t| t.applied).count());
-        let gb = |mb: u64| format!("{:.1}", mb as f64 / 1024.0);
-        let tiles: [(&str, String, String, String, Color32); 5] = [
-            ("Boost", if list.is_some() { format!("{rec_on}/{}", rec.len()) } else { "...".into() }, String::new(), if let Some(o) = on { format!("recommended on · {o} tweaks total") } else { "reading your PC".into() }, TEXT),
-            ("Ping", s.as_ref().and_then(|s| s.ping).map(|p| p.to_string()).unwrap_or("--".into()), "ms".into(), "to Cloudflare".into(),
-                match s.as_ref().and_then(|s| s.ping) { Some(p) if p < 40 => GOOD, Some(p) if p < 90 => WARN, Some(_) => Color32::from_rgb(240, 170, 120), None => TEXT }),
-            ("CPU", s.as_ref().map(|s| s.cpu.to_string()).unwrap_or("--".into()), "%".into(), "in use right now".into(), TEXT),
-            ("RAM", s.as_ref().map(|s| gb(s.ram_used)).unwrap_or("--".into()), s.as_ref().map(|s| format!("/{} GB", gb(s.ram_total))).unwrap_or_default(), "in use".into(), TEXT),
-            ("Game priority", s.as_ref().map(|s| if s.auto_priority { "On" } else { "Off" }).unwrap_or("--").into(), String::new(), "High priority while games run".into(), TEXT),
-        ];
-        for (k, v, unit, note, col) in tiles {
-            glass_w(ui, w5, 120.0, |ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for (k, name, value, unit, col, min_top) in [
+            (0, "CPU", s.as_ref().map(|s| s.cpu.to_string()), "%".to_string(), ACCENT, 100.0),
+            (1, "Memory", s.as_ref().map(|s| gb(s.ram_used)), s.as_ref().map(|s| format!("of {} GB", gb(s.ram_total))).unwrap_or_default(), ACCENT, 100.0),
+            (2, "Ping", s.as_ref().map(|s| s.ping.map(|p| p.to_string()).unwrap_or("--".into())), "ms to Cloudflare".into(), ping_col, 40.0f32)] {
+            glass_w(ui, w3, 132.0, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                tools_kicker(ui, k, MUTED);
-                ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 3.0; ui.label(RichText::new(v).font(display(27.0)).color(col)); if !unit.is_empty() { ui.label(RichText::new(unit).size(12.0).color(MUTED)); } });
-                ui.add(egui::Label::new(RichText::new(note).size(12.0).color(MUTED)).wrap());
+                tools_kicker(ui, name, MUTED);
+                ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 5.0; ui.label(RichText::new(value.unwrap_or("--".into())).font(display(26.0)).color(if k == 2 { col } else { TEXT })); ui.label(RichText::new(unit).size(12.0).color(MUTED)); });
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
+                let v: Vec<Option<f32>> = hist.iter().map(|h| h[k]).collect();
+                spark(ui.painter(), r, &v, 60, v.iter().flatten().fold(min_top, |a, b| a.max(*b)), col);
             });
         }
+    });
+    ui.add_space(10.0);
+    let w2 = (full - gap) / 2.0;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        glass_w(ui, w2, 190.0, |ui| {
+            tools_kicker(ui, "Still off", MUTED);
+            ui.add_space(4.0);
+            if ready && left.is_empty() { ui.label(RichText::new("Nothing. All recommended tweaks are in effect.").color(MUTED)); }
+            for t in left.iter().take(4) {
+                ui.horizontal(|ui| {
+                    tools_dot(ui, WARN);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if t.reverted() { tag(ui, "PUT BACK", false); } ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(&t.title).color(TEXT)).truncate())); });
+                });
+            }
+            if left.len() > 4 && arrow_link(ui, &format!("{} more", left.len() - 4), true, 13.0).clicked() { st.sub = 1; }
+        });
+        glass_w(ui, w2, 190.0, |ui| {
+            tools_kicker(ui, "Checks", MUTED);
+            ui.add_space(4.0);
+            if let Some(s) = &s {
+                for (ok, text) in [(s.online, if s.online { "Internet connected".to_string() } else { "No internet".into() }), (s.os_ok, if s.os_ok { format!("{} supported", s.os_name) } else { format!("{} is too old for some tweaks", s.os_name) }),
+                    (s.warp_on, if s.warp_on { "IP hidden by WARP".into() } else { "Your real IP is visible to servers".into() })] {
+                    ui.horizontal(|ui| { tools_dot(ui, if ok { GOOD } else { WARN }); ui.label(RichText::new(text).color(TEXT)); });
+                }
+                ui.add_space(4.0);
+                let mut on = st.prio.unwrap_or(s.auto_priority);
+                if tools_switch_row(ui, &mut on, "High priority for games", "Windows gives a running game the CPU first.") { st.prio = Some(set_auto_priority(on)); if !on { app.toast("Running games go back to normal priority within 10 seconds."); } }
+            } else { ui.label(RichText::new("Checking...").color(MUTED)); }
+        });
     });
 }
 
 // ------------------------------------------------------------------ Boost (Nitro tweaks)
 fn boost(st: &mut Lr, ui: &mut egui::Ui) {
-    let ctx = ui.ctx().clone();
-    let (tw, msg, log, busy) = { let d = st.d.lock().unwrap(); (d.tweaks.clone(), d.nx_msg.clone(), d.nx_log.clone(), d.nx_busy || d.tweaks_busy) };
-    let list = tw.and_then(|r| r.ok()).unwrap_or_default();
-    let mut run: Option<(&str, Vec<String>)> = None;
-    ui.horizontal(|ui| {
-        ui.add_enabled_ui(!busy, |ui| {
-            if candy_button(ui, "Apply all recommended", vec2(190.0, 38.0)).clicked() { run = Some(("apply", list.iter().filter(|t| t.rec == "do" && !t.applied && t.unavailable.is_empty()).map(|t| t.id.clone()).collect())); if run.as_ref().unwrap().1.is_empty() { st.d.lock().unwrap().nx_msg = "All recommended tweaks are already on.".into(); run = None; } }
-            if ghost_button(ui, "Apply ticked").clicked() { run = Some(("apply", st.ticked.iter().cloned().collect())); }
-            if ghost_button(ui, "Undo ticked").clicked() { run = Some(("undo", st.ticked.iter().cloned().collect())); }
-        });
-        if busy { ui.spinner(); }
-        ui.label(RichText::new(&msg).size(13.0).color(MUTED));
-    });
-    if let Some((action, ids)) = run {
-        if ids.is_empty() { st.d.lock().unwrap().nx_msg = "Tick some tweaks first.".into(); }
-        else {
-            { let mut d = st.d.lock().unwrap(); d.nx_busy = true; d.nx_msg = format!("{} {} tweak{}... (accept the admin prompt if Windows asks)", if action == "apply" { "Applying" } else { "Undoing" }, ids.len(), if ids.len() > 1 { "s" } else { "" }); }
-            let all = list.clone();
-            let action = action.to_string();
-            job(&st.d, &ctx, move |d| {
-                let (ok, log) = nitro_run(&action, &ids, &all);
-                let fresh = nitro_list();
-                let mut g = d.lock().unwrap();
-                let on = fresh.as_ref().map(|l| format!("{} of {} tweaks on", l.iter().filter(|t| t.applied).count(), l.len())).unwrap_or_default();
-                g.nx_msg = format!("{}{on}{}", if ok { "Done. " } else { "Finished with problems. " }, if action == "apply" { " · restart the PC for everything to kick in" } else { "" });
-                g.nx_log = log; g.tweaks = Some(fresh); g.nx_busy = false;
-            });
-            st.ticked.clear();
-        }
+    const GROUPS: [(&str, &str); 7] = [("", "All"), ("gaming", "Gaming"), ("minecraft", "Minecraft"), ("network", "Network"), ("startup", "Startup"), ("bloat", "Bloat"), ("privacy", "Privacy")];
+    let (msg, log, busy, err) = { let d = st.d.lock().unwrap(); (d.nx_msg.clone(), d.nx_log.clone(), d.nx_busy || d.tweaks_busy, d.tweaks.as_ref().and_then(|r| r.as_ref().err()).cloned()) };
+    let list = tweaks(st);
+    if list.is_empty() {
+        if let Some(e) = err { empty_state(ui, "Tweaks unavailable", &e); } else { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new(&msg).color(MUTED)); }); }
+        return;
     }
+    ui.horizontal(|ui| {
+        segmented(ui, &GROUPS.map(|g| g.1), &mut st.group);
+        if busy { ui.spinner(); }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let off: Vec<&Tweak> = list.iter().filter(|t| t.wanted()).collect();
+            if !off.is_empty() && small_button(ui, &format!("Switch on {} recommended", off.len()), true, !busy).clicked() { for t in off { st.want.insert(t.id.clone(), true); } }
+        });
+    });
+    if !msg.is_empty() { ui.add_space(4.0); ui.label(RichText::new(&msg).size(13.0).color(MUTED)); }
     if !log.is_empty() {
         ui.add_space(6.0);
         egui::Frame::new().fill(Color32::from_rgba_premultiplied(3, 4, 6, 220)).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            for l in log.iter().rev().take(30).rev() { ui.label(RichText::new(l).monospace().size(11.5).color(if l.starts_with("ERROR") { WARN } else { MUTED })); }
+            for l in log.iter().rev().take(30).rev() { ui.add(egui::Label::new(RichText::new(l).monospace().size(11.5).color(if l.starts_with("ERROR") { WARN } else { MUTED })).wrap()); }
         });
     }
-    if list.is_empty() {
-        if let Some(Err(e)) = &st.d.lock().unwrap().tweaks { empty_state(ui, "Tweaks unavailable", e); }
-        return;
-    }
-    for (g, name) in [("gaming", "Gaming"), ("minecraft", "Minecraft"), ("network", "Network"), ("startup", "Startup apps"), ("bloat", "Bloat apps"), ("privacy", "Privacy")] {
-        let items: Vec<&Tweak> = list.iter().filter(|t| t.group == g).collect();
+    let group = st.group;
+    for (g, name) in GROUPS.iter().skip(1).filter(|g| group == 0 || GROUPS[group].0 == g.0) {
+        let items: Vec<&Tweak> = list.iter().filter(|t| t.group == *g).collect();
         if items.is_empty() { continue; }
         ui.add_space(14.0);
-        ui.horizontal(|ui| { ui.label(RichText::new(name).font(display(18.0)).color(TEXT)); ui.label(RichText::new(format!("{}/{} on", items.iter().filter(|t| t.applied).count(), items.len())).size(12.0).color(MUTED)); });
-        let w = (ui.available_width() - 10.0) / 2.0;
-        for pair in items.chunks(2) {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                for t in pair {
-                    glass_w(ui, w, 0.0, |ui| {
-                        ui.horizontal_top(|ui| {
-                            let mut on = st.ticked.contains(&t.id);
-                            if tools_check(ui, &mut on, t.unavailable.is_empty()) { if on { st.ticked.insert(t.id.clone()); } else { st.ticked.remove(&t.id); } }
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 3.0;
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                    ui.label(RichText::new(&t.title).color(TEXT).strong());
-                                    if t.applied { tag(ui, "ON", true); }
-                                    if t.admin { tag(ui, "ADMIN", false); }
-                                    let gain = match t.gain.as_str() { "real" => "REAL GAIN", "small" => "SMALL", "placebo" => "PLACEBO", "tradeoff" => "TRADE-OFF", "privacy" => "PRIVACY", "clean" => "CLEANUP", _ => "" };
-                                    if !gain.is_empty() { tag(ui, gain, false); }
-                                });
-                                let why = if t.unavailable.is_empty() { t.why.clone() } else { format!("{} ({})", t.why, t.unavailable) };
-                                ui.add(egui::Label::new(RichText::new(why).size(12.5).color(MUTED)).wrap());
-                            });
-                        });
-                    });
-                }
-            });
-            ui.add_space(8.0);
+        ui.horizontal(|ui| { ui.label(RichText::new(*name).font(display(18.0)).color(TEXT)); ui.label(RichText::new(format!("{} of {} on", items.iter().filter(|t| t.done).count(), items.len())).size(12.0).color(MUTED)); });
+        let cols = 2;
+        let w = (ui.available_width() - 10.0 * (cols - 1) as f32) / cols as f32;
+        for pair in items.chunks(cols) {
+            ui.horizontal_top(|ui| { ui.spacing_mut().item_spacing.x = 10.0; for t in pair { tweak_card(st, ui, t, w, busy); } });
+            ui.add_space(4.0);
         }
     }
+}
+
+fn tweak_card(st: &mut Lr, ui: &mut egui::Ui, t: &Tweak, w: f32, busy: bool) {
+    let h = 92.0;
+    let r = glass_w(ui, w, h, |ui| { ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(vec2(ui.available_width() - 54.0, h - 30.0), Layout::top_down(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let mark = if t.reverted() { "PUT BACK" } else { match t.gain.as_str() { "real" => "REAL GAIN", "placebo" => "PLACEBO", "tradeoff" => "TRADE-OFF", _ => "" } };
+                let room = ui.available_width() - if mark.is_empty() { 0.0 } else { 84.0 };
+                ui.scope(|ui| { ui.set_max_width(room); ui.add(egui::Label::new(RichText::new(&t.title).color(TEXT).strong()).truncate()); });
+                if !mark.is_empty() { tag(ui, mark, t.gain == "real" && !t.reverted()); }
+            });
+            let why = if t.unavailable.is_empty() { t.why.clone() } else { format!("{} ({})", t.why, t.unavailable) };
+            let mut job = egui::text::LayoutJob::simple(why.clone(), FontId::proportional(12.5), MUTED, ui.available_width());
+            job.wrap.max_rows = 2;
+            ui.add(egui::Label::new(job)).on_hover_text(why);
+        });
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            // on but not by Orbit: there is nothing saved to go back to, so the switch only shows it
+            let theirs = t.done && !t.applied;
+            let mut on = st.want.get(&t.id).copied().unwrap_or(t.done);
+            let resp = ui.add_enabled_ui(!busy && t.unavailable.is_empty() && !theirs, |ui| switch(ui, &mut on)).inner;
+            if resp { if on == t.done { st.want.remove(&t.id); } else { st.want.insert(t.id.clone(), on); } }
+        });
+    }); });
+    if t.done && !t.applied { ui.interact(r, ui.scope_id().with(("theirs", &t.id)), Sense::hover()).on_hover_text("Already set on this PC before Orbit, so there is nothing to undo."); }
 }
 
 // ------------------------------------------------------------------ Latency
@@ -271,7 +395,12 @@ fn ping(st: &Lr, ctx: &egui::Context) {
     if st.d.lock().unwrap().ping_busy { return; }
     st.d.lock().unwrap().ping_busy = true;
     let targets = st.targets.clone();
-    job(&st.d, ctx, move |d| { let r = latency(&targets); let mut g = d.lock().unwrap(); g.ping = Some(r); g.ping_busy = false; });
+    job(&st.d, ctx, move |d| {
+        let r = latency(&targets);
+        let mut g = d.lock().unwrap();
+        for x in &r { let t = g.trail.entry(format!("{}:{}", x.host, x.port)).or_default(); t.extend(&x.samples); let extra = t.len().saturating_sub(64); t.drain(..extra); }
+        g.ping = Some(r); g.ping_busy = false;
+    });
 }
 
 fn save_targets(app: &mut App, st: &Lr) {
@@ -283,7 +412,7 @@ fn ms_col(v: Option<u32>) -> Color32 { match v { Some(p) if p < 40 => GOOD, Some
 
 fn latency_tab(app: &mut App, st: &mut Lr, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    let (rows, busy) = { let d = st.d.lock().unwrap(); (d.ping.clone(), d.ping_busy) };
+    let (rows, busy, trail) = { let d = st.d.lock().unwrap(); (d.ping.clone(), d.ping_busy, d.trail.clone()) };
     ui.horizontal(|ui| {
         if ui.add_enabled_ui(!busy, |ui| candy_button(ui, "Test now", vec2(110.0, 36.0))).inner.clicked() { ping(st, &ctx); }
         switch(ui, &mut st.live);
@@ -320,20 +449,12 @@ fn latency_tab(app: &mut App, st: &mut Lr, ui: &mut egui::Ui) {
                         ui.allocate_ui_with_layout(vec2(240.0, 40.0), Layout::left_to_right(Align::Center), |ui| {
                             ui.set_min_width(240.0);
                             for (k, v) in [("min", r.min.map(|v| v.to_string()).unwrap_or("--".into())), ("jitter", format!("{}", r.jitter)), ("loss", format!("{}%", r.loss))] {
-                                ui.label(RichText::new(k).size(12.0).color(DIM)); ui.label(RichText::new(v).size(13.0).color(TEXT).strong());
+                                ui.label(RichText::new(k).size(12.0).color(MUTED)); ui.label(RichText::new(v).size(13.0).color(TEXT).strong());
                             }
                         });
-                        let (b, _) = ui.allocate_exact_size(vec2((ui.available_width() - 34.0).max(60.0), 30.0), Sense::hover());
-                        let max = r.samples.iter().flatten().cloned().fold(60.0, f64::max);
-                        let n = r.samples.len().max(1) as f32;
-                        let bw = b.width() / n;
-                        for (k, s) in r.samples.iter().enumerate() {
-                            let x = b.left() + k as f32 * bw;
-                            match s {
-                                Some(v) => { let h = ((v / max) as f32 * 30.0).max(2.0); ui.painter().rect_filled(Rect::from_min_max(pos2(x, b.bottom() - h), pos2(x + bw * 0.75, b.bottom())), CornerRadius::same(1), ms_col(Some(*v as u32)).gamma_multiply(0.85)); }
-                                None => { ui.painter().rect_filled(Rect::from_min_max(pos2(x, b.top()), pos2(x + bw * 0.75, b.bottom())), CornerRadius::same(1), Color32::from_rgba_unmultiplied(240, 170, 120, 60)); }
-                            }
-                        }
+                        let (b, _) = ui.allocate_exact_size(vec2((ui.available_width() - 34.0).max(60.0), 34.0), Sense::hover());
+                        let v: Vec<Option<f32>> = trail.get(&format!("{}:{}", r.host, r.port)).unwrap_or(&r.samples).iter().map(|s| s.map(|v| v as f32)).collect();
+                        spark(ui.painter(), b, &v, v.len(), v.iter().flatten().fold(60.0, |a, b| a.max(*b)), ms_col(r.avg));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| if tools_x(ui) { remove = Some(i); });
                 });
@@ -352,6 +473,11 @@ fn dns_run(d: &Sh, ctx: &egui::Context) {
     job(d, ctx, |d| { let r = dns_bench(); let mut g = d.lock().unwrap(); g.dns = Some(r); g.dns_busy = false; });
 }
 
+fn use_dns(st: &Lr, ctx: &egui::Context, servers: Vec<String>) {
+    st.d.lock().unwrap().dns_msg = "Switching DNS... (accept the admin prompt)".into();
+    job(&st.d, ctx, move |d| { let res = dns_set(Some(&servers)); d.lock().unwrap().dns_msg = res.err().unwrap_or_else(|| "Switched. Put it back any time with the button below.".into()); let b = dns_bench(); d.lock().unwrap().dns = Some(b); });
+}
+
 fn network_tab(st: &mut Lr, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let (bench, busy, msg, restore, nx_busy, log) = { let d = st.d.lock().unwrap(); (d.dns.clone(), d.dns_busy, d.dns_msg.clone(), d.status.as_ref().is_some_and(|s| s.dns_restore) || state_dir().join("orbit-dns-prev.json").exists(), d.nx_busy, d.nx_log.clone()) };
@@ -360,7 +486,15 @@ fn network_tab(st: &mut Lr, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("DNS speed").font(display(18.0)).color(TEXT));
             if let Some(b) = &bench { ui.label(RichText::new(format!("Now: {} · {}", b.adapter, if b.current.is_empty() { "automatic".into() } else { b.current.join(", ") })).size(12.5).color(MUTED)); }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if ui.add_enabled(!busy, egui::Button::new("Test again")).clicked() { dns_run(&st.d, &ctx); } if busy { ui.spinner(); } });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| { 
+                if small_button(ui, "Test again", false, !busy).clicked() { dns_run(&st.d, &ctx); }
+                if let Some(b) = &bench {
+                    let now = b.rows.iter().find(|r| r.current).and_then(|r| r.ms);
+                    if let Some(f) = b.rows.first().filter(|f| !f.current && f.ms.is_some_and(|m| now.is_none_or(|n| m + 5 <= n))) { if small_button(ui, &format!("Use {}", f.name), true, !busy).clicked() { use_dns(st, &ctx, f.servers.clone()); } }
+                    else if b.rows.iter().any(|r| r.current) { ui.label(RichText::new("You already use a fast one").size(12.5).color(GOOD)); }
+                }
+                if busy { ui.spinner(); }
+             });
         });
         ui.add_space(6.0);
         match &bench {
@@ -382,9 +516,7 @@ fn network_tab(st: &mut Lr, ui: &mut egui::Ui) {
                             tools_bar(ui.painter(), m, frac, match r.ms { Some(v) if v <= 35 => GOOD, Some(v) if v <= 70 => WARN, _ => Color32::from_rgb(240, 170, 120) });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if !r.current && ui.small_button("Use").clicked() {
-                                    st.d.lock().unwrap().dns_msg = "Switching DNS... (accept the admin prompt)".into();
-                                    let servers = r.servers.clone();
-                                    job(&st.d, &ctx, move |d| { let res = dns_set(Some(&servers)); d.lock().unwrap().dns_msg = res.err().unwrap_or_else(|| "Switched. Put it back any time with the button below.".into()); let b = dns_bench(); d.lock().unwrap().dns = Some(b); });
+                                    use_dns(st, &ctx, r.servers.clone());
                                 }
                                 ui.label(RichText::new(r.ms.map(|v| format!("{v} ms")).unwrap_or("no answer".into())).color(TEXT).strong());
                             });

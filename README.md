@@ -6,6 +6,8 @@ A Minecraft 1.21.11 launcher and client for Fabric, built for low stutter and hi
   - Microsoft or offline sign-in.
   - OpenGL (Sodium) or Vulkan (VulkanMod).
   - Auto-optimize, a Modrinth browser, skins and capes, Ranked, and a playtime card.
+- **Native launcher** (Rust, `native/`): the same launcher without Electron; what the download contains.
+- **Orbit Vulkan** (Java, `vulkan-mod/`, LGPL-3.0): makes VulkanMod faster. Loaded when the renderer is Vulkan.
 - **In-game agent** (Java, `agent/`): a Java agent that changes the game at load time (ASM), no Fabric mod needed. It adds:
   - the Orbit main menu, with a player you can grab and throw
   - a join animation and loading card

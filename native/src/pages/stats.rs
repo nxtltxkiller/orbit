@@ -51,7 +51,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui, content: Rect, _t: f32) {
     let winter = app.winter;
     ui.scope_builder(egui::UiBuilder::new().max_rect(content.shrink2(vec2(12.0, 0.0))), |ui| {
         smooth_scroll(ui, "stats", None, |ui| {
-            ui.set_max_width(980.0);
+            ui.set_max_width(980f32.min(ui.available_width()));
             ui.spacing_mut().item_spacing.y = 0.0;
             reveal(ui, "st-head", |ui| ui.horizontal(|ui| {
                 rise_title(ui, "Stats", display(H2), TEXT);

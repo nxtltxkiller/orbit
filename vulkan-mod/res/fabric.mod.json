@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "orbit_vulkan",
+  "version": "1.1.0",
+  "name": "Orbit Vulkan",
+  "description": "Makes VulkanMod faster: the graphics card gets its work, and Windows its finished picture, from a second CPU core instead of the one that draws the game.",
+  "license": "LGPL-3.0-only",
+  "environment": "client",
+  "mixins": ["orbit_vulkan.mixins.json"],
+  "depends": { "minecraft": "1.21.11", "vulkanmod": "0.6.8+1.21.11" }
+}

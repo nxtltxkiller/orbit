@@ -1830,7 +1830,7 @@ public final class Pets {
             int packed = tex == null ? -1 : variantOf(tex);
             UUID who = whoOf(state, tex);
             if (Director.trimOthers() && who != null && !who.equals(self())) return;   // combat (Competitive) or lobby: only your own
-            final int[] wear = who == null ? null : who.equals(self()) ? myCos() : cos.get(who);
+            final int[] wear = who == null ? TitleMenu.TEST_WEAR ? myCos() : null : who.equals(self()) ? myCos() : cos.get(who);
             // No signed pet code in the skin: still draw what this Orbit player wears (always for yourself, and for
             // anyone who sent their clothes on the relay). The code only sets a default pet now.
             if (packed < 0) { if (wear == null && (who == null || !playing.containsKey(who))) return; packed = 255; }
@@ -1867,7 +1867,7 @@ public final class Pets {
                 submitCustom.invoke(queue, matrices, hat == 2 ? whiteGlow() : whiteLayer(), hatDraw);
             }
             // far players (32+ blocks): skip the particle-heavy effects you couldn't see anyway (big FPS win in crowded lobbies)
-            final boolean near = distSq(state) < 32 * 32;
+            final boolean near = distSq(state) < 32 * 32 && !TitleMenu.close(state);
             final int trail = !near ? 0 : wear != null && wear.length > 11 ? Math.min(wear[11], TRAILS.length - 1) : 0;
             if (trail > 0 && !Hud.lite()) {
                 final float ampT = Refl.field(state, "field_53451").getFloat(state);
@@ -1893,7 +1893,7 @@ public final class Pets {
             if (wings > 0) {
                 final float amp = Refl.field(state, "field_53451").getFloat(state);
                 final boolean glide = wearsElytra(state) && (ELYTRA_TEST ? System.currentTimeMillis() / 4000 % 2 == 1 : Refl.field(state, "field_53411").getBoolean(state));
-                final int wSize = wear.length > 6 ? wear[6] : 100, wY = wear.length > 7 ? wear[7] : 0, wZ = wear.length > 8 ? wear[8] : 0;
+                final int size0 = wear.length > 6 ? wear[6] : 100, wSize = TitleMenu.close(state) ? Math.min(size0, 100) : size0 /* on the main menu they stay clear of the words */, wY = wear.length > 7 ? wear[7] : 0, wZ = wear.length > 8 ? wear[8] : 0;
                 Object wingDraw = pooled(((entry, vc) -> { drawWings(entry, vc, light, wings, age, sneak, amp, wSize, wY, wZ, glide); if (who != null) wingsSeen.put(who, System.currentTimeMillis()); }));
                 submitCustom.invoke(queue, matrices, whiteLayer(), wingDraw);   // solid layer: glowing ones are drawn full-bright instead (see-through flickered)
             }

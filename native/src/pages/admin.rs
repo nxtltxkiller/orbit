@@ -112,8 +112,9 @@ fn page(app: &mut App, st: &mut Adm, ui: &mut egui::Ui) {
 }
 
 fn grid(ui: &mut egui::Ui, items: Vec<(String, String)>) {
-    let w = (ui.available_width() - 30.0) / 4.0;
-    for row in items.chunks(4) {
+    let cols = 4;
+    let w = (ui.available_width() - 10.0 * (cols - 1) as f32) / cols as f32;
+    for row in items.chunks(cols) {
         reveal(ui, ("adm-row", &row[0].0), |ui| ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             for (a, b) in row {

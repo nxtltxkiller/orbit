@@ -7,7 +7,6 @@ mod admin;
 mod ai;
 pub(crate) mod clips;
 mod games;
-mod hud;
 mod import;
 mod log;
 mod mods_page;
@@ -37,6 +36,9 @@ pub(crate) fn install_mod(instance: &std::path::Path, data: &std::path::Path, sl
 pub(crate) use party::{dock as party_dock, popup as party_popup, tick as party_tick};
 pub(crate) use tune::pack::install_starter;
 
+/// LiquidRebounce's "High priority for games" runs from Orbit's start, not from the page's first visit.
+pub(crate) use rebounce::{engine::processes, start_priority_loop};
+pub(crate) use skins::fresh as fresh_account;
 /// Another account is active now: pages that loaded the old one's data start over.
 pub(crate) fn account_changed(app: &mut App) { skins::forget(app); ranked::forget(app); }
 /// A player's face (mc-heads.net, cached on disk like the Play page's player list).
@@ -47,14 +49,14 @@ pub(crate) fn head(app: &mut App, ctx: &egui::Context, who: &str) -> Option<egui
 }
 
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
-pub enum Page { Games, Play, Clips, Mods, Packs, Speedrun, Hud, Skins, Winter, Ranked, Ai, Stats, Tune, Rebounce, Support, Log, Admin }
+pub enum Page { Games, Play, Clips, Mods, Packs, Speedrun, Skins, Winter, Ranked, Ai, Stats, Tune, Rebounce, Support, Log, Admin }
 
 impl Page {
-    pub const MAIN: [Page; 12] = [Page::Games, Page::Play, Page::Clips, Page::Mods, Page::Packs, Page::Speedrun, Page::Hud, Page::Skins, Page::Winter, Page::Ranked, Page::Ai, Page::Stats];
+    pub const MAIN: [Page; 11] = [Page::Games, Page::Play, Page::Clips, Page::Mods, Page::Packs, Page::Speedrun, Page::Skins, Page::Winter, Page::Ranked, Page::Ai, Page::Stats];
     pub const MORE: [Page; 5] = [Page::Tune, Page::Rebounce, Page::Support, Page::Log, Page::Admin];
     pub fn label(self) -> &'static str {
         match self {
-            Page::Games => "Games", Page::Play => "Play", Page::Clips => "Clips", Page::Mods => "Mods", Page::Packs => "Modpacks", Page::Speedrun => "Speedrun", Page::Hud => "HUD",
+            Page::Games => "Games", Page::Play => "Play", Page::Clips => "Clips", Page::Mods => "Mods", Page::Packs => "Modpacks", Page::Speedrun => "Speedrun",
             Page::Skins => "Skins", Page::Winter => "Winter", Page::Ranked => "Ranked", Page::Ai => "AI", Page::Stats => "Stats", Page::Tune => "Tune",
             Page::Rebounce => "LiquidRebounce", Page::Support => "Support", Page::Log => "Log", Page::Admin => "Admin",
         }
@@ -62,7 +64,7 @@ impl Page {
     /// ORBIT_PAGE=<id> starts on a page (test runs); ids are the web Orbit's data-tab names.
     pub fn from_id(id: &str) -> Option<Page> {
         Some(match id {
-            "games" => Page::Games, "play" => Page::Play, "clips" => Page::Clips, "mods" => Page::Mods, "packs" => Page::Packs, "speedrun" => Page::Speedrun, "hud" => Page::Hud,
+            "games" => Page::Games, "play" => Page::Play, "clips" => Page::Clips, "mods" => Page::Mods, "packs" => Page::Packs, "speedrun" => Page::Speedrun,
             "skins" => Page::Skins, "winter" => Page::Winter, "ranked" => Page::Ranked, "ai" => Page::Ai, "history" | "stats" => Page::Stats,
             "settings" | "tune" => Page::Tune, "nitro" | "rebounce" => Page::Rebounce, "support" => Page::Support, "console" | "log" | "logs" => Page::Log, "admin" => Page::Admin,
             _ => return None,
@@ -81,7 +83,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, content: Rect, t: f32) {
         Page::Mods => mods_page::ui(app, ui, content, t),
         Page::Packs => packs::ui(app, ui, content, t),
         Page::Speedrun => speedrun::ui(app, ui, content, t),
-        Page::Hud => hud::ui(app, ui, content, t),
         Page::Skins => skins::ui(app, ui, content, t),
         Page::Winter => winter::ui(app, ui, content, t),
         Page::Ranked => ranked::ui(app, ui, content, t),

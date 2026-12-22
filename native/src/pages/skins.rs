@@ -25,7 +25,6 @@ const GOLD: Color32 = Color32::from_rgb(255, 211, 92);
 
 struct Item { e: Entry, img: image::RgbaImage, accent: (f32, f32), tex: TextureHandle, front: [TextureHandle; 2], back: [TextureHandle; 2], bunny: Option<TextureHandle> }
 struct AcctCape { c: wardrobe::AcctCape, thumb: Option<TextureHandle>, tex: Option<TextureHandle> }
-struct CapeTex { frames: Vec<TextureHandle>, glow: Vec<TextureHandle> }
 #[derive(PartialEq, Clone)]
 enum Acct { None, Loading, Ready, Error(String) }
 
@@ -35,12 +34,12 @@ struct St {
     acct: Acct, profile: Option<Profile>, current_id: Option<String>,
     capes: Vec<AcctCape>, cape_want: Option<String>,
     ocapes: Vec<Cape>, ocape_want: Option<String>, pet_unlocked: bool, pet_want: Option<String>,
-    thumbs: HashMap<String, TextureHandle>, pets: HashMap<String, TextureHandle>, cape_tex: HashMap<String, CapeTex>, cape_loading: HashSet<String>,
+    thumbs: HashMap<String, TextureHandle>, pets: HashMap<String, TextureHandle>, cape_tex: HashMap<String, capes::Worn>, cape_loading: HashSet<String>,
     pose: usize, layer: bool, busy: bool, yaw: f32, vel: f32, last_t: f32,
     player: String, copying: bool, code: String, name_edit: Option<(String, String)>, remove_armed: f32,
     owner_name: String, owner_ticks: HashSet<String>, grants: Vec<Value>, granting: bool,
     emote: Option<(&'static str, f32)>, celebrate: f32, flash: Option<(String, f32)>,
-    hue: f32, sat: f32,
+    hue: f32, sat: f32, tab: usize,
 }
 impl Default for St {
     fn default() -> Self {
@@ -51,7 +50,7 @@ impl Default for St {
             pose: env("ORBIT_SKINS_POSE").and_then(|p| POSES.iter().position(|x| x.eq_ignore_ascii_case(&p))).unwrap_or(0), layer: true, busy: false,
             yaw: env("ORBIT_SKINS_YAW").and_then(|y| y.parse::<f32>().ok()).unwrap_or(-24.0).to_radians(), vel: 0.0, last_t: 0.0,
             player: String::new(), copying: false, code: String::new(), name_edit: None, remove_armed: -10.0,
-            owner_name: String::new(), owner_ticks: HashSet::new(), grants: vec![], granting: false, emote: None, celebrate: -10.0, flash: None, hue: 185.0, sat: 0.38,
+            owner_name: String::new(), owner_ticks: HashSet::new(), grants: vec![], granting: false, emote: None, celebrate: -10.0, flash: None, tab: std::env::var("ORBIT_SKINS_TAB").ok().and_then(|v| v.parse().ok()).unwrap_or(0), hue: 185.0, sat: 0.38,
         }
     }
 }
@@ -124,10 +123,9 @@ fn reload_ocapes(app: &mut App) {
 
 fn load_thumbs(ctx: &egui::Context) {
     bg(ctx, |ctx| {
-        let dir = capes::cape_dir();
         for c in capes::catalog() {
-            let Ok(img) = image::open(dir.join(format!("{}.png", c.id))) else { continue };
-            let th = art::cape_thumb(&img.to_rgba8());
+            let Some(img) = capes::open(&format!("{}.jpg", c.id)) else { continue };
+            let th = art::cape_thumb(&img);
             post(&ctx, move |app, ctx| { let t = tex(ctx, format!("ocape-thumb-{}", c.id), &th, false); app.state::<St>().thumbs.insert(c.id, t); });
         }
         let pdir = capes::assets().join("pets");
@@ -145,24 +143,17 @@ fn load_cape_tex(st: &mut St, ctx: &egui::Context, id: &str) {
     let Some(c) = st.ocapes.iter().find(|c| c.id == id).cloned() else { return };
     st.cape_loading.insert(id.to_string());
     bg(ctx, move |ctx| {
-        let dir = capes::cape_dir();
-        let read = |n: String| image::open(dir.join(n)).ok().map(|i| art::fit(i.to_rgba8(), 768));
-        let mut frames: Vec<_> = (0..c.frames).filter_map(|i| read(format!("{}_{i}.png", c.id))).collect();
-        if frames.is_empty() { frames.extend(read(format!("{}.png", c.id))); }
-        let mut glow: Vec<_> = if c.frames > 0 && !c.pack { (0..c.frames).filter_map(|i| read(format!("{}_{i}_glow.png", c.id))).collect() } else { vec![] };
-        if glow.is_empty() { glow.extend(read(format!("{}_glow.png", c.id))); }
+        let art = capes::Art::read(&c.id);
         post(&ctx, move |app, ctx| {
-            let n = |v: &[image::RgbaImage], k: &str| v.iter().enumerate().map(|(i, f)| tex(ctx, format!("ocape-{}-{k}{i}", c.id), f, f.width() <= 64)).collect::<Vec<_>>();
-            let t = CapeTex { frames: n(&frames, "f"), glow: n(&glow, "g") };
             let st = app.state::<St>();
             st.cape_loading.remove(&c.id);
-            st.cape_tex.insert(c.id, t);
+            if let Some(a) = art { st.cape_tex.insert(c.id.clone(), capes::Worn::new(ctx, &format!("ocape-{}", c.id), a)); }
         });
     });
 }
 
 /// The account with a Minecraft token good for 10 more minutes (refreshed and saved if needed).
-fn fresh(sh: &Arc<Mutex<crate::Shared>>, file: &Path) -> Result<Value, String> {
+pub(crate) fn fresh(sh: &Arc<Mutex<crate::Shared>>, file: &Path) -> Result<Value, String> {
     let a = sh.lock().unwrap().account.clone().ok_or("Sign in with Microsoft to change your skin.")?;
     let f = auth::ensure_fresh(a.clone())?;
     if f != a {
@@ -595,6 +586,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui, content: Rect, t: f32) {
         let st = app.state::<St>();
         let (h, s) = st.sel_item().map(|i| i.accent).unwrap_or((185.0, 0.38));
         let s = if !(18.0..=335.0).contains(&h) { 0.1 } else { s.min(0.38) };
+        let (h, s) = (h, s); // the redesigns keep one colour
         st.hue = ctx.animate_value_with_time(Id::new("sk-hue"), h, 1.1);
         st.sat = ctx.animate_value_with_time(Id::new("sk-sat"), s, 1.1);
         (st.hue, st.sat)
@@ -625,8 +617,13 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui, content: Rect, t: f32) {
         track_scroll(ui.ctx(), &o);
     });
 
-    // a file dragged over the window
-    if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+    drop_hint(ui, content);
+    if motion || app.state::<St>().busy { ctx.request_repaint(); }
+}
+
+/// A file dragged over the window.
+fn drop_hint(ui: &mut egui::Ui, content: Rect) {
+    if ui.ctx().input(|i| !i.raw.hovered_files.is_empty()) {
         let p = ui.painter();
         p.rect_filled(content, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(4, 7, 10, 160));
         let b = Rect::from_center_size(content.center(), vec2(420.0, 170.0));
@@ -635,7 +632,6 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui, content: Rect, t: f32) {
         p.text(b.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, "Drop to add your skin", display(26.0), TEXT);
         p.text(b.center() + vec2(0.0, 22.0), Align2::CENTER_CENTER, "64 × 64 PNG, straight into your wardrobe", FontId::proportional(13.0), MUTED);
     }
-    if motion || app.state::<St>().busy { ctx.request_repaint(); }
 }
 
 // ---------------------------------------------------------------- right: the pinned preview + controls
@@ -747,6 +743,7 @@ fn draw_model(app: &mut App, ui: &egui::Ui, ctx: &egui::Context, model: Rect, t:
     let Some(sel) = st.sel.clone() else { return };
     let want_o = st.ocape_want.clone().unwrap_or(wo);
     if !want_o.is_empty() { load_cape_tex(st, ctx, &want_o); }
+    let ocape = st.cape_tex.get_mut(&want_o).map(|c| c.now(ctx, ctx.input(|i| i.time), motion));
     let want_p = st.pet_want.clone().unwrap_or(wp);
     if want_p == "skin" {
         if let Some(i) = st.items.iter_mut().find(|i| i.e.id == sel) { if i.bunny.is_none() { i.bunny = Some(tex(ctx, format!("bunny-{}", i.e.hash), &art::dress_bunny(&i.img), true)); } }
@@ -767,24 +764,23 @@ fn draw_model(app: &mut App, ui: &egui::Ui, ctx: &egui::Context, model: Rect, t:
     }
     // cape: an Orbit cape if one is picked, else the account cape being tried / worn
     let walk = st.pose == 1;
-    let wave = |ct: &CapeTex| {
+    let wave = |tex: egui::TextureId, glow: Option<egui::TextureId>| {
         let period = if walk { 0.9 } else { 2.4 };
         let mut w = [0f32; 16];
         for (i, x) in w.iter_mut().enumerate() {
             let s = (tau * (a + i as f32 * 0.13) / period).sin();
             *x = if i == 0 { 2.0 + 2.0 * s } else { 1.0 + 2.5 * s }.to_radians() * 0.55;
         }
-        let f = if motion { ((now / 0.085) as usize) % ct.frames.len().max(1) } else { 0 };
         crate::skin::CapeDraw {
-            tex: ct.frames[f].id(), glow: ct.glow.get(f % ct.glow.len().max(1)).map(|g| (g.id(), 0.75 + 0.25 * (a * tau / 3.0).sin().abs())),
+            tex, glow: glow.map(|g| (g, 0.75 + 0.25 * (a * tau / 3.0).sin().abs())),
             angle: if walk { 22f32 } else { 6.0 }.to_radians(), wave: w,
         }
     };
     if !want_o.is_empty() {
-        if let Some(ct) = st.cape_tex.get(&want_o).filter(|c| !c.frames.is_empty()) { rig.cape = Some(wave(ct)); }
+        if let Some((t, g)) = ocape { rig.cape = Some(wave(t, g)); }
     } else {
         let cid = st.cape_want.clone().unwrap_or_else(|| st.active_cape());
-        if let Some(ct) = st.capes.iter().find(|c| c.c.id == cid).and_then(|c| c.tex.as_ref()) { rig.cape = Some(wave(&CapeTex { frames: vec![ct.clone()], glow: vec![] })); }
+        if let Some(ct) = st.capes.iter().find(|c| c.c.id == cid).and_then(|c| c.tex.as_ref()) { rig.cape = Some(wave(ct.id(), None)); }
     }
     // the bunny and its emotes
     let emote = st.emote.filter(|(_, s)| now - s < 4.2);
@@ -959,7 +955,6 @@ fn controls(app: &mut App, ui: &mut egui::Ui, acc: Acc) {
 // ---------------------------------------------------------------- left: hero, wardrobe, capes, bunny, owner
 
 fn main_column(app: &mut App, ui: &mut egui::Ui, w: f32, t: f32, acc: Acc) {
-    let ctx = ui.ctx().clone();
     ui.spacing_mut().item_spacing.y = 0.0;
     ui.add_space(24.0);
     reveal(ui, "sk-hero", |ui| {
@@ -989,6 +984,50 @@ fn main_column(app: &mut App, ui: &mut egui::Ui, w: f32, t: f32, acc: Acc) {
     ui.add_space(52.0);
     band_head(ui, "Wardrobe", "Every look you own.", &[("Hover a skin to see its back, click it to try it on. The skin on your account is saved here the first time you open this page, so you can always switch back.", false)], 640.0f32.min(w));
     ui.add_space(22.0);
+    skin_tools(app, ui, w, acc);
+    ui.add_space(14.0);
+    wardrobe_grid(app, ui, w, acc);
+
+    // ---- Orbit capes
+    ui.add_space(50.0);
+    band_head(ui, "Orbit capes", "Capes only Orbit players see.", &[("Your Orbit cape rides inside your skin, so everyone playing on Orbit sees it on any server. Rare ones need a code from the Orbit owner. Players without Orbit see your normal cape.", false)], 640.0f32.min(w));
+    ui.add_space(22.0);
+    cape_code(app, ui, w, acc);
+    ui.add_space(12.0);
+    orbit_capes(app, ui, w, acc);
+
+    // ---- shoulder bunny
+    ui.add_space(30.0);
+    kicker(ui, "Shoulder bunny");
+    ui.add_space(8.0);
+    bunny_words(ui, w);
+    ui.add_space(18.0);
+    pets(app, ui, w, acc);
+
+    if app.owner_pc { ui.add_space(22.0); owner_panel(app, ui, w); }
+
+    // ---- account capes
+    if !app.state::<St>().capes.is_empty() {
+        ui.add_space(50.0);
+        band_head(ui, "Capes", "Capes on your account.", &[("Pick one to try it on the model, then hit Wear it.", false)], 640.0f32.min(w));
+        ui.add_space(22.0);
+        account_capes(app, ui, w, acc);
+    }
+    ui.add_space(60.0);
+}
+
+/// Copy a player's skin, upload one, open the folder (two rows when it is narrow).
+fn skin_tools(app: &mut App, ui: &mut egui::Ui, w: f32, acc: Acc) {
+    let ctx = ui.ctx().clone();
+    if w < 460.0 {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.0;
+            let copying = app.state::<St>().copying;
+            let enter = field(ui, &mut app.state::<St>().player, "Copy a player's skin", vec2(w - 100.0, 38.0), 16, acc);
+            if candy_button(ui, if copying { "Copying…" } else { "Copy" }, vec2(93.0, 38.0)).clicked() || enter { copy_from_player(app, &ctx); }
+        });
+        return;
+    }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 7.0;
         let copying = app.state::<St>().copying;
@@ -1005,39 +1044,18 @@ fn main_column(app: &mut App, ui: &mut egui::Ui, w: f32, t: f32, acc: Acc) {
             let _ = std::process::Command::new("explorer").arg(d).spawn();
         }
     });
-    ui.add_space(14.0);
-    wardrobe_grid(app, ui, w, acc);
+}
 
-    // ---- Orbit capes
-    ui.add_space(50.0);
-    band_head(ui, "Orbit capes", "Capes only Orbit players see.", &[("Your Orbit cape rides inside your skin, so everyone playing on Orbit sees it on any server. Rare ones need a code from the Orbit owner. Players without Orbit see your normal cape.", false)], 640.0f32.min(w));
-    ui.add_space(22.0);
+fn cape_code(app: &mut App, ui: &mut egui::Ui, w: f32, acc: Acc) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 7.0;
         let enter = field(ui, &mut app.state::<St>().code, "Got a rare cape code? Paste it here", vec2(430.0f32.min(w - 90.0), 38.0), 4000, acc);
         if candy_button(ui, "Redeem", vec2(82.0, 38.0)).clicked() || enter { redeem(app); }
     });
-    ui.add_space(12.0);
-    orbit_capes(app, ui, w, acc);
+}
 
-    // ---- shoulder bunny
-    ui.add_space(30.0);
-    kicker(ui, "Shoulder bunny");
-    ui.add_space(8.0);
+fn bunny_words(ui: &mut egui::Ui, w: f32) {
     para(ui, &[("A bunny that rides on your shoulder, seen by every Orbit player. In game, hold ", false), ("B", true), (" and scroll to pick an emote: say hi, dance, backflips, Kamehameha, a lightning aura. Everyone on Orbit sees it live. Try them on the model above.", false)], 660.0f32.min(w));
-    ui.add_space(18.0);
-    pets(app, ui, w, acc);
-
-    if app.owner_pc { ui.add_space(22.0); owner_panel(app, ui, w); }
-
-    // ---- account capes
-    if !app.state::<St>().capes.is_empty() {
-        ui.add_space(50.0);
-        band_head(ui, "Capes", "Capes on your account.", &[("Pick one to try it on the model, then hit Wear it.", false)], 640.0f32.min(w));
-        ui.add_space(22.0);
-        account_capes(app, ui, w, acc);
-    }
-    ui.add_space(60.0);
 }
 
 fn wardrobe_grid(app: &mut App, ui: &mut egui::Ui, w: f32, acc: Acc) {
@@ -1095,7 +1113,7 @@ fn wardrobe_grid(app: &mut App, ui: &mut egui::Ui, w: f32, acc: Acc) {
         let border = if sel { ia.c(0.64, 0.95) } else if hov { ia.c(0.62, 0.45) } else { Color32::from_white_alpha(18) };
         p.rect_stroke(r, CornerRadius::same(18), Stroke::new(if sel { 1.6 } else { 1.0 }, border), egui::StrokeKind::Inside);
         // the stage: checkerboard, glow, the flat figure flipping to its back on hover
-        let sr = Rect::from_min_size(r.min + vec2(11.0, 11.0), vec2(r.width() - 22.0, 196.0));
+        let sr = Rect::from_min_size(r.min + vec2(11.0, 11.0), vec2(r.width() - 22.0, ch - 72.0));
         p.rect_filled(sr, CornerRadius::same(12), Color32::from_black_alpha(97));
         let clip = p.with_clip_rect(sr.shrink(1.0));
         let mut y = sr.top();
@@ -1108,7 +1126,7 @@ fn wardrobe_grid(app: &mut App, ui: &mut egui::Ui, w: f32, acc: Acc) {
         radial(&clip, pos2(sr.center().x, sr.top() + sr.height() * 0.36), vec2(sr.width() * 0.62, sr.height() * 0.62), ia.c(0.55, 0.34));
         let flip = ease(ctx.animate_bool_with_time(resp.id.with("flip"), hov, 0.8));
         let ang = flip * std::f32::consts::PI;
-        let fig = Rect::from_center_size(sr.center(), vec2(85.0 * ang.cos().abs().max(0.02), 170.0));
+        let fig = Rect::from_center_size(sr.center(), vec2((ch - 98.0) / 2.0 * ang.cos().abs().max(0.02), ch - 98.0));
         let s = it.e.slim as usize;
         let tid = if ang > std::f32::consts::FRAC_PI_2 { it.back[s].id() } else { it.front[s].id() };
         p.image(tid, fig, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(0.75 + 0.25 * ang.cos().abs()));
@@ -1120,7 +1138,7 @@ fn wardrobe_grid(app: &mut App, ui: &mut egui::Ui, w: f32, acc: Acc) {
         let src = if worn { "On your account" } else { match it.e.source.as_str() { "orbit" => "Orbit original", "file" => "Uploaded", "player" => "Copied from a player", "account" => "Backed up from your account", _ => "Skin" } };
         p.text(pos2(r.left() + 14.0, sr.bottom() + 33.0), Align2::LEFT_TOP, src, FontId::proportional(11.5), DIM);
         // badge
-        let badge = if worn { Some(("WEARING", Color32::from_rgb(232, 236, 242), Color32::from_rgb(16, 17, 21))) } else if it.e.builtin { Some(("ORBIT", ia.c(0.45, 1.0), Color32::WHITE)) } else { None };
+        let badge = if worn { Some(("WEARING", FILL, ON_ACCENT)) } else if it.e.builtin { Some(("ORBIT", ia.c(0.45, 1.0), Color32::WHITE)) } else { None };
         if let Some((txt, bgc, fg)) = badge {
             let g = p.layout_no_wrap(txt.chars().flat_map(|c| [c, '\u{200A}']).collect(), FontId::proportional(10.0), fg);
             let b = Rect::from_min_size(r.min + vec2(19.0, 19.0), g.size() + vec2(16.0, 6.0));
@@ -1177,7 +1195,10 @@ fn tiles_area(ui: &mut egui::Ui, w: f32, n: usize, th: f32) -> (Rect, usize) {
     let (a, _) = ui.allocate_exact_size(vec2(w, rows as f32 * (th + 10.0) - 10.0), Sense::hover());
     (a, cols)
 }
-fn tile_rect(a: Rect, cols: usize, k: usize, th: f32) -> Rect { Rect::from_min_size(a.min + vec2((k % cols) as f32 * 134.0, (k / cols) as f32 * (th + 10.0)), vec2(124.0, th)) }
+fn tile_rect(a: Rect, cols: usize, k: usize, th: f32) -> Rect {
+    let cw = 124.0;
+    Rect::from_min_size(a.min + vec2((k % cols) as f32 * (cw + 10.0), (k / cols) as f32 * (th + 10.0)), vec2(cw, th))
+}
 
 fn orbit_capes(app: &mut App, ui: &mut egui::Ui, w: f32, acc: Acc) {
     let wo = worn_ocape(app);

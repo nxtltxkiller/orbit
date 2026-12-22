@@ -5,7 +5,7 @@ use super::sh;
 #[derive(Clone, Default, Debug)]
 pub struct Report { pub gpu: String, pub cpu: String, pub threads: usize, pub ram_mb: u64, pub sticks: Vec<(u64, u64)>, pub refresh_hz: i64, pub tier: &'static str, pub tips: Vec<(&'static str, String)> }
 
-const WEAK: [&str; 16] = ["intel(r) uhd", "intel(r) hd", "intel(r) iris", "radeon(tm) graphics", "radeon graphics", "vega #", "gt 7", "gt 10", "gt 1030",
+const WEAK: [&str; 17] = ["gtx 105#", "intel(r) uhd", "intel(r) hd", "intel(r) iris", "radeon(tm) graphics", "radeon graphics", "vega #", "gt 7", "gt 10", "gt 1030",
     "gtx 6#0", "gtx 7#0", "gtx 9#0", "mx###", "microsoft basic", "intel(r) arc(tm) graphics", "uhd graphics"];
 const STRONG: [&str; 6] = ["rtx [2-9]0[6-9]0", "rtx [4-9]0[7-9]0", "rx 6[7-9]##", "rx 7[7-9]##", "rx 9[0-9]##", "arc a7"];
 pub fn weak(name: &str) -> bool { let n = name.to_lowercase(); WEAK.iter().any(|p| sh::find(&n, p)) }
@@ -55,6 +55,7 @@ mod tests {
     fn tiers() {
         assert_eq!(tier("Intel(R) UHD Graphics 620", 8, 16000), "low");
         assert_eq!(tier("NVIDIA GeForce GTX 1650", 8, 8000), "low");
+        assert_eq!(tier("NVIDIA GeForce GTX 1050 Ti", 8, 16000), "low");
         assert_eq!(tier("NVIDIA GeForce GTX 1660 SUPER", 12, 16000), "mid");
         assert_eq!(tier("AMD Radeon RX 7900 XT", 12, 15478), "high");
         assert_eq!(tier("NVIDIA GeForce RTX 4070", 16, 32000), "high");

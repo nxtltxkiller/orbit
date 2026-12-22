@@ -77,22 +77,22 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
         let w = ui.available_width();
         // ---- head
         let st = app.state::<GamesState>();
+        let sub = match &list {
+            Some(l) => { let n = l.iter().filter(|g| g.installed).count(); format!("{n} installed, {} more you can get. Click to launch, or to install from the official store.", l.len() - n) }
+            None => "Looking for your games...".into(),
+        };
         reveal(ui, "games-head", |ui| ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                ui.label(RichText::new("Your games").font(display(H2)).color(TEXT));
-                let sub = match &list {
-                    Some(l) => { let n = l.iter().filter(|g| g.installed).count(); format!("{n} installed, {} more you can get. Click to launch, or to install from the official store.", l.len() - n) }
-                    None => "Looking for your games...".into(),
-                };
-                ui.label(RichText::new(sub).size(13.5).color(MUTED));
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                ui.add(egui::TextEdit::singleline(&mut st.q).hint_text("Search games").desired_width(210.0).margin(Margin::symmetric(12, 9)));
-                ui.allocate_ui_with_layout(vec2(260.0, 40.0), Layout::left_to_right(Align::Center), |ui| { segmented(ui, &["All", "Installed", "Get"], &mut st.filter); });
-            });
-        }));
+                   ui.vertical(|ui| {
+                       ui.spacing_mut().item_spacing.y = 4.0;
+                       ui.label(RichText::new("Your games").font(display(H2)).color(TEXT));
+                       ui.label(RichText::new(sub).size(13.5).color(TEXT.gamma_multiply(0.8)));
+                   });
+                   ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                       ui.spacing_mut().item_spacing.x = 10.0;
+                       ui.add(egui::TextEdit::singleline(&mut st.q).hint_text("Search games").vertical_align(Align::Center).desired_width(210.0).margin(Margin::symmetric(12, 9)));
+                       ui.allocate_ui_with_layout(vec2(260.0, 40.0), Layout::left_to_right(Align::Center), |ui| { segmented(ui, &["All", "Installed", "Get"], &mut st.filter); });
+                   });
+               }));
         ui.add_space(18.0);
         // ---- status line (launching / store opened / errors)
         let status = st.status.lock().unwrap().clone();
@@ -118,21 +118,22 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
         let mut shown: Vec<&Game> = list.iter().filter(|g| (st.filter == 0 || (st.filter == 1) == g.installed) && (q.is_empty() || g.name.to_lowercase().contains(&q))).collect();
         shown.sort_by_key(|g| (g.id != "minecraft", !g.installed));
         if shown.is_empty() { ui.add_space(30.0); ui.label(RichText::new("No games match.").color(MUTED)); return; }
+        let shown_at = st.shown_at.unwrap_or(now);
+        let fade = |i: usize| ((now - shown_at - 0.03 * i.min(20) as f64) / 0.5).clamp(0.0, 1.0) as f32;
+        if now - shown_at < 1.2 { ctx.request_repaint(); }
         let (gap_x, gap_y) = (18.0, 22.0);
         let cols = (((w + gap_x) / (168.0 + gap_x)).floor() as usize).max(2);
         let cw = (w - gap_x * (cols - 1) as f32) / cols as f32;
         let ch = cw * 1.5;
-        let shown_at = st.shown_at.unwrap_or(now);
         for (row, chunk) in shown.chunks(cols).enumerate() {
             let (band, _) = ui.allocate_exact_size(vec2(w, ch + 52.0), Sense::hover());
             for (c, g) in chunk.iter().enumerate() {
                 let i = row * cols + c;
                 let r = Rect::from_min_size(pos2(band.left() + c as f32 * (cw + gap_x), band.top()), vec2(cw, ch + 52.0));
-                if let Some(straight) = card(app, ui, g, r, ch, ((now - shown_at - 0.03 * i.min(20) as f64) / 0.5).clamp(0.0, 1.0) as f32) { clicked = Some(((*g).clone(), straight)); }
+                if let Some(straight) = card(app, ui, g, r, ch, fade(i)) { clicked = Some(((*g).clone(), straight)); }
             }
             ui.add_space(gap_y);
         }
-        if now - shown_at < 1.2 { ctx.request_repaint(); }
         ui.add_space(20.0);
     });
     if let Some((g, straight)) = clicked {
@@ -181,7 +182,7 @@ fn card(app: &mut App, ui: &mut egui::Ui, g: &Game, r: Rect, ch: f32, appear: f3
     if h > 0.01 || busy {
         let a = if busy { 1.0 } else { h };
         let label = if busy { "Opening..." } else if g.id == "minecraft" { "Play" } else if g.installed { "Launch" } else { "Get" };
-        let (fill, fg) = if g.installed { (Color32::from_rgb(236, 239, 244), Color32::from_rgb(18, 19, 23)) } else { (Color32::from_rgba_unmultiplied(12, 14, 18, 200), TEXT) };
+        let (fill, fg) = if g.installed { (FILL, ON_ACCENT) } else { (Color32::from_rgba_unmultiplied(12, 14, 18, 200), TEXT) };
         p.rect_filled(cta, CornerRadius::same(10), fill.gamma_multiply(a * if over_cta { 1.0 } else { 0.92 }));
         if !g.installed { p.rect_stroke(cta, CornerRadius::same(10), Stroke::new(1.0, Color32::from_white_alpha(40).gamma_multiply(a)), egui::StrokeKind::Inside); }
         p.text(cta.center(), Align2::CENTER_CENTER, label, FontId::proportional(13.0), fg.gamma_multiply(a));
@@ -190,9 +191,10 @@ fn card(app: &mut App, ui: &mut egui::Ui, g: &Game, r: Rect, ch: f32, appear: f3
     let ny = r.top() + ch + 10.0 + 16.0 * (1.0 - ease);
     let name = p.layout_no_wrap(g.name.clone(), FontId::proportional(14.0), TEXT);
     let clipped = p.with_clip_rect(Rect::from_min_size(pos2(r.left(), ny), vec2(r.width(), 40.0)));
-    clipped.galley(pos2(r.left(), ny), name, TEXT.gamma_multiply(alpha));
+    let nx = r.left();
+    clipped.galley(pos2(nx, ny), name, TEXT.gamma_multiply(alpha));
     let pill = if g.id == "minecraft" { "Play with Orbit".to_string() } else if g.installed { format!("Installed · {}", g.via) } else { format!("{} · {}", g.tag, g.via) };
-    clipped.text(pos2(r.left(), ny + 21.0), Align2::LEFT_TOP, pill, FontId::proportional(12.0), if g.installed { GOOD } else { DIM }.gamma_multiply(alpha));
+    clipped.text(pos2(r.left(), ny + 21.0), Align2::LEFT_TOP, pill, FontId::proportional(12.0), if g.installed { GOOD } else { MUTED }.gamma_multiply(alpha));
     if resp.hovered() { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
     if resp.clicked() && !busy { return Some(over_cta); }
     None
@@ -285,11 +287,11 @@ fn detail(app: &mut App, ui: &mut egui::Ui) {
         // hero: the store's big art, fading into the page
         let (hero, _) = ui.allocate_exact_size(vec2(w, 300.0), Sense::hover());
         let hero_url = meta.as_ref().and_then(|m| m.as_ref()).and_then(|m| m["hero"].as_str()).unwrap_or("").to_string();
-        ui.painter().rect_filled(hero, CornerRadius::same(18), Color32::from_rgb(17, 20, 26));
+        ui.painter().rect_filled(hero, CornerRadius::same(18), POP);
         if let Some(t) = app.state::<img::Images>().get(&ctx, &data, &hero_url, 1600) {
             egui::Image::new((t.id(), hero.size())).uv(cover_uv(t.resolution_vec2(), hero.size(), 1.0)).corner_radius(CornerRadius::same(18)).paint_at(ui, hero);
         }
-        grad(ui.painter(), Rect::from_min_max(pos2(hero.left(), hero.top() + hero.height() * 0.35), hero.max), Color32::TRANSPARENT, Color32::from_rgba_unmultiplied(6, 7, 10, 245), true);
+        grad(ui.painter(), Rect::from_min_max(pos2(hero.left(), hero.top() + hero.height() * 0.35), hero.max), Color32::TRANSPARENT, BG.gamma_multiply(0.96), true);
         let back = Rect::from_min_size(hero.min + vec2(16.0, 16.0), vec2(118.0, 34.0));
         let br = ui.interact(back, ui.scope_id().with("ghback"), Sense::click());
         ui.painter().rect_filled(back, CornerRadius::same(10), Color32::from_black_alpha(if br.hovered() { 190 } else { 140 }));

@@ -56,11 +56,14 @@ if (process.env.ORBIT_TEST_SIZE) launch.args.push("--width", process.env.ORBIT_T
 const child = spawn(launch.java, launch.args, { cwd: launch.cwd, windowsHide: !process.env.ORBIT_TEST_SHOW && process.env.ORBIT_TEST_FULLSCREEN !== '1' });   // ORBIT_TEST_FULLSCREEN=1: real fullscreen, full-resolution screenshots   // ORBIT_TEST_SHOW=1: visible window, for screenshots
 let verdict = 'timeout';
 const errors = [];
+const t0 = Date.now(), stamps = process.env.ORBIT_TEST_STAMPS ? fs.createWriteStream(process.env.ORBIT_TEST_STAMPS) : null;   // ORBIT_TEST_STAMPS=<file>: every line with the ms since Java was started
 const onLine = line => {
+  if (stamps) stamps.write(`${Date.now() - t0} ${line}\n`);
   if (/Pause - pollEvents|\[Orbit\]|ERROR|FATAL|Exception|Incompatible|requires|Stopping!|Sound engine started|Loading \d+ mods|Backend library|Saving|joined the game|Preparing/.test(line)) {
     console.log(line.slice(0, /\[Orbit\] perf /.test(line) ? 900 : 300));
   }
   if (/ERROR|FATAL|Incompatible mod set/.test(line)) errors.push(line.slice(0, 300));
+  if (process.env.ORBIT_TEST_UNTIL && line.includes(process.env.ORBIT_TEST_UNTIL)) setTimeout(() => child.kill(), 500);   // stop as soon as this text is logged
   if (world && /joined the game/.test(line) && verdict === 'timeout') {
     verdict = 'world loaded';
     setTimeout(() => child.kill(), (+process.env.ORBIT_TEST_HOLD || 10) * 1000);

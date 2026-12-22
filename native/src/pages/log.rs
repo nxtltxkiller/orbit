@@ -15,15 +15,19 @@ fn colour(l: &str) -> Color32 {
     else { Color32::from_rgb(178, 184, 196) }
 }
 
+fn buttons(app: &mut App, ui: &mut egui::Ui) {
+    if ghost_button(ui, "Clear").clicked() { app.shared.lock().unwrap().log.clear(); }
+    if ghost_button(ui, "Copy").clicked() { let t = app.shared.lock().unwrap().log.iter().cloned().collect::<Vec<_>>().join("\n"); ui.ctx().copy_text(t); app.toast("Log copied."); }
+    if ghost_button(ui, "Logs folder").clicked() { let p = app.paths.data.join("logs"); let _ = std::fs::create_dir_all(&p); super::tune::sh::open(&p.display().to_string()); }
+}
+
 fn page(app: &mut App, ui: &mut egui::Ui) {
     reveal(ui, "log-head", |ui| ui.horizontal(|ui| {
-        tools_title(ui, "Log", app.winter);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ghost_button(ui, "Clear").clicked() { app.shared.lock().unwrap().log.clear(); }
-            if ghost_button(ui, "Copy").clicked() { let t = app.shared.lock().unwrap().log.iter().cloned().collect::<Vec<_>>().join("\n"); ui.ctx().copy_text(t); app.toast("Log copied."); }
-            if ghost_button(ui, "Logs folder").clicked() { let p = app.paths.data.join("logs"); let _ = std::fs::create_dir_all(&p); super::tune::sh::open(&p.display().to_string()); }
-        });
-    }));
+           tools_title(ui, "Log", app.winter);
+           ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+               buttons(app, ui);
+           });
+       }));
     ui.add_space(8.0);
     let log = app.shared.lock().unwrap().log.clone();
     egui::Frame::new().fill(Color32::from_rgba_premultiplied(3, 4, 6, 225)).stroke(Stroke::new(1.0, Color32::from_white_alpha(16))).corner_radius(CornerRadius::same(R)).inner_margin(Margin::same(16)).show(ui, |ui| {

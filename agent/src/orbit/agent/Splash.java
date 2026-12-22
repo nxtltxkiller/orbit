@@ -9,17 +9,17 @@ import java.lang.reflect.Field;
  * Orbit's loading screen: Minecraft's SplashOverlay (class_425) keeps all of its own logic (reload progress, fades,
  * when it hands over to the title screen); StutterAgent only swaps what it draws. The Mojang red becomes Orbit's dark
  * background (bg), the Mojang logo and progress bar are skipped (logo, bar), and draw() adds the Orbit lockup with a
- * thin red bar fed by the overlay's own smoothed progress. Everything is a handful of quads, nothing per frame is
+ * thin yellow bar fed by the overlay's own smoothed progress. Everything is a handful of quads, nothing per frame is
  * allocated. menu.splash=false in hud.properties keeps Minecraft's look (read when the class loads: next launch).
  *
  * perf.fastSplash (default on): when a reload finishes, Minecraft holds the full overlay for 1 s and then fades for
- * 1 s. enter() moves the finish time back 1.5 s, so it goes straight into a 0.5 s fade: 1.5 s saved on every launch,
+ * 1 s. enter() moves the finish time back 1.85 s, so it goes straight into a 0.15 s fade: 1.85 s saved on every launch,
  * F3+T and resource-pack change.
  */
 public final class Splash {
     private Splash() {}
 
-    static final int BG = 0x0A0B0E, RED = 0xE5303A;
+    static final int BG = 0x0A0B0E, BAR = 0xFFCD78;
     private static boolean failed, ready;
     private static Field fClient, fProgress, fComplete, fStart, fReloading;
     private static MethodHandle hW, hH;
@@ -40,7 +40,7 @@ public final class Splash {
             long done = fComplete.getLong(overlay);
             if (done == -1L) return;
             adjusted = overlay;
-            if (fast()) fComplete.setLong(overlay, done - 1500);
+            if (fast()) fComplete.setLong(overlay, done - 1850);
         } catch (Throwable t) { off(t); }
     }
 
@@ -69,7 +69,7 @@ public final class Splash {
                     float bw = Math.max(80, lw * 0.8f), bx = Math.round((w - bw) / 2 * gs) / gs, by = Math.round((h / 2f + lh / 2 + 10) * gs) / gs, bh = Math.max(1, Math.round(2 * gs * 0.6f)) / gs;
                     float p = clamp(fProgress.getFloat(overlay));
                     Ui.rrect(bx, by, bx + bw, by + bh, bh / 2, 0x1FFFFFFF);
-                    if (p > 0) Ui.rrect(bx, by, bx + Math.max(bh, bw * p), by + bh, bh / 2, 0xFF000000 | RED);
+                    if (p > 0) Ui.rrect(bx, by, bx + Math.max(bh, bw * p), by + bh, bh / 2, 0xFF000000 | BAR);
                 }
             } finally { Ui.alpha = prev; }
         } catch (Throwable t) { off(t); }

@@ -16,8 +16,8 @@ type Queue = Arc<Mutex<VecDeque<f32>>>;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Source { Game, Others, Mic }
 
-/// Runs one capture into `q` until `stop`. Errors end only this source (its channels go silent).
-fn capture(src: Source, pid: u32, q: Queue, stop: Arc<AtomicBool>) -> Result<(), String> {
+/// Runs one capture into `q` until `stop`. An error (the headset was unplugged) ends only this source: start() opens it again.
+fn capture(src: Source, pid: u32, q: &Queue, stop: &AtomicBool) -> Result<(), String> {
     use wasapi::*;
     let _ = initialize_mta();
     let fmt = WaveFormat::new(32, 32, SampleType::Float, RATE as usize, 2, None);
@@ -35,8 +35,8 @@ fn capture(src: Source, pid: u32, q: Queue, stop: Arc<AtomicBool>) -> Result<(),
     while !stop.load(Ordering::Relaxed) {
         let _ = ev.wait_for_event(100); // no event = nothing playing; keep waiting
         loop {
-            match cap.get_next_packet_size() { Ok(Some(n)) if n > 0 => {} _ => break }
-            if cap.read_from_device_to_deque(&mut raw).is_err() { break; }
+            match cap.get_next_packet_size() { Ok(Some(n)) if n > 0 => {} Ok(_) => break, Err(e) => return Err(e.to_string()) }
+            cap.read_from_device_to_deque(&mut raw).map_err(|e| e.to_string())?;
         }
         if raw.len() >= 4 {
             let n = raw.len() / 4 * 4;
@@ -62,7 +62,11 @@ pub fn start(pid: u32, sources: &[Source], mut out: impl Write + Send + 'static,
         queues[s as usize] = Some(q.clone());
         let (st, er) = (stop.clone(), errors.clone());
         std::thread::Builder::new().name("orbit-clip-audio".into()).spawn(move || {
-            if let Err(e) = capture(s, pid, q, st) { er.lock().unwrap().push(format!("{}: {e}", ["game audio", "other apps", "microphone"][s as usize])); }
+            while let Err(e) = capture(s, pid, &q, &st) {
+                let e = format!("{}: {e}", ["game audio", "other apps", "microphone"][s as usize]);
+                { let mut er = er.lock().unwrap(); if !er.contains(&e) { eprintln!("[Orbit] clips audio: {e}"); er.push(e); } }
+                for _ in 0..20 { if st.load(Ordering::Relaxed) { return; } std::thread::sleep(Duration::from_millis(100)); }
+            }
         }).ok();
     }
     let st = stop.clone();

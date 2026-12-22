@@ -167,12 +167,14 @@ fn installed(app: &mut App, st: &mut St, ui: &mut egui::Ui, list: Option<Vec<mod
         let x = ir.right() + 12.0;
         let text_w = rect.right() - 64.0 - x;
         let col = |c: Color32| c.gamma_multiply(fade);
-        let nw = look::text_fit(&p, pos2(x, rect.top() + 21.0), &m.info.name, display(14.0), col(TEXT), text_w);
         let flag = m.clash.as_ref().map(|_| "AUTO-OFF: CLASH").or(if m.blocked { Some(if vk { "CLASHES WITH VULKAN" } else { "VULKAN ONLY" }) } else { None });
-        if let Some(f) = flag { if nw + 120.0 < text_w { look::badge(&p, pos2(x + nw + 8.0, rect.top() + 21.0), f, "warn"); } }
-        let mut mx = x;
-        if let Some((lvl, _)) = safety { mx += look::badge(&p, pos2(mx, rect.top() + 39.0), warnings::safety_label(lvl), lvl) + 6.0; }
-        look::text_fit(&p, pos2(mx, rect.top() + 39.0), &format!("{} · {}", m.info.id, m.info.version), FontId::proportional(11.5), col(FAINT), rect.right() - 64.0 - mx);
+        {
+                let nw = look::text_fit(&p, pos2(x, rect.top() + 21.0), &m.info.name, display(14.0), col(TEXT), text_w);
+                if let Some(f) = flag { if nw + 120.0 < text_w { look::badge(&p, pos2(x + nw + 8.0, rect.top() + 21.0), f, "warn"); } }
+                let mut mx = x;
+                if let Some((lvl, _)) = safety { mx += look::badge(&p, pos2(mx, rect.top() + 39.0), warnings::safety_label(lvl), lvl) + 6.0; }
+                look::text_fit(&p, pos2(mx, rect.top() + 39.0), &format!("{} · {}", m.info.id, m.info.version), FontId::proportional(11.5), col(FAINT), rect.right() - 64.0 - mx);
+            }
         let sw = Rect::from_min_size(pos2(rect.right() - 52.0, rect.center().y - 10.0), vec2(36.0, 20.0));
         let mut on = m.enabled;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sw));
@@ -234,7 +236,7 @@ fn browse(app: &mut App, st: &mut St, ui: &mut egui::Ui) {
     let (winter, locked) = (app.winter, app.busy());
     let mut act: Option<(bool, usize)> = None;
     let hits = std::mem::take(&mut st.hits);
-    let at_end = look::grid(ui, "mr-grid", hits.len(), 330.0, 10.0, 172.0, |ui, rect, i| {
+    let at_end = look::grid(ui, "mr-grid", hits.len(), MR.0, MR.1, MR.2, |ui, rect, i| {
         if let Some(a) = mr_card(ui, &mut st.icons, rect, &hits[i], have.as_ref(), st.busy.contains(&hits[i].id), winter, locked) { act = Some((a, i)); }
     });
     st.hits = hits;
@@ -255,6 +257,9 @@ fn browse(app: &mut App, st: &mut St, ui: &mut egui::Ui) {
     }
 }
 
+/// Modrinth result cards: least width, gap, height.
+pub(crate) const MR: (f32, f32, f32) = (330.0, 10.0, 172.0);
+
 /// One Modrinth result card (the web's .mr-card). Some(true) = Install pressed, Some(false) = Remove.
 pub(crate) fn mr_card(ui: &mut egui::Ui, icons: &mut Icons, rect: Rect, p: &Hit, have: Option<&HaveMap>, busy: bool, winter: bool, locked: bool) -> Option<bool> {
     let ctx = ui.ctx().clone();
@@ -264,6 +269,7 @@ pub(crate) fn mr_card(ui: &mut egui::Ui, icons: &mut Icons, rect: Rect, p: &Hit,
     let tex = p.icon.as_ref().and_then(|u| icons.url(&ctx, u, 112));
     look::paint_icon(ui, tex.as_ref(), ir, 12, &p.title, 24.0);
     let pa = ui.painter().clone().with_clip_rect(rect.shrink(1.0));
+    let have_it = have.and_then(|h| h.get(&p.id)).is_some_and(|h| h.file.is_some());
     let x = ir.right() + 14.0;
     let tw = rect.right() - 14.0 - x;
     let title_w = look::text_fit(&pa, pos2(x, ir.top() + 18.0), &p.title, display(16.0), TEXT, tw);
@@ -274,7 +280,6 @@ pub(crate) fn mr_card(ui: &mut egui::Ui, icons: &mut Icons, rect: Rect, p: &Hit,
     if ui.interact(tr, ui.scope_id().with(("mrt", &p.id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Open on Modrinth").clicked() { look::open_url(&link); }
     look::text_clamp(&pa, pos2(rect.left() + 14.0, ir.bottom() + 10.0), &p.description, FontId::proportional(12.5), MUTED, rect.width() - 28.0, 2);
     let fy = rect.bottom() - 14.0 - 15.0;
-    let have_it = have.and_then(|h| h.get(&p.id)).is_some_and(|h| h.file.is_some());
     // buttons, right to left
     let mut bx = rect.right() - 14.0;
     let mut out = None;

@@ -126,11 +126,21 @@ fn stat_key(file: &Path) -> Option<String> {
     Some(format!("{}|{}", m.len(), t))
 }
 
+/// A jar's fabric.mod.json, read once per file version: Play looks at every mod about five times.
+pub fn mod_json(file: &Path) -> Option<std::sync::Arc<Vec<u8>>> {
+    static CACHE: Mutex<Option<HashMap<String, Option<std::sync::Arc<Vec<u8>>>>>> = Mutex::new(None);
+    let key = format!("{}|{}", file.display(), stat_key(file)?);
+    if let Some(hit) = CACHE.lock().unwrap().get_or_insert_with(HashMap::new).get(&key) { return hit.clone(); }
+    let b = read_entry(file, "fabric.mod.json").map(std::sync::Arc::new);
+    CACHE.lock().unwrap().as_mut().unwrap().insert(key, b.clone());
+    b
+}
+
 pub fn read_mod_info(file: &Path) -> Option<ModInfo> {
     let key = format!("{}|{}", file.display(), stat_key(file)?);
     if let Some(hit) = INFO_CACHE.lock().unwrap().get_or_insert_with(HashMap::new).get(&key) { return hit.clone(); }
     let info = (|| {
-        let buf = read_entry(file, "fabric.mod.json")?;
+        let buf = mod_json(file)?;
         let text = String::from_utf8_lossy(&buf);
         let j = parse_lenient(text.trim_start_matches('\u{feff}'))?;
         let id = j["id"].as_str()?.to_string();
@@ -219,6 +229,8 @@ pub struct ModEntry {
 
 const OFF_IN_VULKAN: &[&str] = &["sodium", "sodium-extra", "moreculling", "immediatelyfast", "iris", "reeses-sodium-options",
     "exordium", "nvidium", "betterblockentities", "distanthorizons", "voxy", "essential-container", "essential"];
+/// Their only OpenGL calls are ones VulkanMod answers itself (glEnable/glDisable/glScissor in a settings screen).
+const OK_IN_VULKAN: &[&str] = &["entityculling", "walksylib"];
 fn off_in_vulkan(id: &str) -> bool { OFF_IN_VULKAN.contains(&id) || id.starts_with("xaero") }
 pub const REMOVED: &[&str] = &["quick_flick", "marlowcrystal"];
 const DEFAULT_OFF: &[&str] = &["controlify", "skinlayers3d", "waveycapes", "lootbeams", "cleanf3", "detailabreconst", "lambdynlights", "betternightvision", "optigui"];
@@ -251,11 +263,13 @@ pub fn apply_renderer(mods_dir: &Path, instance: &Path, renderer: &str, override
         let path = mods_dir.join(&f);
         let info = read_mod_info(&path).unwrap_or_else(|| ModInfo { id: f.clone(), name: f.clone(), ..Default::default() });
         if REMOVED.contains(&info.id.as_str()) { if write { let _ = fs::remove_file(&path); } continue; }
-        let vk_clash = vk && info.id != "vulkanmod" && (info.breaks.contains_key("vulkanmod") || info.conflicts.contains_key("vulkanmod") || uses_opengl(&path));
+        let vk_clash = vk && info.id != "vulkanmod" && (info.breaks.contains_key("vulkanmod") || info.conflicts.contains_key("vulkanmod") || !OK_IN_VULKAN.contains(&info.id.as_str()) && uses_opengl(&path));
         let blocked = (if vk { off_in_vulkan(&info.id) || vk_clash } else { info.id == "vulkanmod" }) || (info.id == "iris" && !shaders_on);
         let key = format!("{}:{}", renderer, info.id);
         let tag = DEFAULT_OFF.contains(&info.id.as_str());
-        let enabled = match overrides.get(&key) { Some(v) => v.as_bool().unwrap_or(false), None => !blocked && !tag };
+        // switched off by the player in OpenGL: off in Vulkan too, unless switched there (a mod that crashes the game came back with the renderer)
+        let off = vk && info.id != "vulkanmod" && overrides.get(&format!("opengl:{}", info.id)).is_some_and(|v| *v == false);
+        let enabled = match overrides.get(&key) { Some(v) => v.as_bool().unwrap_or(false), None => !blocked && !tag && !off };
         let clash = (vk_clash && !off_in_vulkan(&info.id)).then(|| "Uses OpenGL directly: off in Vulkan".to_string());
         list.push(ModEntry { info, file: f, enabled, blocked, clash });
     }

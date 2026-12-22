@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const P = require('./paths');
-const PHONE = path.join(path.dirname(P.AGENT), 'pocket-phone.jar');
+const PHONE = path.join(path.dirname(P.AGENT), 'pocket-phone.jar'), VULKAN = path.join(path.dirname(P.AGENT), 'orbit-vulkan.jar');
 // the phone needs Fabric API, and a missing dependency would stop the whole game from starting
 const hasFabricApi = () => { try { return fs.readdirSync(path.join(P.INSTANCE, 'mods')).some(f => /^fabric-api-.*\.jar$/i.test(f)); } catch { return false; } };
 
@@ -280,7 +280,7 @@ function buildLaunch(account, opts) {
     // it also keeps world saves off the saves junction; the meter part can be switched off.
     ...(opts.agent !== false && fs.existsSync(P.AGENT) && mc === require('./versions').AGENT_MC   // the agent's hooks are built for one version
       ? [`-javaagent:${P.AGENT}`, `-Dfabric.systemLibraries=${P.AGENT}`, ...(opts.stutterMeter === false ? ['-Dorbit.meter=off'] : []),
-        ...(fs.existsSync(PHONE) && hasFabricApi() ? [`-Dfabric.addMods=${PHONE}`] : [])]   // the Pocket Phone mod: loaded from here, so only Orbit has it; off until switched on in Right Shift
+        ...(extraMods().length ? [`-Dfabric.addMods=${extraMods().join(';')}`] : [])]
       : []),
     ...(opts.hw && opts.hw.tier ? [`-Dorbit.hw.tier=${opts.hw.tier}`, `-Dorbit.hw.threads=${opts.hw.threads | 0}`] : []),   // cached hardware profile (settings.hw), read by the agent
     ...splitArgs(opts.extraJvmArgs),
@@ -302,6 +302,14 @@ function buildLaunch(account, opts) {
 // For logs and the console: never show the access token.
 function redact(args, token) {
   return args.map(a => (token && token.length > 8 && a === token ? '<token>' : a));
+}
+
+// Orbit's own mods, loaded from beside the agent so only Orbit has them: Pocket Phone (off until switched on in Right Shift)
+// and Orbit Vulkan, made for this exact VulkanMod (next to another one Fabric would refuse to start). As in native/src/launch.rs.
+function extraMods() {
+  let mods = []; try { mods = fs.readdirSync(path.join(P.INSTANCE, 'mods')).map(f => f.toLowerCase()); } catch {}
+  return [...(fs.existsSync(PHONE) && hasFabricApi() ? [PHONE] : []),
+    ...(fs.existsSync(VULKAN) && mods.includes('vulkanmod-0.6.8+1.21.11.jar') && !mods.includes('orbit-vulkan.jar') ? [VULKAN] : [])];
 }
 
 module.exports = { nativeDownload, legacyNatives, buildLaunch, redact, offlineUuid, findJava, javaMajor, findFabricVersion, cmpVer, loadVersion, classpath, rulesAllow };

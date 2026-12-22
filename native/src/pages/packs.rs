@@ -7,7 +7,7 @@ pub(crate) mod install;
 pub(crate) mod instances;
 
 use super::mods_page::look::{self, Confirm, FAINT, Icons};
-use super::mods_page::{mr_card, modrinth::{self, Hit}};
+use super::mods_page::{MR, mr_card, modrinth::{self, Hit}};
 use crate::kit::*;
 use crate::{App, Page, launch};
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, pos2, vec2};
@@ -58,6 +58,9 @@ fn ago(t: i64) -> String {
     let m = (now - t) as f64 / 60000.0;
     if m < 60.0 { format!("{} min ago", m.round().max(1.0)) } else if m < 1440.0 { format!("{} h ago", (m / 60.0).round()) } else { format!("{} d ago", (m / 1440.0).round()) }
 }
+
+/// Instance cards: least width, gap, height.
+pub(crate) const INST: (f32, f32, f32) = (420.0, 10.0, 86.0);
 
 /// The web's .inst-card. None = Orbit's own instance card.
 pub(crate) fn inst_card(ui: &mut egui::Ui, icons: &mut Icons, rect: Rect, inst: Option<&Inst>, winter: bool, locked: bool) -> Option<Act> {
@@ -213,11 +216,12 @@ fn page(app: &mut App, st: &mut St, ui: &mut egui::Ui) {
 
 fn library(app: &mut App, st: &mut St, ui: &mut egui::Ui, job: &str) {
     let ctx = ui.ctx().clone();
-    ui.horizontal(|ui| {
+    let bar = |ui: &mut egui::Ui| {
         if look::primary(ui, "New instance", false, true).clicked() { st.new_form = !st.new_form; }
         if look::btn(ui, "Import from Lunar, Feather...", false, true).clicked() { super::import::open(app, None, &ctx); }
         if !job.is_empty() { ui.spinner(); ui.label(RichText::new(job).size(13.0).color(MUTED)); }
-    });
+    };
+    ui.horizontal(bar);
     if st.new_form {
         if st.versions.is_none() && !st.versions_loading {
             st.versions_loading = true;
@@ -254,7 +258,7 @@ fn library(app: &mut App, st: &mut St, ui: &mut egui::Ui, job: &str) {
     if st.list.is_some() && own.is_empty() { look::note(ui, "No other instances yet: install a modpack from Browse, make a speedrun setup, or create an empty one."); ui.add_space(6.0); }
     let (winter, locked) = (app.winter, app.busy() || !job_text().is_empty()); // not while its mods still download
     let mut hit: Option<(Option<usize>, Act)> = None;
-    look::grid(ui, "inst-grid", own.len() + 1, 420.0, 10.0, 86.0, |ui, rect, i| {
+    look::grid(ui, "inst-grid", own.len() + 1, INST.0, INST.1, INST.2, |ui, rect, i| {
         let inst = if i == 0 { None } else { Some(&own[i - 1]) };
         if let Some(a) = inst_card(ui, &mut st.icons, rect, inst, winter, locked) { hit = Some((if i == 0 { None } else { Some(i - 1) }, a)); }
     });
@@ -288,7 +292,7 @@ fn browse(app: &mut App, st: &mut St, ui: &mut egui::Ui, job: &str) {
     let (winter, busy) = (app.winter, !job.is_empty());
     let hits = std::mem::take(&mut st.hits);
     let mut install: Option<usize> = None;
-    let at_end = look::grid(ui, "pack-grid", hits.len(), 330.0, 10.0, 172.0, |ui, rect, i| {
+    let at_end = look::grid(ui, "pack-grid", hits.len(), MR.0, MR.1, MR.2, |ui, rect, i| {
         if mr_card(ui, &mut st.icons, rect, &hits[i], Some(&none), busy, winter, false) == Some(true) { install = Some(i); }
     });
     st.hits = hits;

@@ -57,14 +57,49 @@ fn band_head(ui: &mut egui::Ui, kicker: &str, title: &str, lede: &str) {
     ui.add_space(10.0);
 }
 
+/// Start / stop training: one wide button that says what to do next.
+fn start_button(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, w: f32) {
+    let s = st.s.clone();
+    let n = |k: &str| s[k].as_f64().unwrap_or(0.0);
+    let training = s["trainerRunning"] == true;
+    let data = app.paths.data.clone();
+    let py = app.settings["aiPython"].as_str().unwrap_or("").to_string();
+    let resp = candy_button(ui, "", vec2(w, 66.0));
+    let r = resp.rect;
+    let p = ui.painter();
+    let c = pos2(r.left() + 40.0, r.center().y);
+    let col = if training { Color32::from_rgb(110, 200, 150) } else { ON_ACCENT };
+    p.add(egui::Shape::convex_polygon(vec![c + vec2(-6.0, -9.0), c + vec2(10.0, 0.0), c + vec2(-6.0, 9.0)], Color32::TRANSPARENT, Stroke::new(2.0, col)));
+    p.text(pos2(r.left() + 72.0, r.center().y - 9.0), Align2::LEFT_CENTER, if training { "TRAINING" } else { "START TRAINING" }, display(20.0), col);
+    let sub = if !training { "Then press F8 in your practice world".to_string() } else if n("fights") > 0.0 { format!("Learning · brain v{}", n("version")) } else { "Ready: press F8 next to your PvP bot".into() };
+    p.text(pos2(r.left() + 72.0, r.center().y + 13.0), Align2::LEFT_CENTER, sub, FontId::proportional(11.5), col.gamma_multiply(0.75));
+    if app.winter { // the bow on the button, like the web's winter play button
+        let b = pos2(r.right() - 36.0, r.top() + 2.0);
+        let pink = Color32::from_rgb(232, 150, 168);
+        p.add(egui::Shape::convex_polygon(vec![b, b + vec2(-12.0, -7.0), b + vec2(-12.0, 7.0)], pink, Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(vec![b, b + vec2(12.0, -7.0), b + vec2(12.0, 7.0)], pink, Stroke::NONE));
+        p.circle_filled(b, 3.0, Color32::from_rgb(210, 120, 140));
+    }
+    if resp.clicked() && !training {
+        let sh = app.shared.clone();
+        match brain::start(&data, &py, move |l| crate::push_log(&sh, l)) {
+            Ok(()) => app.toast("Training is on. Open a singleplayer world with a PvP bot and press F8 next to it."),
+            Err(e) => app.toast(e),
+        }
+        st.at = -10.0;
+    }
+    if training && ghost_button(ui, "Stop training").clicked() { brain::stop(&data); app.toast("Training stopped. Everything it learned is saved."); }
+}
+
 fn page(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, t: f32) {
     let s = st.s.clone();
     let n = |k: &str| s[k].as_f64().unwrap_or(0.0);
     let full = ui.available_width();
-    let training = s["trainerRunning"] == true;
     let data = app.paths.data.clone();
     let py = app.settings["aiPython"].as_str().unwrap_or("").to_string();
 
+    let w2 = (full - 14.0) / 2.0;
+    {
     ui.add_space(6.0);
     reveal(ui, "ai-hero", |ui| {
         eyebrow(ui, "Orbit AI · your PvP bot");
@@ -73,31 +108,7 @@ fn page(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, t: f32) {
     });
     ui.add_space(16.0);
     ui.horizontal(|ui| {
-        let resp = candy_button(ui, "", vec2(300.0, 66.0));
-        let r = resp.rect;
-        let p = ui.painter();
-        let c = pos2(r.left() + 40.0, r.center().y);
-        let col = if training { Color32::from_rgb(110, 200, 150) } else { Color32::from_rgb(20, 22, 27) };
-        p.add(egui::Shape::convex_polygon(vec![c + vec2(-6.0, -9.0), c + vec2(10.0, 0.0), c + vec2(-6.0, 9.0)], Color32::TRANSPARENT, Stroke::new(2.0, col)));
-        p.text(pos2(r.left() + 72.0, r.center().y - 9.0), Align2::LEFT_CENTER, if training { "TRAINING" } else { "START TRAINING" }, display(20.0), col);
-        let sub = if !training { "Then press F8 in your practice world".to_string() } else if n("fights") > 0.0 { format!("Learning · brain v{}", n("version")) } else { "Ready: press F8 next to your PvP bot".into() };
-        p.text(pos2(r.left() + 72.0, r.center().y + 13.0), Align2::LEFT_CENTER, sub, FontId::proportional(11.5), col.gamma_multiply(0.75));
-        if app.winter { // the bow on the button, like the web's winter play button
-            let b = pos2(r.right() - 36.0, r.top() + 2.0);
-            let pink = Color32::from_rgb(232, 150, 168);
-            p.add(egui::Shape::convex_polygon(vec![b, b + vec2(-12.0, -7.0), b + vec2(-12.0, 7.0)], pink, Stroke::NONE));
-            p.add(egui::Shape::convex_polygon(vec![b, b + vec2(12.0, -7.0), b + vec2(12.0, 7.0)], pink, Stroke::NONE));
-            p.circle_filled(b, 3.0, Color32::from_rgb(210, 120, 140));
-        }
-        if resp.clicked() && !training {
-            let sh = app.shared.clone();
-            match brain::start(&data, &py, move |l| crate::push_log(&sh, l)) {
-                Ok(()) => app.toast("Training is on. Open a singleplayer world with a PvP bot and press F8 next to it."),
-                Err(e) => app.toast(e),
-            }
-            st.at = -10.0;
-        }
-        if training && ghost_button(ui, "Stop training").clicked() { brain::stop(&data); app.toast("Training stopped. Everything it learned is saved."); }
+        start_button(app, st, ui, 300.0);
     });
     if s["python"] == false { ui.label(RichText::new("Training needs Python with PyTorch on this PC.").size(13.0).color(WARN)); }
     ui.add_space(34.0);
@@ -112,7 +123,7 @@ fn page(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, t: f32) {
             let mut job = egui::text::LayoutJob::default();
             job.wrap.max_width = ui.available_width();
             job.append(&format!("{}. ", i + 1), 0.0, egui::TextFormat::simple(FontId::proportional(14.0), MUTED));
-            for (txt, b) in parts { job.append(txt, 0.0, egui::TextFormat::simple(if b { display(14.0) } else { FontId::proportional(14.0) }, if b { TEXT } else { MUTED })); }
+            for (txt, b) in parts { job.append(txt, 0.0, if b { bold(14.0) } else { egui::TextFormat::simple(FontId::proportional(14.0), MUTED) }); }
             ui.label(job);
         }
     });
@@ -122,7 +133,6 @@ fn page(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, t: f32) {
     let u = n("understanding").clamp(0.0, 100.0);
     let target = if n("target") > 0.0 { n("target") } else { 2e6 };
     let pr = (n("steps") / target * 100.0).clamp(0.0, 100.0);
-    let w2 = (full - 14.0) / 2.0;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
         for (label, val, frac, foot, note, prog) in [
@@ -136,7 +146,7 @@ fn page(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, t: f32) {
                     ui.with_layout(Layout::right_to_left(Align::Min), |ui| ui.label(RichText::new(&val).font(display(38.0)).color(TEXT)));
                 });
                 let (b, _) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::hover());
-                tools_bar(ui.painter(), b, frac as f32, if prog { Color32::from_rgb(110, 200, 235) } else { Color32::from_rgb(225, 228, 234) });
+                tools_bar(ui.painter(), b, frac as f32, if prog { Color32::from_rgb(110, 200, 235) } else { FILL });
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&foot).size(if prog { 12.0 } else { 11.5 }).color(if prog { MUTED } else { GOOD }).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(note).size(11.0).color(DIM)));
@@ -160,6 +170,8 @@ fn page(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, t: f32) {
         ui.add_space(10.0);
     }
 
+    }
+
     // report card
     let ex = &s["exam"];
     if ex.is_object() || s["examRunning"] == true {
@@ -171,7 +183,7 @@ fn page(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, t: f32) {
                 let (lr, _) = ui.allocate_exact_size(vec2(124.0, 18.0), Sense::hover());
                 ui.painter().text(lr.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(14.0), if none { DIM } else { TEXT });
                 let (b, _) = ui.allocate_exact_size(vec2(ui.available_width() - 60.0, 5.0), Sense::hover());
-                tools_bar(ui.painter(), b, v.as_f64().unwrap_or(0.0) as f32, Color32::from_rgb(225, 228, 234));
+                tools_bar(ui.painter(), b, v.as_f64().unwrap_or(0.0) as f32, FILL);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(share(v)).size(12.5).color(TEXT).strong()));
             });
             if let Some(n) = note { ui.horizontal(|ui| { ui.add_space(124.0); ui.label(RichText::new(n).size(11.5).color(MUTED)); }); }
@@ -201,7 +213,7 @@ fn page(app: &mut App, st: &mut Ai, ui: &mut egui::Ui, t: f32) {
     ui.horizontal(|ui| {
         let r = candy_button(ui, "     Add videos", vec2(124.0, 38.0));
         let c = pos2(r.rect.left() + 22.0, r.rect.center().y);
-        let st2 = Stroke::new(1.6, Color32::from_rgb(20, 22, 27));
+        let st2 = Stroke::new(1.6, ON_ACCENT);
         ui.painter().line_segment([c + vec2(0.0, 5.0), c + vec2(0.0, -6.0)], st2);
         ui.painter().line_segment([c + vec2(-4.0, -2.0), c + vec2(0.0, -6.0)], st2);
         ui.painter().line_segment([c + vec2(4.0, -2.0), c + vec2(0.0, -6.0)], st2);

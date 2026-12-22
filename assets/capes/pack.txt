@@ -36,3 +36,13 @@ pack-xmas-northstar 12 Christmas Star
 pack-xmas-newyear 12 New Year
 pack-sixseven-shadow 12 Steel 67
 pack-sixseven-gold 12 Gold 67
+pack-phoenix-sunset 40 Phoenix
+pack-phoenix-ocean 40 Ocean Phoenix
+pack-phoenix-royal 40 Royal Phoenix
+pack-angel-white 40 Fallen Angel
+pack-angel-shadow 40 Dark Angel
+pack-rose-crimson 40 Rose
+pack-cross-silver 40 Silver Cross
+pack-cat-white 48 Smug Cat
+pack-eye-crimson 48 Burning Eye
+pack-fuji-dawn 48 Fuji Dawn

@@ -36,3 +36,9 @@ native-*/
 replay_pid*.log
 agent/pocket-phone.jar
 bin/
+vulkan-mod/build/
+vulkan-mod/orbit-vulkan.jar
+scripts/capes/renders/
+view.png
+__pycache__/
+agent/orbit-vulkan.jar

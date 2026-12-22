@@ -127,9 +127,55 @@ pub fn record_file(file: &Path, done: &[(Value, i32, String, i64)]) -> Result<Va
     Ok(disk)
 }
 
+// A PC switched off (or Orbit killed) with a game open used to lose that whole session. While a game runs, its session so
+// far is kept in ~/.orbit/games/<start ms>.part; the normal end deletes it, a later Orbit records what was left behind.
+fn part(data: &Path, at: i64) -> PathBuf { marker_dir(data).join(format!("{at}.part")) }
+pub fn save_part(data: &Path, report: &Value, day: &str, at: i64, game: u32) {
+    let v = json!({ "report": report, "day": day, "at": at, "game": game, "orbit": std::process::id() });
+    let _ = crate::net::write_atomic(&part(data, at), v.to_string().as_bytes());
+}
+pub fn drop_part(data: &Path, at: i64) { let _ = std::fs::remove_file(part(data, at)); }
+/// Sessions whose game and Orbit are both gone, into settings.json. Returns how many.
+pub fn recover(data: &Path, file: &Path, alive: impl Fn(u32) -> bool) -> Result<usize, String> {
+    let _lock = crate::sys::named_lock("Settings"); // two Orbits starting together: only one finds the files
+    let mut found: Vec<(PathBuf, Value)> = std::fs::read_dir(marker_dir(data)).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "part"))
+        .filter_map(|p| { let v = serde_json::from_slice::<Value>(&std::fs::read(&p).ok()?).ok()?; Some((p, v)) })
+        .filter(|(_, v)| !["game", "orbit"].iter().any(|k| alive(v[*k].as_u64().unwrap_or(0) as u32))).collect();
+    if found.is_empty() { return Ok(0); }
+    found.sort_by_key(|f| f.1["at"].as_i64());
+    let mut disk = read_json(file)?;
+    let mut n = 0;
+    for (_, v) in &found {
+        if disk["history"].as_array().is_some_and(|h| h.iter().any(|r| r["at"] == v["at"])) { continue; } // it did get recorded
+        record(&mut disk, &v["report"], 0, v["day"].as_str().unwrap_or(""), v["at"].as_i64().unwrap_or(0));
+        n += 1;
+    }
+    write_json(file, &disk)?;
+    for (p, _) in found { let _ = std::fs::remove_file(p); }
+    Ok(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_cut_off_is_recovered_once() {
+        let d = std::env::temp_dir().join(format!("orbit-part-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(marker_dir(&d)).unwrap();
+        let f = d.join("settings.json");
+        write_json(&f, &json!({ "ramMb": 4096, "history": [{ "at": 3, "playMin": 5.0 }] })).unwrap();
+        for (at, game) in [(1, 11), (2, 22), (3, 33)] { save_part(&d, &json!({ "at": at, "playMin": 80.0 }), "2026-12-21", at, game); }
+        assert_eq!(recover(&d, &f, |p| p == 22 || p == std::process::id()).unwrap(), 0); // this Orbit still tracks them
+        assert_eq!(recover(&d, &f, |p| p == 22).unwrap(), 1); // 1 was cut off, 2 still runs, 3 was recorded
+        assert_eq!(recover(&d, &f, |p| p == 22).unwrap(), 0);
+        let s = read_json(&f).unwrap();
+        assert_eq!((s["playtime"]["totalMin"].as_f64(), s["history"].as_array().unwrap().len(), s["ramMb"].as_i64()), (Some(80.0), 2, Some(4096)));
+        assert!(part(&d, 2).exists() && !part(&d, 1).exists() && !part(&d, 3).exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn slots_and_logs() {

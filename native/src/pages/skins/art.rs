@@ -113,13 +113,6 @@ pub fn cape_thumb(img: &RgbaImage) -> RgbaImage {
     imageops::resize(&crop, 60, 96, if k <= 1.0 { imageops::FilterType::Nearest } else { imageops::FilterType::Triangle })
 }
 
-/// HD frames are scaled down to at most `max_w` wide (the model never shows them bigger).
-pub fn fit(img: RgbaImage, max_w: u32) -> RgbaImage {
-    if img.width() <= max_w { return img; }
-    let h = img.height() * max_w / img.width();
-    imageops::resize(&img, max_w, h, imageops::FilterType::Triangle)
-}
-
 /// "My skin" bunny: a 64x32 rabbit texture in the skin's colours (scene.js dressSkin / Pets.dress()).
 pub fn dress_bunny(skin: &RgbaImage) -> RgbaImage {
     type C = [f32; 3];

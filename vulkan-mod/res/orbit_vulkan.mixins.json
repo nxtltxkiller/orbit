@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "orbit.vk.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["RendererMixin", "CommandBufferMixin", "SwapChainMixin", "EncoderMixin", "ShaderCacheMixin", "GnetumMixin", "WaitsMixin", "WaitsSyncMixin", "WaitsQueueMixin", "WaitsTransferMixin", "WaitsVulkanMixin", "MouseAccessor", "GameAccessor", "WarpWorldMixin", "WarpPassMixin", "TerrainTimeMixin", "BarDrawerMixin", "BarWorldMixin", "PipeCacheMixin", "PipeMadeMixin", "ShotMixin", "GraphMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

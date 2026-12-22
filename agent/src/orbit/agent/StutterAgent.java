@@ -109,8 +109,13 @@ public final class StutterAgent {
             @Override
             public byte[] transform(ClassLoader loader, String name, Class<?> redefined,
                                     ProtectionDomain domain, byte[] bytes) {
+                Boot.seen(loader, name);
                 if (InvFix.ON && (InvFix.LORE.equals(name) || InvFix.MENU.equals(name))) try { return InvFix.LORE.equals(name) ? InvFix.lore(bytes) : InvFix.menu(bytes); } catch (Throwable t) { System.out.println("[Orbit] inventory fix off: " + t); return null; }
                 if (InvFix.BUFFER.equals(name)) try { return InvFix.projectiles(bytes); } catch (Throwable t) { System.out.println("[Orbit] projectile fix off: " + t); return null; }
+                if (Boot.MAIN.equals(name)) try { return Boot.patch(bytes); } catch (Throwable t) { System.out.println("[Orbit] fast start: main left alone: " + t); return null; }
+                if (Sky.MANAGER.equals(name)) try { return Sky.patch(bytes); } catch (Throwable t) { System.out.println("[Orbit] fast skies off: " + t); return null; }
+                if (Worlds.SCREEN.equals(name) || Worlds.TRACKER.equals(name) || Worlds.SERVER.equals(name)) try { return Worlds.TRACKER.equals(name) ? Worlds.noDelay(bytes) : Worlds.SERVER.equals(name) ? Worlds.ticks(bytes) : Worlds.patch(bytes); } catch (Throwable t) { System.out.println("[Orbit] fast worlds off: " + t); return null; }
+                if (SoundFix.ENGINE.equals(name)) try { return SoundFix.patch(bytes); } catch (Throwable t) { System.out.println("[Orbit] sound fix off: " + t); return null; }
                 if (Fences.ON && Fences.RING.equals(name)) try { return Fences.patch(bytes); } catch (Throwable t) { System.out.println("[Orbit] shared fences off: " + t); return null; }
                 if (Shave.ON && Shave.wants(name)) try { return Shave.patch(loader, name, bytes); } catch (Throwable t) { System.out.println("[Orbit] shave off for " + name + ": " + t); return null; }
                 final boolean glfw = meter && "org/lwjgl/glfw/GLFW".equals(name);

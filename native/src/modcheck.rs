@@ -1,6 +1,6 @@
 // Keeps the game startable whatever loader / Minecraft version is set (port of src/modcheck.js): mods whose
 // "depends" can't be met move to ~/.orbit/mods-held/<mc>/ and come back once they fit. Unknown syntax = compatible.
-use crate::mods::{cmp_ver, read_entry};
+use crate::mods::cmp_ver;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
@@ -40,7 +40,7 @@ pub fn satisfies(ver: &str, spec: &Value) -> bool {
     }
 }
 
-pub fn info(f: &Path) -> Option<Value> { serde_json::from_slice(&read_entry(f, "fabric.mod.json")?).ok() }
+pub fn info(f: &Path) -> Option<Value> { serde_json::from_slice(&crate::mods::mod_json(f)?).ok() }
 
 fn show(v: &Value) -> String { match v { Value::Array(a) => a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" or "), Value::String(s) => s.clone(), x => x.to_string() } }
 

@@ -1,13 +1,11 @@
 package orbit.agent;
 
-import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Supplier;
 
 /**
  * Live capes: every cape is drawn as cloth (16 strips that ripple in the wind and swing harder as you move)
@@ -24,10 +22,9 @@ public final class Cloth {
     private static volatile boolean ready, failed;
     private static ClassLoader cl;
     private static Field fId, fInvisible, fCapeVisible, fSkin, fChest, fSneak, fAge, fPitchV, fFlap, fRoll, fOutline;
-    private static Method capeOf, texturePath, solid, eyes, submitCustom, vertex, color, texture, overlay, light, normal, getNs, getPath, identifier, read, register, textureManager, isEmpty;
+    private static Method capeOf, texturePath, solid, eyes, submitCustom, vertex, color, texture, overlay, light, normal, getNs, getPath, isEmpty;
     private static Class<?> customIface;
-    private static Object overlayUv, client;
-    private static java.lang.reflect.Constructor<?> backedTexture;
+    private static Object overlayUv;
     private static final Map<Object, Object> glows = new ConcurrentHashMap<>();   // cape texture id -> glow layer (or NONE)
     private static final Object NONE = new Object();
 
@@ -245,15 +242,8 @@ public final class Cloth {
         g = NONE;
         if ("orbit".equals(getNs.invoke(id))) {
             String path = (String) getPath.invoke(id);   // capes/<name>
-            byte[] png;
-            try { png = Capes.png(path.substring(path.indexOf('/') + 1) + "_glow"); } catch (IllegalStateException none) { png = new byte[0]; }
-            if (png == null) return NONE;   // its glow sheet is still being cut: ask again next frame (not cached)
-            if (png.length > 0) {
-                Object gid = identifier.invoke(null, "orbit", path + "_glow");
-                Supplier<String> label = () -> "Orbit cape glow " + path;
-                register.invoke(textureManager.invoke(client), gid, backedTexture.newInstance(label, read.invoke(null, new java.io.ByteArrayInputStream(png))));
-                g = eyes.invoke(null, gid);
-            }
+            Object gid = Capes.glowId(path.substring(path.indexOf('/') + 1));
+            if (gid != null) g = eyes.invoke(null, gid);
         }
         glows.put(id, g);
         return g;
@@ -277,7 +267,6 @@ public final class Cloth {
         if (ready) return;
         cl = loader;
         Class<?> st = c("class_10055"), entry = c("class_4587$class_4665"), vcc = c("class_4588"), layers = c("class_12249"), ident = c("class_2960");
-        Class<?> image = c("class_1011"), mc = c("class_310");
         customIface = c("class_11659$class_11660");
         fInvisible = st.getField("field_53333"); fCapeVisible = st.getField("field_53532"); fSkin = st.getField("field_53520");
         fChest = st.getField("field_53418"); fSneak = st.getField("field_53410"); fAge = st.getField("field_53328");
@@ -306,12 +295,6 @@ public final class Cloth {
         hLight = lk.unreflect(light).asType(O.appendParameterTypes(int.class));
         hNormal = lk.unreflect(normal).asType(O.appendParameterTypes(Object.class, float.class, float.class, float.class));
         getNs = ident.getMethod("method_12836"); getPath = ident.getMethod("method_12832");
-        identifier = ident.getMethod("method_60655", String.class, String.class);
-        read = image.getMethod("method_4309", InputStream.class);
-        backedTexture = c("class_1043").getConstructor(Supplier.class, image);
-        client = mc.getMethod("method_1551").invoke(null);
-        textureManager = mc.getMethod("method_1531");
-        register = c("class_1060").getMethod("method_4616", ident, c("class_1044"));
         ready = true;
         System.out.println("[Orbit] live capes ready");
     }

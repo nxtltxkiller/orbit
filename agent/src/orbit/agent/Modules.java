@@ -121,6 +121,7 @@ final class Modules {
         c.value = () -> (int) Hud.f("perf", "menuFps", 60) + " fps"; c.step = steps("perf", "menuFps", new int[] { 30, 45, 60, 90, 120, 144 }, 60); l.add(c);
         c = flag("p:bgcap", "Background FPS cap", "While another window has focus", C_PERF, "perf", "bgCap", false);
         c.value = () -> (int) Hud.f("perf", "bgFps", 30) + " fps"; c.step = steps("perf", "bgFps", new int[] { 5, 10, 15, 30, 60 }, 30); l.add(c);
+        if (System.getProperty("orbit.vk.on") != null) l.add(flag("p:warp", "Orbit Warp", "Pictures between frames, turned to where your mouse points now: turning stays smooth in heavy fights and hitches", C_PERF, "perf", "warp", true));
         l.add(flag("p:guard", "FPS guard", "Steps settings down when FPS stays under refresh", C_PERF, "perf", "guard", false));
         l.add(flag("p:precise", "Precise frame limiter", "Even frame pacing at your FPS cap", C_PERF, "perf", "precise", false));
         l.add(flag("p:fastsplash", "Fast loading screen", "Skips 1.5 s of fade on launch and reloads", C_PERF, "perf", "fastSplash", true));

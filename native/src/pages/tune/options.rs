@@ -1,4 +1,4 @@
-// The Orbit instance's options.txt (Minecraft's own video settings) and the four presets. Port of src/options.js.
+// The Orbit instance's options.txt (Minecraft's own video settings) and the three presets. Port of src/options.js.
 // Only safe while the game is closed: Minecraft rewrites the file when it exits.
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -52,8 +52,7 @@ pub fn write(f: &Path, patch: &Map<String, Value>) -> Result<Map<String, Value>,
 }
 
 /// (id, name, tag, description) as the Presets row shows them.
-pub const PRESETS: [(&str, &str, &str, &str); 4] = [
-    ("lowend", "Low-end", "Weak PCs", "4 chunks, everything fancy off, and Lite mode: static capes, no cape physics or aura particles."),
+pub const PRESETS: [(&str, &str, &str, &str); 3] = [   // a weak PC has its own switch (weak.rs)
     ("competitive", "Competitive", "Max FPS", "6 chunks. No clouds, shadows, smooth lighting or mipmaps. Minimal particles, instant chunks."),
     ("balanced", "Balanced", "Smooth + clean", "10 chunks, fast clouds, smooth lighting, fewer particles."),
     ("quality", "Quality", "Looks best", "16 chunks, fancy clouds, shadows, full particles."),
@@ -62,11 +61,6 @@ pub const PRESETS: [(&str, &str, &str, &str); 4] = [
 /// Values exactly as Minecraft 1.21.11 stores them (strings quoted).
 pub fn preset(name: &str) -> Option<Map<String, Value>> {
     let v = match name {
-        "lowend" => json!({ "renderDistance": 4, "simulationDistance": 5, "maxFps": 260, "enableVsync": false,
-            "particles": 2, "renderClouds": "\"false\"", "entityShadows": false, "biomeBlendRadius": 0,
-            "mipmapLevels": 0, "entityDistanceScaling": 0.5, "ao": false, "chunkSectionFadeInTime": 0.0,
-            "cutoutLeaves": false, "improvedTransparency": false, "vignette": false, "weatherRadius": 0,
-            "menuBackgroundBlurriness": 0, "textureFiltering": 0, "prioritizeChunkUpdates": 0, "graphicsPreset": "\"custom\"" }),
         "competitive" => json!({ "renderDistance": 6, "simulationDistance": 5, "maxFps": 260, "enableVsync": false,
             "particles": 2, "renderClouds": "\"false\"", "entityShadows": false, "biomeBlendRadius": 0,
             "mipmapLevels": 0, "entityDistanceScaling": 0.5, "ao": false, "chunkSectionFadeInTime": 0.0,

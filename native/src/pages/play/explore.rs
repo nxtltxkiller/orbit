@@ -20,24 +20,24 @@ pub(super) fn ui(app: &mut App, ui: &mut egui::Ui, rect: Rect, active: bool) {
     let (spy, mut jump) = { let st = app.state::<PlayState>(); (st.spy, if st.tops.is_empty() { None } else { st.jump.take() }) };
     let mut home = false;
     ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        let (r, resp) = ui.allocate_exact_size(vec2(220.0, 40.0), Sense::click());
-        if resp.hovered() { ui.painter().rect_filled(r, CornerRadius::same(10), Color32::from_white_alpha(10)); }
-        let col = if resp.hovered() { TEXT } else { MUTED };
-        arrow(ui.painter(), pos2(r.left() + 20.0, r.center().y), 10.0, false, col);
-        ui.painter().text(pos2(r.left() + 34.0, r.center().y), Align2::LEFT_CENTER, "Home", FontId::proportional(13.5), col);
-        if resp.clicked() { home = true; }
-        for (i, s) in SECTIONS.iter().enumerate() {
-            let (r, resp) = ui.allocate_exact_size(vec2(220.0, 40.0), Sense::click());
-            let on = i == spy;
-            let h = ctx.animate_bool_with_time(resp.id, on || resp.hovered(), 0.15);
-            ui.painter().rect_filled(r, CornerRadius::same(10), Color32::from_white_alpha((h * if on { 15.0 } else { 10.0 }) as u8));
-            if on { ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(2.0, r.height())), CornerRadius::same(1), ACCENT); }
-            ui.painter().text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, format!("{:02}", i + 1), FontId::monospace(11.0), if on { Color32::from_rgb(232, 195, 138) } else { DIM });
-            ui.painter().text(pos2(r.left() + 42.0, r.center().y), Align2::LEFT_CENTER, *s, FontId::proportional(13.5), if on || resp.hovered() { TEXT } else { MUTED });
-            if resp.clicked() { jump = Some(i); }
-        }
-    });
+           ui.spacing_mut().item_spacing.y = 2.0;
+           let (r, resp) = ui.allocate_exact_size(vec2(220.0, 40.0), Sense::click());
+           if resp.hovered() { ui.painter().rect_filled(r, CornerRadius::same(10), Color32::from_white_alpha(10)); }
+           let col = if resp.hovered() { TEXT } else { MUTED };
+           arrow(ui.painter(), pos2(r.left() + 20.0, r.center().y), 10.0, false, col);
+           ui.painter().text(pos2(r.left() + 34.0, r.center().y), Align2::LEFT_CENTER, "Home", FontId::proportional(13.5), col);
+           if resp.clicked() { home = true; }
+           for (i, s) in SECTIONS.iter().enumerate() {
+               let (r, resp) = ui.allocate_exact_size(vec2(220.0, 40.0), Sense::click());
+               let on = i == spy;
+               let h = ctx.animate_bool_with_time(resp.id, on || resp.hovered(), 0.15);
+               ui.painter().rect_filled(r, CornerRadius::same(10), Color32::from_white_alpha((h * if on { 15.0 } else { 10.0 }) as u8));
+               if on { ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(2.0, r.height())), CornerRadius::same(1), ACCENT); }
+               ui.painter().text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, format!("{:02}", i + 1), FontId::monospace(11.0), if on { Color32::from_rgb(232, 195, 138) } else { DIM });
+               ui.painter().text(pos2(r.left() + 42.0, r.center().y), Align2::LEFT_CENTER, *s, FontId::proportional(13.5), if on || resp.hovered() { TEXT } else { MUTED });
+               if resp.clicked() { jump = Some(i); }
+           }
+       });
     // ---- giant backdrop word for the section you're reading
     let word = SECTIONS[spy].split(' ').next_back().unwrap_or("").to_uppercase();
     ui.painter().text(pos2(rect.right() - 10.0, rect.top() - 6.0), Align2::RIGHT_TOP, word, display(120.0), Color32::from_white_alpha(6));
@@ -218,6 +218,7 @@ fn setup(app: &mut App, ui: &mut egui::Ui) {
             let a = &s["autoAnswers"];
             let preset = s["fpsPreset"].as_str().unwrap_or("");
             let headline = if preset == "auto" && a.is_object() { format!("Auto-Optimized for {}", if a["priority"] == "fps" { "ultra FPS" } else { a["priority"].as_str().unwrap_or("") }) }
+                else if preset == "lowend" { "Weak PC".into() }
                 else if !preset.is_empty() { let mut c = preset.chars(); format!("{}{} preset", c.next().unwrap().to_uppercase(), c.as_str()) } else { "Not optimized yet".into() };
             ui.label(RichText::new(headline).size(14.0).strong().color(TEXT));
             let line = format!("{} · {} RAM · {} · {} CPU priority{}", if s["renderer"] == "vulkan" { "Vulkan" } else { "OpenGL" }, gb(s["ramMb"].as_f64().unwrap_or(4096.0)), if s["gc"] == "zgc" { "ZGC" } else { "G1" },
@@ -303,12 +304,12 @@ fn worlds(app: &mut App, ui: &mut egui::Ui) {
             p.rect_stroke(r, CornerRadius::same(16), Stroke::new(1.0, Color32::from_white_alpha(edge)), egui::StrokeKind::Inside);
             if current {
                 let b = Rect::from_min_size(img.min + vec2(10.0, 10.0), vec2(104.0, 22.0));
-                p.rect_filled(b, CornerRadius::same(7), Color32::from_rgb(236, 239, 244));
-                p.text(b.center(), Align2::CENTER_CENTER, "NOW SHOWING", FontId::proportional(10.5), Color32::from_rgb(14, 15, 18));
+                p.rect_filled(b, CornerRadius::same(7), FILL);
+                p.text(b.center(), Align2::CENTER_CENTER, "NOW SHOWING", FontId::proportional(10.5), ON_ACCENT);
             } else if selected {
                 let c = pos2(img.right() - 21.0, img.top() + 21.0);
-                p.circle_filled(c, 11.0, Color32::from_rgb(236, 239, 244));
-                p.add(egui::Shape::line(vec![c + vec2(-5.0, 0.0), c + vec2(-1.5, 3.5), c + vec2(5.0, -3.5)], Stroke::new(1.8, Color32::from_rgb(14, 15, 18))));
+                p.circle_filled(c, 11.0, FILL);
+                p.add(egui::Shape::line(vec![c + vec2(-5.0, 0.0), c + vec2(-1.5, 3.5), c + vec2(5.0, -3.5)], Stroke::new(1.8, ON_ACCENT)));
             }
             p.text(pos2(r.left() + 13.0, img.bottom() + 18.0), Align2::LEFT_CENTER, wd.name, FontId::proportional(15.0), TEXT);
             p.text(pos2(r.left() + 13.0, img.bottom() + 37.0), Align2::LEFT_CENTER, format!("{} · {}", wd.source, if have { "downloaded".into() } else { format!("{} MB", wd.mb) }), FontId::proportional(11.5), DIM);

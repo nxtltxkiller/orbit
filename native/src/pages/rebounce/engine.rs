@@ -21,12 +21,17 @@ pub fn nitro_dir() -> Option<PathBuf> {
 
 // ---------------------------------------------------------------- CPU / RAM / ping
 #[repr(C)] #[derive(Default, Clone, Copy)] struct FileTime { lo: u32, hi: u32 }
+#[repr(C)] struct ProcEntry { size: u32, usage: u32, pid: u32, heap: usize, module: u32, threads: u32, parent: u32, base: i32, flags: u32, exe: [u16; 260] }
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
     fn SetPriorityClass(h: *mut std::ffi::c_void, class: u32) -> i32;
+    fn GetPriorityClass(h: *mut std::ffi::c_void) -> u32;
     fn CloseHandle(h: *mut std::ffi::c_void) -> i32;
+    fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> *mut std::ffi::c_void;
+    fn Process32FirstW(snap: *mut std::ffi::c_void, e: *mut ProcEntry) -> i32;
+    fn Process32NextW(snap: *mut std::ffi::c_void, e: *mut ProcEntry) -> i32;
 }
 fn times() -> (u64, u64) {
     let (mut i, mut k, mut u) = (FileTime::default(), FileTime::default(), FileTime::default());
@@ -52,6 +57,10 @@ pub fn connect_ms(addr: SocketAddr, timeout: Duration) -> Option<f64> {
 pub struct Status { pub online: bool, pub ping: Option<u32>, pub cpu: u32, pub ram_used: u64, pub ram_total: u64, pub os_name: String, pub os_ok: bool, pub warp_installed: bool, pub warp_on: bool, pub auto_priority: bool, pub dns_restore: bool }
 
 fn os_build() -> u32 {
+    static BUILD: std::sync::OnceLock<u32> = std::sync::OnceLock::new(); // it can't change while Orbit runs
+    *BUILD.get_or_init(read_build)
+}
+fn read_build() -> u32 {
     let (_, out) = sh::run("reg", &["query", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "/v", "CurrentBuildNumber"]);
     out.lines().find_map(|l| l.split_once("REG_SZ").map(|(_, v)| v.trim().parse().unwrap_or(0))).unwrap_or(0)
 }
@@ -60,7 +69,7 @@ pub fn status() -> Status {
     let ping = std::thread::spawn(|| connect_ms("1.1.1.1:443".parse().unwrap(), Duration::from_secs(2)));
     let cpu = cpu_percent();
     let (free, total) = crate::sys::mem_mb();
-    let w = warp_status();
+    let w = warp_seen();
     let build = os_build();
     let ping = ping.join().ok().flatten();
     Status { online: ping.is_some(), ping: ping.map(|p| p.round() as u32), cpu, ram_used: total.saturating_sub(free), ram_total: total,
@@ -80,8 +89,13 @@ pub fn default_targets() -> Vec<Target> {
 }
 pub fn valid_host(h: &str) -> bool { !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) }
 
+/// `f` over every item at once, results in order.
+fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    std::thread::scope(|s| { let h: Vec<_> = items.iter().map(|t| s.spawn(|| f(t))).collect(); h.into_iter().map(|h| h.join().unwrap()).collect() })
+}
+
 pub fn latency(targets: &[Target]) -> Vec<PingRow> {
-    targets.iter().take(8).map(|t| {
+    each(&targets[..targets.len().min(8)], |t| {
         let mut r = PingRow { name: t.name.clone(), host: t.host.clone(), port: t.port, ..Default::default() };
         if !valid_host(&t.host) { r.error = Some("bad address".into()); return r; }
         let Some(addr) = resolve(&t.host, t.port) else { r.error = Some("name not found".into()); return r };
@@ -94,7 +108,7 @@ pub fn latency(targets: &[Target]) -> Vec<PingRow> {
         if ok.len() > 1 { r.jitter = (ok.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f64>() / (ok.len() - 1) as f64 * 10.0).round() / 10.0; }
         r.loss = (((r.samples.len() - ok.len()) as f64 / r.samples.len() as f64) * 100.0).round() as u32;
         r
-    }).collect()
+    })
 }
 
 // ---------------------------------------------------------------- DNS
@@ -138,7 +152,7 @@ fn time_server(ip: &str) -> Option<u32> {
 }
 pub fn dns_bench() -> DnsBench {
     let (adapter, cur) = current_dns();
-    let mut rows: Vec<DnsRow> = DNS.iter().map(|(n, a, b)| DnsRow { name: n.to_string(), servers: vec![a.to_string(), b.to_string()], ms: time_server(a), current: cur.iter().any(|c| c == a) }).collect();
+    let mut rows: Vec<DnsRow> = each(&DNS, |(n, a, b)| DnsRow { name: n.to_string(), servers: vec![a.to_string(), b.to_string()], ms: time_server(a), current: cur.iter().any(|c| c == a) });
     if let Some(c0) = cur.first() { if !DNS.iter().any(|d| d.1 == c0 || d.2 == c0) { rows.push(DnsRow { name: "Your current DNS".into(), servers: cur.clone(), ms: time_server(c0), current: true }); } }
     rows.sort_by_key(|r| r.ms.unwrap_or(u32::MAX));
     DnsBench { adapter, current: cur, rows }
@@ -183,6 +197,16 @@ pub fn warp_status() -> (bool, bool) {
     let (_, out) = sh::run(&cli.display().to_string(), &["--accept-tos", "status"]);
     (true, out.contains("Connected") && out.to_lowercase().contains("status update"))
 }
+/// `warp_status`, asked at most every 20 s: the dashboard reads this every 2 s and each answer starts warp-cli.exe.
+fn warp_seen() -> (bool, bool) {
+    static LAST: std::sync::Mutex<Option<(Instant, (bool, bool))>> = std::sync::Mutex::new(None);
+    let mut l = LAST.lock().unwrap();
+    if let Some((at, w)) = *l { if at.elapsed() < Duration::from_secs(20) && !WARP_CHANGED.swap(false, std::sync::atomic::Ordering::Relaxed) { return w; } }
+    let w = warp_status();
+    *l = Some((Instant::now(), w));
+    w
+}
+static WARP_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// CHANGES THE PC: only from the WARP button.
 pub fn warp(on: bool) -> Result<IpInfo, String> {
     let cli = warp_cli().display().to_string();
@@ -192,6 +216,7 @@ pub fn warp(on: bool) -> Result<IpInfo, String> {
         if out.to_lowercase().contains("registration") { sh::run(&cli, &["--accept-tos", "registration", "new"]); sh::run(&cli, &["--accept-tos", "connect"]); }
     } else { sh::run(&cli, &["--accept-tos", "disconnect"]); }
     for _ in 0..12 { std::thread::sleep(Duration::from_millis(700)); if warp_status().1 == on { break; } }
+    WARP_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(ip_info())
 }
 /// Drops and re-requests the connection (elevated). CHANGES THE PC: only from the Renew button.
@@ -249,9 +274,24 @@ fn epic_games() -> Vec<Game> {
         Some(Game { store: "Epic", name, exe, launch: format!("com.epicgames.launcher://apps/{}?action=launch&silent=true", crate::net::enc(&id)) })
     }).collect()
 }
-fn processes() -> Vec<(String, u32)> {
-    let (_, out) = sh::run("tasklist", &["/fo", "csv", "/nh"]);
-    out.lines().filter_map(|l| { let c: Vec<&str> = l.trim().trim_matches('"').split("\",\"").collect(); Some((c.first()?.to_lowercase(), c.get(1)?.parse().ok()?)) }).collect()
+/// Every running process (lower-case exe name, pid), straight from Windows: this runs every 10 s while games are up,
+/// and starting tasklist.exe for it cost a new process each time.
+pub(crate) fn processes() -> Vec<(String, u32)> {
+    let mut out = vec![];
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(2, 0);
+        if snap as isize == -1 { return out; }
+        let mut e: ProcEntry = std::mem::zeroed();
+        e.size = std::mem::size_of::<ProcEntry>() as u32;
+        let mut more = Process32FirstW(snap, &mut e) != 0;
+        while more {
+            let n = e.exe.iter().position(|c| *c == 0).unwrap_or(260);
+            out.push((String::from_utf16_lossy(&e.exe[..n]).to_lowercase(), e.pid));
+            more = Process32NextW(snap, &mut e) != 0;
+        }
+        CloseHandle(snap);
+    }
+    out
 }
 pub fn games() -> Games {
     let mut list = steam_games();
@@ -269,22 +309,28 @@ pub fn set_auto_priority(on: bool) -> bool {
     let mut v: Value = std::fs::read_to_string(conf_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}));
     v["autoPriority"] = on.into();
     let _ = std::fs::write(conf_file(), v.to_string());
-    if on { priority_tick(&mut Vec::new()); }
     on
 }
-/// Raises running games to High priority (only while Auto priority is on). CHANGES process priority.
-fn priority_tick(boosted: &mut Vec<u32>) {
-    if !auto_priority() { return; }
-    for (n, pid) in processes() {
-        if !GAME_EXE.contains(&n.as_str()) || boosted.contains(&pid) { continue; }
-        unsafe { let h = OpenProcess(0x0200, 0, pid); if !h.is_null() { if SetPriorityClass(h, 0x80) != 0 { boosted.push(pid); } CloseHandle(h); } }
-    }
+/// Raises running games to High while Auto priority is on, and puts the ones it raised back to Normal once it is off.
+fn priority_tick(raised: &mut Vec<u32>) {
+    let set = |pid: u32, from: u32, to: u32| unsafe {
+        let h = OpenProcess(0x0200 | 0x1000, 0, pid); // set information + query limited information
+        if h.is_null() { return false; }
+        let ok = GetPriorityClass(h) == from && SetPriorityClass(h, to) != 0;
+        CloseHandle(h);
+        ok
+    };
+    const NORMAL: u32 = 0x20;
+    const HIGH: u32 = 0x80;
+    let games: Vec<u32> = if raised.is_empty() && !auto_priority() { return } else { processes().into_iter().filter(|(n, _)| GAME_EXE.contains(&n.as_str())).map(|p| p.1).collect() };
+    raised.retain(|p| games.contains(p)); // a closed game's pid can come back as something else
+    if auto_priority() { for pid in games { if !raised.contains(&pid) && set(pid, NORMAL, HIGH) { raised.push(pid); } } }
+    else { for pid in raised.drain(..) { set(pid, HIGH, NORMAL); } }
 }
-/// The web host's 10 s priority loop. Not started in test runs (ORBIT_NO_FOCUS): tests never change the PC.
+/// The 10 s priority loop, started with Orbit. Not in test runs (ORBIT_NO_FOCUS): tests never change the PC.
 pub fn start_priority_loop() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
     if std::env::var("ORBIT_NO_FOCUS").is_ok() { return; }
-    ONCE.call_once(|| { std::thread::spawn(|| { let mut b = vec![]; loop { priority_tick(&mut b); std::thread::sleep(Duration::from_secs(10)); } }); });
+    std::thread::spawn(|| { let mut b = vec![]; loop { priority_tick(&mut b); std::thread::sleep(Duration::from_secs(10)); } });
 }
 pub fn launch(url: &str) {
     if url.starts_with("steam://") || url.starts_with("com.epicgames.launcher://") { sh::open(url); }
@@ -292,7 +338,13 @@ pub fn launch(url: &str) {
 
 // ---------------------------------------------------------------- Nitro tweaks
 #[derive(Clone, Debug, Default)]
-pub struct Tweak { pub id: String, pub group: String, pub title: String, pub why: String, pub gain: String, pub rec: String, pub admin: bool, pub applied: bool, pub unavailable: String }
+pub struct Tweak { pub id: String, pub group: String, pub title: String, pub why: String, pub gain: String, pub rec: String, pub admin: bool, pub applied: bool, pub done: bool, pub after: String, pub unavailable: String }
+impl Tweak {
+    /// Turned on by Orbit but no longer in effect (a Windows update or the app itself put it back).
+    pub fn reverted(&self) -> bool { self.applied && !self.done }
+    /// Worth turning on: recommended, possible here, not in effect.
+    pub fn wanted(&self) -> bool { self.rec == "do" && !self.done && self.unavailable.is_empty() }
+}
 
 /// Every tweak with its status (engine.ps1 -Action list: read-only).
 pub fn nitro_list() -> Result<Vec<Tweak>, String> {
@@ -303,7 +355,7 @@ pub fn nitro_list() -> Result<Vec<Tweak>, String> {
     Ok(v.as_array().cloned().unwrap_or_default().iter().map(|t| Tweak {
         id: t["id"].as_str().unwrap_or("").into(), group: t["group"].as_str().unwrap_or("").into(), title: t["title"].as_str().unwrap_or("").into(),
         why: t["why"].as_str().unwrap_or("").into(), gain: t["gain"].as_str().unwrap_or("").into(), rec: t["rec"].as_str().unwrap_or("").into(),
-        admin: t["admin"] == true, applied: t["applied"] == true,
+        admin: t["admin"] == true, applied: t["applied"] == true, done: t["done"] == true, after: t["after"].as_str().unwrap_or("").into(),
         unavailable: match &t["unavailable"] { Value::String(s) => s.clone(), Value::Bool(true) => "not on this PC".into(), _ => String::new() },
     }).collect())
 }
@@ -370,6 +422,14 @@ pub fn network(undo: bool) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn processes_lists_this_one() { let me = std::process::id(); assert!(super::processes().iter().any(|(n, p)| *p == me && n.ends_with(".exe"))); }
+    #[test]
+    fn reverted_tweaks_are_wanted_again() {
+        let t = super::Tweak { rec: "do".into(), applied: true, done: false, ..Default::default() };
+        assert!(t.reverted() && t.wanted());
+        assert!(!super::Tweak { done: true, ..t }.wanted());
+    }
     #[test]
     fn hosts() { assert!(super::valid_host("play.example.net") && !super::valid_host("a b") && !super::valid_host("")); }
 }

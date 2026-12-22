@@ -2,12 +2,14 @@
 // Minecraft never draws, and Orbit's in-game agent reads them back. Rare capes (and the shoulder bunny) carry an
 // Ed25519 signature from the Orbit owner's key over the player's UUID.
 use base64::Engine;
+use eframe::egui::{self, Color32, ColorImage, TextureHandle};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
-pub struct Cape { pub id: String, pub name: String, pub rare: bool, pub frames: u32, pub pack: bool, pub unlocked: bool }
+pub struct Cape { pub id: String, pub name: String, pub rare: bool, pub pack: bool, pub unlocked: bool }
 
 pub const BUNNY: &str = "bunny";
 const BUNNY_CODE: u8 = 200;
@@ -29,27 +31,82 @@ pub fn assets() -> PathBuf {
         .find(|p| p.join("capes").is_dir()).unwrap_or_else(|| home.join("Downloads\\orbit\\assets"))
 }
 pub fn cape_dir() -> PathBuf { assets().join("capes") }
+fn own(file: &str) -> PathBuf { PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(".orbit\\instance\\config\\orbit\\capes").join(file) }
+/// A cape's picture: the user's own (config/orbit/capes, only seen on this PC; Capes.java does the same) before Orbit's.
+pub fn open(file: &str) -> Option<image::RgbaImage> {
+    let own = own(file);
+    image::open(if own.is_file() { own } else { cape_dir().join(file) }).ok().map(|i| i.to_rgba8())
+}
+/// Milliseconds a frame stays (Capes.java FRAME_MS).
+pub fn frame_ms(id: &str) -> u64 { if id == "jobapp" { 260 } else { 50 } }
+/// The front of every frame of a moving cape, and how much it shines: `<id>.live.jpg`, frames one under the other, and
+/// `<id>.glow.jpg`, half as big, in grey (see Capes.java, scripts/capes/README.md).
+pub fn faces(id: &str) -> Vec<(ColorImage, Option<ColorImage>)> {
+    let Some(s) = open(&format!("{id}.live.jpg")) else { return vec![] };
+    let (w, h) = (s.width(), s.width() * 16 / 10);
+    let g = open(&format!("{id}.glow.jpg"));
+    (0..s.height() / h.max(1)).map(|f| {
+        let all = || (f * h..(f + 1) * h).flat_map(|y| (0..w).map(move |x| (x, y)));
+        let img = |px: Vec<Color32>| ColorImage::new([w as usize, h as usize], px);
+        let glow = g.as_ref().map(|g| img(all().map(|(x, y)| { let (p, k) = (s.get_pixel(x, y), g.get_pixel(x / 2, y / 2)[0].saturating_sub(6)); Color32::from_rgba_unmultiplied(p[0], p[1], p[2], k) }).collect()));
+        (img(all().map(|(x, y)| { let p = s.get_pixel(x, y); Color32::from_rgb(p[0], p[1], p[2]) }).collect()), glow)
+    }).collect()
+}
+
+/// A cape read from disk (any thread), then on the 3D model: one texture, the front of the frame that is due copied in.
+pub struct Art { still: ColorImage, faces: Vec<(Arc<ColorImage>, Option<Arc<ColorImage>>)>, ms: u64 }
+impl Art {
+    pub fn read(id: &str) -> Option<Art> {
+        let s = open(&format!("{id}.jpg"))?;
+        Some(Art { still: ColorImage::from_rgba_unmultiplied([s.width() as usize, s.height() as usize], s.as_raw()), ms: frame_ms(id), faces: faces(id).into_iter().map(|(a, b)| (Arc::new(a), b.map(Arc::new))).collect() })
+    }
+}
+pub struct Worn { tex: TextureHandle, glow: Option<TextureHandle>, art: Art, last: usize }
+impl Worn {
+    pub fn new(ctx: &egui::Context, name: &str, mut art: Art) -> Worn {
+        let size = art.still.resolution();
+        let tex = ctx.load_texture(name, std::mem::replace(&mut art.still, ColorImage::filled([1, 1], Color32::TRANSPARENT)), if size[0] <= 64 { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR });
+        let glow = art.faces.first().is_some_and(|f| f.1.is_some()).then(|| ctx.load_texture(format!("{name}-glow"), ColorImage::filled(size, Color32::TRANSPARENT), egui::TextureOptions::LINEAR));
+        Worn { tex, glow, art, last: usize::MAX }
+    }
+    /// The textures to draw now; asks for the next frame's repaint.
+    pub fn now(&mut self, ctx: &egui::Context, t: f64, motion: bool) -> (egui::TextureId, Option<egui::TextureId>) {
+        let n = self.art.faces.len();
+        if n > 0 {
+            let f = if motion { (t * 1000.0) as u64 / self.art.ms } else { 0 } as usize % n;
+            if f != self.last {
+                let (face, glow) = &self.art.faces[f];
+                let at = [face.resolution()[0] / 10; 2];   // the front starts one cape pixel in and down
+                self.tex.set_partial(at, egui::ImageData::Color(face.clone()), egui::TextureOptions::LINEAR);
+                if let (Some(g), Some(t)) = (glow, &mut self.glow) { t.set_partial(at, egui::ImageData::Color(g.clone()), egui::TextureOptions::LINEAR); }
+                self.last = f;
+            }
+            if motion { ctx.request_repaint_after(std::time::Duration::from_millis(self.art.ms)); }
+        }
+        (self.tex.id(), self.glow.as_ref().map(|g| g.id()))
+    }
+}
 
 /// The catalogue in marker order: a cape is stored in the skin as its index, so only ever append.
 pub fn catalog() -> Vec<Cape> {
-    let base: [(&str, &str, bool, u32); 17] = [
-        ("orbit", "Orbit", false, 0), ("frost", "Frost", false, 0), ("ember", "Ember", false, 0), ("void", "Void", false, 0),
-        ("founder", "Founder", true, 0), ("glacier", "Glacier Crown", true, 0), ("aurora", "Aurora", true, 0),
-        ("lightning", "Lightning", true, 12), ("trapper", "Trapper", true, 12), ("inferno", "Inferno", true, 12), ("nebula", "Nebula", true, 12),
-        ("cyber", "Cyber", true, 12), ("bloodmoon", "Blood Moon", true, 12), ("sakura", "Sakura", true, 12), ("dragon", "Dragon Eye", true, 12),
-        ("jobapp", "Job Cape", false, 12), ("serpent", "Serpent Blade", true, 12),
+    let base: [(&str, &str, bool); 17] = [
+        ("orbit", "Orbit", false), ("frost", "Frost", false), ("ember", "Ember", false), ("void", "Void", false),
+        ("founder", "Founder", true), ("glacier", "Glacier", true), ("aurora", "Aurora", true),
+        ("lightning", "Lightning", true), ("trapper", "Trapper", true), ("inferno", "Inferno", true), ("nebula", "Nebula", true),
+        ("cyber", "Cyber", true), ("bloodmoon", "Blood Moon", true), ("sakura", "Sakura", true), ("dragon", "Dragon Eye", true),
+        ("jobapp", "Job Cape", false), ("serpent", "Serpent Blade", true),
     ];
-    let mut out: Vec<Cape> = base.iter().map(|(id, name, rare, frames)| Cape { id: id.to_string(), name: name.to_string(), rare: *rare, frames: *frames, pack: false, unlocked: false }).collect();
+    let mut out: Vec<Cape> = base.iter().map(|(id, name, rare)| Cape { id: id.to_string(), name: name.to_string(), rare: *rare, pack: false, unlocked: false }).collect();
     // the cape pack, in pack.txt order (the same order the game uses)
     for line in std::fs::read_to_string(cape_dir().join("pack.txt")).unwrap_or_default().lines() {
         let mut w = line.split_whitespace();
         let Some(id) = w.next() else { continue };
-        let frames = w.next().and_then(|f| f.parse().ok()).unwrap_or(0);
+        w.next();   // the frame count: the picture knows it
         let words: Vec<&str> = w.collect();
         let name = if words.is_empty() {
             id.trim_start_matches("pack-").split('-').map(|s| { let mut c = s.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }).collect::<Vec<_>>().join(" ")
         } else { words.join(" ") };
-        out.push(Cape { rare: id == "pack-centurion-gold" || id == "pack-ceo-gold", id: id.to_string(), name, frames, pack: true, unlocked: false });
+        out.push(Cape { rare: id == "pack-centurion-gold" || id == "pack-ceo-gold", id: id.to_string(), name, pack: true, unlocked: false });
     }
     out
 }
@@ -84,7 +141,8 @@ fn winter_owned() -> Vec<String> {
 /// The catalogue for one account: which capes it can wear.
 pub fn list(uuid: Option<&str>, codes: &Value) -> Vec<Cape> {
     let winter = winter_owned();
-    catalog().into_iter().map(|mut c| {
+    // the cat is only offered where the user's own picture of one replaces ours (Capes.hidden)
+    catalog().into_iter().filter(|c| c.id != "pack-cat-white" || own("pack-cat-white.jpg").is_file()).map(|mut c| {
         c.unlocked = (!WINTER.contains(&c.id.as_str()) || winter.contains(&c.id)) && (!c.rare || code_ok(uuid, codes, &c.id));
         c
     }).collect()
@@ -195,6 +253,17 @@ pub fn record_grant(g: Value) -> Vec<Value> {
 
 #[cfg(test)]
 mod tests {
+    /// Every cape in the list has its pictures, in one size, and moves.
+    #[test]
+    fn every_cape_has_its_pictures() {
+        unsafe { std::env::set_var("ORBIT_ASSETS", concat!(env!("CARGO_MANIFEST_DIR"), "/../assets")) };   // the project's, not the installed ones
+        for c in catalog() {
+            let still = open(&format!("{}.jpg", c.id)).unwrap_or_else(|| panic!("{} has no picture", c.id));
+            let f = faces(&c.id);
+            assert!(f.len() > 1 && still.width() * 10 == f[0].0.resolution()[0] as u32 * 64 && still.width() == still.height() * 2, "{}: {} frames, {}x{}", c.id, f.len(), still.width(), still.height());
+        }
+    }
+
     use super::*;
     #[test]
     fn markers_and_codes() {

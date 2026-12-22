@@ -110,6 +110,7 @@ public final class Wardrobe {
                 l.add(new Item("As in skin", -1, new int[] { 0x5A5F6A }));
                 for (int i = 0; i < Capes.CAPES.length; i++) {
                     String c = Capes.CAPES[i];
+                    if (Capes.hidden(c)) continue;
                     // every cape the Skins page has; ones you don't own yet show locked (value -100 - i: not equippable)
                     if (Capes.owns(Pets.me(), c)) l.add(new Item(Capes.pretty(c), i, new int[] { 0x2A2C32 }));
                     else l.add(new Item(Capes.pretty(c) + (Winter.gated(c) ? "  ·  Winter" : "  ·  locked"), -100 - i, new int[] { 0x2A2C32, 0x44474F }));

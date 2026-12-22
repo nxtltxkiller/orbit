@@ -35,6 +35,11 @@ fn pool(jobs: Vec<Job>, width: usize, say: &(dyn Fn(usize, usize) + Sync)) -> Re
     match err.into_inner().unwrap() { Some(e) => Err(e), None => Ok(()) }
 }
 
+/// The newest installed Fabric loader for `mc` that Orbit can use.
+fn installed(p: &Paths, mc: &str) -> Option<String> {
+    launch::find_fabric_version(p, mc, "").ok().filter(|id| crate::mods::cmp_ver(id.split('-').nth(2).unwrap_or("0"), MIN_FABRIC) >= 0)
+}
+
 pub fn latest_loader(mc: &str) -> Option<String> {
     let l = net::get_json(&format!("{FABRIC_META}/{mc}")).ok()?;
     let arr = l.as_array()?;
@@ -84,9 +89,6 @@ fn install_fabric(p: &Paths, mc: &str, version: Option<String>, say: &(dyn Fn(St
     let profile = net::get_json(&format!("{FABRIC_META}/{mc}/{version}/profile/json"))?;
     let id = profile["id"].as_str().ok_or("bad Fabric profile")?.to_string();
     if net::safe_join(&p.mc, &id).is_none() || id.contains('/') { return Err("Fabric sent an unusable profile id.".into()); }
-    let dir = p.mc.join("versions").join(&id);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join(format!("{id}.json")), profile.to_string()).map_err(|e| e.to_string())?;
     let libs = p.mc.join("libraries");
     let jobs: Vec<Job> = profile["libraries"].as_array().into_iter().flatten().map(|lib| {
         let name = lib["name"].as_str().unwrap_or("");
@@ -94,16 +96,25 @@ fn install_fabric(p: &Paths, mc: &str, version: Option<String>, say: &(dyn Fn(St
         let base = lib["url"].as_str().unwrap_or("https://maven.fabricmc.net/").trim_end_matches('/').to_string() + "/";
         Ok(Job { url: base + &rel, file: net::safe_join(&libs, &rel).ok_or(format!("Unsafe library path: {rel}"))?, sha1: lib["sha1"].as_str().map(str::to_string) })
     }).collect::<Result<_, String>>()?;
-    pool(jobs, 8, &|n, all| say(format!("Downloading Fabric {n}/{all}")))
+    pool(jobs, 8, &|n, all| say(format!("Downloading Fabric {n}/{all}")))?;
+    // the profile last: a loader whose download broke off must never look installed (the newest installed one is used)
+    let dir = p.mc.join("versions").join(&id);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(format!("{id}.json")), profile.to_string()).map_err(|e| e.to_string())
 }
 
-/// Makes sure Minecraft + Fabric are installed. Fast when nothing is missing. Ok(true) = Minecraft itself was new.
+/// A newer stable Fabric loader for the next start. Runs while a game is already up: asking Fabric's server before
+/// every launch made Play wait for the internet.
+pub fn update_loader(p: &Paths, mc: &str) { if let Some(v) = latest_loader(mc) { let _ = ensure(p, mc, &v, &|_| {}); } }
+
+/// Makes sure Minecraft + Fabric are installed. Instant when nothing is missing. Ok(true) = Minecraft itself was new.
 pub fn ensure(p: &Paths, mc: &str, pinned_loader: &str, say: &(dyn Fn(String) + Sync)) -> Result<bool, String> {
+    if pinned_loader.is_empty() && installed(p, mc).is_some() && launch::complete(p, mc, "") { return Ok(false); }
     let has = |v: &str| p.mc.join("versions").join(format!("fabric-loader-{v}-{mc}")).join(format!("fabric-loader-{v}-{mc}.json")).exists();
     let want = if pinned_loader.is_empty() { latest_loader(mc) } else { Some(pinned_loader.to_string()) };
     let fabric_ok = match &want {
         Some(w) => has(w),
-        None => launch::find_fabric_version(p, mc, "").ok().is_some_and(|id| crate::mods::cmp_ver(id.split('-').nth(2).unwrap_or("0"), MIN_FABRIC) >= 0),
+        None => installed(p, mc).is_some(),
     };
     let loader_now = || if fabric_ok { want.clone().unwrap_or_default() } else { String::new() };
     if fabric_ok && launch::complete(p, mc, &loader_now()) { return Ok(false); }

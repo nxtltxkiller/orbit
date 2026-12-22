@@ -34,20 +34,32 @@ final class Warm {
     private static volatile Set<String> atTitle;          // Knot classes already loaded when warm start began
     private static volatile List<String> list = List.of(); // the file as last read/written
     private static final Set<String> failedNames = ConcurrentHashMap.newKeySet();
-    private static Class<?> lastScreen; private static boolean lastIdle;
+    private static Class<?> lastScreen; private static boolean lastIdle, lastList;
+    static final boolean TEST = System.getProperty("orbit.test.worlds") != null;
+    private static Object mc;
+    static Object mc(Class<?> c) {
+        if (mc == null) try { mc = Class.forName("net.minecraft.class_310", false, c.getClassLoader()).getMethod("method_1551").invoke(null); } catch (ReflectiveOperationException e) { return null; }
+        return mc;
+    }
 
     /** Hud.render: one in-world frame. Also starts warm start when the game went straight into a world (Quick Play). */
     static void hud(Object client) {
+        Boot.done(false);
+        Worlds.inWorld();
+        if (TEST) WorldsTest.hud(client);
         if (!started) { if (dead || OFF || client == null) return; start(client); if (!started) return; }
         hudAt = System.currentTimeMillis();
     }
 
     /** Any Screen render (render thread). Starts warm start on the first one (the title screen). */
     static void menu(Object screen) {
+        Boot.done(true);
         if (dead || OFF || screen == null) return;
         if (!started) { start(screen); if (!started) return; }
         Class<?> c = screen.getClass();
-        if (c != lastScreen) { lastScreen = c; lastIdle = !LOADING.contains(c.getName()); }
+        if (c != lastScreen) { lastScreen = c; lastIdle = !LOADING.contains(c.getName()); lastList = c.getName().equals("net.minecraft.class_526"); }
+        if (lastList) Worlds.list(mc(c));
+        if (TEST) WorldsTest.menu(screen, mc(c));
         if (lastIdle) menuAt = System.currentTimeMillis();
     }
 

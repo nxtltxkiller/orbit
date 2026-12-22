@@ -1,11 +1,10 @@
 // What happens between pressing Play and Minecraft starting (app.js startGame + boostBeforePlay): the party
-// leader tells the party, the one-time "NTx's pack or clean?" question, then the game booster: background apps
-// using RAM/CPU/GPU are listed and only the ticked ones are closed. Test hook ORBIT_MODAL=boost shows the list.
+// leader tells the party, the one-time "NTx's pack or clean?" question, then the game starts and, while it loads, the
+// game booster: background apps using RAM/CPU/GPU are listed and only the ticked ones are closed. Test hook ORBIT_MODAL=boost shows the list.
 use crate::kit::*;
-use crate::{App, State};
+use crate::App;
 use super::super::tune::{booster, pack};
 use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, pos2, vec2};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -18,16 +17,10 @@ pub(crate) struct Pre {
     list: Vec<booster::App>,
     ticks: Vec<bool>,
     ask_again: bool,
-    go: Arc<AtomicBool>, // the close thread is done: launch
     started: bool,
     setups: Vec<String>,
     pick: String,
     ask_setup: bool,
-}
-
-fn set_state(app: &App, s: State) {
-    let mut sh = app.shared.lock().unwrap();
-    sh.state = if s == State::Idle && sh.games.count() > 0 { State::Running } else { s }; // other games still run
 }
 
 /// The Play button (and Enter, the explore Join buttons, following the party leader).
@@ -51,9 +44,12 @@ fn after_setup(app: &mut App, ctx: &egui::Context) {
 }
 
 fn boost(app: &mut App, ctx: &egui::Context) {
-    if app.settings["boostAsk"] == false { app.state::<Pre>().step = Step::Idle; app.start_game(ctx); return; }
-    set_state(app, State::Busy("Checking apps".into()));
+    // The game starts right away: looking through the running apps takes 3-4 s, and closing them helps just as much while
+    // Minecraft is still loading. The question comes up meanwhile; the window closing with the game leaves the apps alone.
+    app.start_game(ctx);
+    let ask = app.settings["boostAsk"] != false;
     let st = app.state::<Pre>();
+    if !ask { st.step = Step::Idle; return; }
     st.step = Step::Scan;
     let (out, c) = (st.scan.clone(), ctx.clone());
     *out.lock().unwrap() = None;
@@ -66,7 +62,6 @@ pub(crate) fn frame(app: &mut App, ctx: &egui::Context) {
         app.state::<Pre>().started = true;
         if std::env::var("ORBIT_MODAL").as_deref() == Ok("boost") { boost(app, ctx); }
     }
-    if app.state::<Pre>().go.swap(false, Ordering::SeqCst) { set_state(app, State::Idle); app.start_game(ctx); }
     match app.state::<Pre>().step {
         Step::Idle => {}
         Step::Setup => setup_modal(app, ctx),
@@ -76,7 +71,7 @@ pub(crate) fn frame(app: &mut App, ctx: &egui::Context) {
         Step::Scan => {
             let got = app.state::<Pre>().scan.lock().unwrap().take();
             if let Some(list) = got {
-                if list.is_empty() { app.state::<Pre>().step = Step::Idle; set_state(app, State::Idle); app.start_game(ctx); }
+                if list.is_empty() { app.state::<Pre>().step = Step::Idle; }
                 else { let st = app.state::<Pre>(); st.ticks = list.iter().map(|x| x.recommended).collect(); st.list = list; st.ask_again = true; st.step = Step::Boost; }
             }
         }
@@ -130,7 +125,7 @@ fn modal(app: &mut App, ctx: &egui::Context) {
     let mut choice = None;
     let h = (ctx.content_rect().height() * 0.46).max(160.0);
     tools_modal(ctx, "boost", 620.0, |ui| {
-        ui.label(RichText::new("Close background apps before playing?").font(display(22.0)).color(TEXT));
+        ui.label(RichText::new("Close background apps while Minecraft starts?").font(display(22.0)).color(TEXT));
         ui.add_space(4.0);
         ui.add(egui::Label::new(RichText::new("These are using RAM, CPU or GPU that Minecraft could have. Ticked ones are safe to close; unticked ones you probably use. Unsaved work in closed apps is lost.").color(MUTED)).wrap());
         ui.add_space(10.0);
@@ -175,9 +170,8 @@ fn modal(app: &mut App, ctx: &egui::Context) {
         });
         ui.add_space(12.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if candy_button(ui, "Close & play", vec2(130.0, 36.0)).clicked() { choice = Some("close"); }
-            if ghost_button(ui, "Just play").clicked() { choice = Some("skip"); }
-            if ghost_button(ui, "Cancel").clicked() { choice = Some("cancel"); }
+            if candy_button(ui, "Close ticked", vec2(130.0, 36.0)).clicked() { choice = Some("close"); }
+            if ghost_button(ui, "Leave them").clicked() { choice = Some("leave"); }
         });
     });
     let Some(choice) = choice else { *app.state::<Pre>() = st; return };
@@ -185,22 +179,18 @@ fn modal(app: &mut App, ctx: &egui::Context) {
     let names: Vec<String> = st.list.iter().zip(&st.ticks).filter(|(_, t)| **t).map(|(x, _)| x.name.clone()).collect();
     let list = std::mem::take(&mut st.list);
     st.step = Step::Idle;
-    let go = st.go.clone();
     *app.state::<Pre>() = st;
     match choice {
-        "cancel" => set_state(app, State::Idle),
         "close" if !names.is_empty() => {
-            set_state(app, State::Busy("Closing apps".into()));
             let (sh, c) = (app.shared.clone(), ctx.clone());
-            // KILLS the ticked processes (politely first): only reached from the Close & play button.
+            // KILLS the ticked processes (politely first): only reached from the Close ticked button.
             std::thread::spawn(move || {
                 let (closed, freed) = booster::close(&names, &list);
                 sh.lock().unwrap().toast = Some((format!("Closed {} app{}: about {} GB RAM freed for Minecraft.", closed.len(), if closed.len() == 1 { "" } else { "s" }, gb(freed)), std::time::Instant::now()));
-                go.store(true, Ordering::SeqCst);
                 c.request_repaint();
             });
         }
-        _ => { set_state(app, State::Idle); app.start_game(ctx); }
+        _ => {}
     }
 }
 

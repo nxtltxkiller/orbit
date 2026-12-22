@@ -16,9 +16,9 @@ const CATALOG = [
   { id: 'ember', name: 'Ember', rare: false, frames: 12 },
   { id: 'void', name: 'Void', rare: false, frames: 12 },
   { id: 'founder', name: 'Founder', rare: true, frames: 12 },
-  { id: 'glacier', name: 'Glacier Crown', rare: true, frames: 12 },
+  { id: 'glacier', name: 'Glacier', rare: true, frames: 12 },
   { id: 'aurora', name: 'Aurora', rare: true, frames: 12 },
-  // HD capes (2048x1024; animated ones have 12 frames at 1024x512, <id>_0.png ...): drawn by scripts/make-hd-capes.js.
+  // Drawn by scripts/capes (1280x640). They move through <id>.live.jpg, which only the native launcher and the game read; here they stand still.
   { id: 'lightning', name: 'Lightning', rare: true, frames: 12 },
   { id: 'trapper', name: 'Trapper', rare: true, frames: 12 },
   { id: 'inferno', name: 'Inferno', rare: true, frames: 12 },
@@ -168,8 +168,8 @@ function list(uuid, codes = {}) {
   return CATALOG.map(c => ({
     ...c,
     unlocked: (!require('./winter').IDS.has(c.id) || winter.has(c.id)) && (!c.rare || (!!uuid && !!codes[c.id] && verify(uuid, c.id, Buffer.from(codes[c.id], 'base64')))),
-    data: c.pack ? fileUrl(path.join(DIR, c.id + '.png')) : 'data:image/png;base64,' + fs.readFileSync(path.join(DIR, c.id + '.png')).toString('base64'),   // pack: a file link keeps the list light
-    frameUrls: c.frames ? Array.from({ length: c.frames }, (_, i) => fileUrl(path.join(DIR, `${c.id}_${i}.png`))) : null,
+    data: c.pack ? fileUrl(path.join(DIR, c.id + '.jpg')) : 'data:image/jpeg;base64,' + fs.readFileSync(path.join(DIR, c.id + '.jpg')).toString('base64'),   // pack: a file link keeps the list light
+    frameUrls: c.frames && fs.existsSync(path.join(DIR, `${c.id}_0.png`)) ? Array.from({ length: c.frames }, (_, i) => fileUrl(path.join(DIR, `${c.id}_${i}.png`))) : null,
     glowUrl: fs.existsSync(path.join(DIR, `${c.id}_glow.png`)) ? fileUrl(path.join(DIR, `${c.id}_glow.png`)) : null,
     glowFrameUrls: c.frames && !c.pack && fs.existsSync(path.join(DIR, `${c.id}_0_glow.png`)) ? Array.from({ length: c.frames }, (_, i) => fileUrl(path.join(DIR, `${c.id}_${i}_glow.png`))) : null,
   }));

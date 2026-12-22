@@ -71,7 +71,7 @@ fn me(app: &App) -> Value {
     let offline = app.offline || acc.is_none();
     let p = acc.as_ref().map(|a| a["profile"].clone()).unwrap_or(Value::Null);
     let off = app.settings["offlineName"].as_str().unwrap_or("");
-    let tier = app.ranked["sr"].as_i64().map(super::play::players::tier).unwrap_or("");
+    let tier = app.ranked["sr"].as_i64().map(tier).unwrap_or("");
     json!({
         "name": if offline { if off.is_empty() { "Player" } else { off } } else { p["name"].as_str().unwrap_or("Player") },
         "uuid": if offline { "" } else { p["id"].as_str().unwrap_or("") },
@@ -491,10 +491,10 @@ fn body(app: &mut App, ui: &mut egui::Ui, now: f64) {
             x += nw + 6.0;
             if *me { p.text(pos2(x, ny), Align2::LEFT_CENTER, "You", FontId::proportional(12.0), Color32::from_white_alpha(115)); x += 30.0; }
             if !m.tier.is_empty() {
-                let tg = p.layout_no_wrap(m.tier.clone(), FontId::proportional(11.5), Color32::from_rgb(14, 15, 18));
+                let tg = p.layout_no_wrap(m.tier.clone(), FontId::proportional(11.5), ON_ACCENT);
                 let tr = Rect::from_min_size(pos2(x, ny - 8.0), vec2(tg.size().x + 10.0, 16.0));
-                p.rect_filled(tr, CornerRadius::same(4), Color32::from_rgb(232, 236, 242));
-                p.galley(tr.center() - tg.size() / 2.0, tg, Color32::from_rgb(14, 15, 18));
+                p.rect_filled(tr, CornerRadius::same(4), FILL);
+                p.galley(tr.center() - tg.size() / 2.0, tg, ON_ACCENT);
             }
             let sub = if *me { "Voice chat: web Orbit only for now" } else if m.deaf { "Deafened" } else if m.muted { "In party · mic off" } else { "In party" };
             p.text(pos2(av.right() + 11.0, row.center().y + 10.0), Align2::LEFT_CENTER, sub, FontId::proportional(12.0), Color32::from_white_alpha(128));

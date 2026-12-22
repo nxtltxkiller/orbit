@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-pub(crate) const FAINT: Color32 = Color32::from_rgb(120, 126, 138);
+pub(crate) use crate::kit::FAINT;
 pub(crate) const PINK: Color32 = Color32::from_rgb(232, 170, 190);
 
 // ---------------------------------------------------------------- title
@@ -30,6 +30,7 @@ pub(crate) fn flake(p: &egui::Painter, c: Pos2, r: f32, col: Color32) {
 
 /// "Mods  13 on · 1 off ..." heading row: big Poppins title, muted summary, flake in winter; `right` fills the right side.
 pub(crate) fn title(ui: &mut Ui, winter: bool, text: &str, summary: &str, right: impl FnOnce(&mut Ui)) {
+    {}
     reveal(ui, ("title", text), |ui| ui.horizontal(|ui| {
         ui.set_min_height(44.0);
         let r = rise_title(ui, text, display(H2), TEXT).rect;
@@ -61,10 +62,10 @@ pub(crate) fn note(ui: &mut Ui, text: &str) {
 
 /// The filter bar's search field: a glass pill, 38 px tall.
 pub(crate) fn search_box(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> egui::Response {
-    egui::Frame::new().fill(Color32::from_rgba_premultiplied(9, 11, 15, 200)).stroke(Stroke::new(1.0, Color32::from_white_alpha(20)))
+    egui::Frame::new().fill(FIELD).stroke(Stroke::new(1.0, Color32::from_white_alpha(20)))
         .corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(14, 4))
         .show(ui, |ui| {
-            ui.add(egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(FAINT)).frame(egui::Frame::NONE).desired_width(width - 28.0).font(FontId::proportional(14.0)))
+            ui.add(egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(FAINT)).frame(egui::Frame::NONE).vertical_align(egui::Align::Center).desired_width(width - 28.0).font(FontId::proportional(14.0)))
         }).inner
 }
 
@@ -76,8 +77,9 @@ pub(crate) fn btn(ui: &mut Ui, label: &str, small: bool, enabled: bool) -> egui:
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     let h = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() && enabled, 0.12);
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(10), Color32::from_white_alpha((10.0 + 10.0 * h) as u8));
-    p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, Color32::from_white_alpha((30.0 + 30.0 * h) as u8)), egui::StrokeKind::Inside);
+    let rad = RB;
+    p.rect_filled(rect, CornerRadius::same(rad), Color32::from_white_alpha((10.0 + 10.0 * h) as u8));
+    p.rect_stroke(rect, CornerRadius::same(rad), Stroke::new(1.0, Color32::from_white_alpha((30.0 + 30.0 * h) as u8)), egui::StrokeKind::Inside);
     p.galley(rect.center() - g.size() / 2.0, g, if enabled { TEXT } else { DIM });
     resp
 }
@@ -89,7 +91,7 @@ pub(crate) fn primary(ui: &mut Ui, label: &str, small: bool, enabled: bool) -> e
     let size = vec2(w, if small { 30.0 } else { 38.0 });
     if enabled { return candy_button_sized(ui, label, size, small); }
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(10), Color32::from_white_alpha(18));
+    ui.painter().rect_filled(rect, CornerRadius::same(RB), Color32::from_white_alpha(18));
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(if small { 13.0 } else { 14.0 }), DIM);
     resp
 }
@@ -100,16 +102,8 @@ fn candy_button_sized(ui: &mut Ui, label: &str, size: egui::Vec2, small: bool) -
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let h = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     let p = ui.painter();
-    if h > 0.0 { p.rect_filled(rect.expand(2.0 * h), CornerRadius::same(11), Color32::from_white_alpha((20.0 * h) as u8)); }
-    p.rect_filled(rect, CornerRadius::same(9), Color32::from_rgb(238, 240, 244));
-    let clip = p.with_clip_rect(rect.shrink(1.0));
-    let mut x = rect.left() - rect.height();
-    while x < rect.right() {
-        clip.add(egui::Shape::convex_polygon(vec![pos2(x, rect.bottom()), pos2(x + 6.0, rect.bottom()), pos2(x + 6.0 + rect.height() * 0.6, rect.top()), pos2(x + rect.height() * 0.6, rect.top())], Color32::from_rgba_unmultiplied(228, 168, 186, 70), Stroke::NONE));
-        x += 14.0;
-    }
-    p.rect_stroke(rect, CornerRadius::same(9), Stroke::new(1.0, Color32::from_rgba_unmultiplied(230, 160, 180, 120)), egui::StrokeKind::Inside);
-    p.text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(13.0), Color32::from_rgb(16, 17, 21));
+    gold(p, rect, 9.0, h, resp.is_pointer_button_down_on());
+    p.text(rect.center(), Align2::CENTER_CENTER, label, bold_font(13.0), ON_ACCENT);
     resp
 }
 
@@ -164,7 +158,7 @@ pub(crate) fn select(ui: &mut Ui, id: &str, items: &[(&str, &str)], sel: &mut St
     if resp.clicked() { open = !open; }
     let h = ctx.animate_bool_with_time(resp.id, resp.hovered() || open, 0.15);
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(10), Color32::from_rgba_premultiplied(9, 11, 15, 200));
+    p.rect_filled(rect, CornerRadius::same(10), FIELD);
     p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, if open { Color32::from_rgba_unmultiplied(232, 234, 237, 98) } else { Color32::from_white_alpha((20.0 + 18.0 * h) as u8) }), egui::StrokeKind::Inside);
     p.text(pos2(rect.left() + 13.0, rect.center().y), Align2::LEFT_CENTER, cur, FontId::proportional(14.0), TEXT);
     let c = pos2(rect.right() - 16.0, rect.center().y);
@@ -176,7 +170,7 @@ pub(crate) fn select(ui: &mut Ui, id: &str, items: &[(&str, &str)], sel: &mut St
         let a = ctx.animate_bool_with_time(open_id.with("pop"), true, if ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("fx-motion"))).unwrap_or(true) { 0.16 } else { 0.0 });
         let area = egui::Area::new(open_id.with("area")).order(egui::Order::Foreground).fixed_pos(rect.left_bottom() + vec2(0.0, 6.0 - (1.0 - a) * 4.0)).show(&ctx, |ui| {
             ui.multiply_opacity(a);
-            egui::Frame::new().fill(Color32::from_rgb(16, 18, 23)).stroke(Stroke::new(1.0, Color32::from_white_alpha(24))).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(5))
+            egui::Frame::new().fill(POP).stroke(Stroke::new(1.0, Color32::from_white_alpha(24))).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(5))
                 .shadow(egui::Shadow { offset: [0, 14], blur: 34, spread: 0, color: Color32::from_black_alpha(150) })
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
@@ -261,7 +255,7 @@ pub(crate) struct Confirm { pub title: String, pub text: String, pub yes: String
 pub(crate) fn confirm(ctx: &egui::Context, c: &Confirm) -> Option<bool> {
     let mut out = None;
     let m = egui::Modal::new(egui::Id::unique("orbit-confirm")).backdrop_color(Color32::from_black_alpha(150))
-        .frame(egui::Frame::new().fill(Color32::from_rgb(16, 18, 23)).stroke(Stroke::new(1.0, Color32::from_white_alpha(26))).corner_radius(CornerRadius::same(16)).inner_margin(Margin::same(22)))
+        .frame(egui::Frame::new().fill(POP).stroke(Stroke::new(1.0, Color32::from_white_alpha(26))).corner_radius(CornerRadius::same(16)).inner_margin(Margin::same(22)))
         .show(ctx, |ui| {
             ui.set_width(400.0);
             ui.label(RichText::new(&c.title).font(display(19.0)).color(TEXT));
@@ -397,8 +391,22 @@ pub(crate) fn subtabs(ui: &mut Ui, items: &[&str], sel: &mut usize, small: bool)
         let on = *sel == i;
         if on { p.rect_filled(r, CornerRadius::same(9), Color32::from_white_alpha(26)); candy_underline(&p, Rect::from_center_size(pos2(r.center().x, r.bottom() - 1.0), vec2(r.width() - 18.0, 2.0))); }
         else if resp.hovered() { p.rect_filled(r, CornerRadius::same(9), Color32::from_white_alpha(10)); }
-        p.galley(r.center() - g.size() / 2.0, g, if on { TEXT } else { MUTED });
+        p.galley_with_override_text_color(r.center() - g.size() / 2.0, g, if on { TEXT } else { MUTED });
         if resp.clicked() && !on { *sel = i; changed = true; }
     }
     changed
+}
+
+/// Deck's column names over a one-column list: (share of the width, name).
+pub(crate) fn columns(ui: &mut Ui, cols: &[(f32, &str)]) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    for (x, t) in cols { ui.painter().text(pos2(r.left() + r.width() * x, r.center().y), Align2::LEFT_CENTER, *t, FontId::proportional(11.5), DIM); }
+}
+
+/// Text in the middle of `c`, cut to fit.
+pub(crate) fn text_mid(p: &egui::Painter, c: Pos2, text: &str, font: FontId, col: Color32, max_w: f32) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, col);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_w.max(1.0));
+    let g = p.layout_job(job);
+    p.galley(c - g.size() / 2.0, g, col);
 }

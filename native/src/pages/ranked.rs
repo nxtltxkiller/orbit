@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex, mpsc};
 
 const GOLD: Color32 = Color32::from_rgb(232, 195, 138);
 const SOFT: Color32 = Color32::from_rgb(168, 173, 187);
-const FAINT: Color32 = Color32::from_rgb(110, 116, 132);
 const INK: Color32 = Color32::from_rgb(13, 14, 18);
 
 /// Soft tier colours (no red): 1 gold, 2 peach, 3 lilac, 4 sky, 5 mint; Unranked grey.
@@ -100,9 +99,8 @@ fn page(app: &mut App, st: &mut RankedState, ui: &mut egui::Ui, content: Rect, t
             ui.add_space(10.0);
             let d = st.data.clone().unwrap_or_default();
             let page_w = ui.available_width();
-            reveal(ui, "rk-hero", |ui| hero(app, st, ui, &d, t));
             let board = board(st, &d);
-            reveal(ui, ("rk-tiers", st.view), |ui| tier_list(app, st, ui, &d, &board));
+            { reveal(ui, "rk-hero", |ui| hero(app, st, ui, &d, t)); reveal(ui, ("rk-tiers", st.view), |ui| tier_list(app, st, ui, &d, &board)); }
             if st.view == 0 { reveal(ui, "rk-all", |ui| every_player(ui, &board, st.demo.len())); }
             reveal(ui, "rk-coach", |ui| coach(st, ui));
             reveal(ui, "rk-recent", |ui| crate::pages::winter::section_head(ui, "Recent rounds", "Max 6 counted rounds against the same player per day · needs 4 s and 2 hits · singleplayer never counts"));
@@ -218,7 +216,7 @@ fn hero(app: &App, st: &mut RankedState, ui: &mut egui::Ui, d: &Ranked, _t: f32)
     p.rect_filled(bar, CornerRadius::same(4), Color32::from_white_alpha(20));
     let fill = Rect::from_min_size(bar.min, vec2(bar.width() * into, bar.height()));
     p.rect_filled(fill.expand(2.0), CornerRadius::same(6), Color32::from_white_alpha(18));
-    p.rect_filled(fill, CornerRadius::same(4), Color32::from_rgb(236, 238, 242));
+    p.rect_filled(fill, CornerRadius::same(4), FILL);
     p.galley(pos2(bar.right() + 12.0, py - ng.size().y / 2.0), ng, SOFT);
     let resp = ui.interact(btn, ui.scope_id().with("rk-refresh"), Sense::click());
     p.rect_filled(btn, CornerRadius::same(9), Color32::from_white_alpha(if resp.hovered() { 22 } else { 12 }));
@@ -231,19 +229,19 @@ fn tier_list(app: &App, st: &mut RankedState, ui: &mut egui::Ui, d: &Ranked, boa
     let ctx = ui.ctx().clone();
     let (myname, _) = me(app);
     ui.horizontal(|ui| {
-        let w = ui.available_width();
-        let left = ui.cursor().min.x;
-        ui.label(RichText::new("Tier list").font(display(16.0)).color(TEXT));
-        ui.add_space((w / 2.0 - 110.0 - (ui.cursor().min.x - left)).max(10.0));
-        let items = [if st.demo.is_empty() { "All" } else { "All (incl. demo)" }, "Verified"];
-        let mut v = st.view;
-        if segmented(ui, &items, &mut v) { st.view = v; }
-        let note = if st.loading && d.board.is_empty() { "Reading the relay...".to_string() }
-            else if d.offline { "Relay unreachable: showing only you.".into() }
-            else { format!("{} Orbit player{} seen in the last 12 hours", board.len(), if board.len() == 1 { "" } else { "s" }) }
-            + &if d.sr < 1000 { format!(" · You're Unranked ({} SR): {} SR to LT5", d.sr, 1000 - d.sr) } else { String::new() };
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(note).size(12.0).color(Color32::from_rgb(122, 128, 144))));
-    });
+           let w = ui.available_width();
+           let left = ui.cursor().min.x;
+           ui.label(RichText::new("Tier list").font(display(16.0)).color(TEXT));
+           ui.add_space((w / 2.0 - 110.0 - (ui.cursor().min.x - left)).max(10.0));
+           let items = [if st.demo.is_empty() { "All" } else { "All (incl. demo)" }, "Verified"];
+           let mut v = st.view;
+           if segmented(ui, &items, &mut v) { st.view = v; }
+           let note = if st.loading && d.board.is_empty() { "Reading the relay...".to_string() }
+               else if d.offline { "Relay unreachable: showing only you.".into() }
+               else { format!("{} Orbit player{} seen in the last 12 hours", board.len(), if board.len() == 1 { "" } else { "s" }) }
+               + &if d.sr < 1000 { format!(" · You're Unranked ({} SR): {} SR to LT5", d.sr, 1000 - d.sr) } else { String::new() };
+           ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(note).size(12.0).color(FAINT)));
+       });
     let avail = ui.available_width();
     let cw = (avail - 40.0) / 5.0;
     let top = ui.cursor().min;
@@ -285,14 +283,14 @@ fn tier_list(app: &App, st: &mut RankedState, ui: &mut egui::Ui, d: &Ranked, boa
                     let p = ui.painter();
                     paint_head(p, Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - 11.0), vec2(22.0, 22.0)), tex, 6);
                     let right = pl.best.as_ref().map(|b| b.0.clone()).unwrap_or(pl.sr.to_string());
-                    let srg = p.layout_no_wrap(right, FontId::proportional(11.0), Color32::from_rgb(138, 144, 160));
+                    let srg = p.layout_no_wrap(right, FontId::proportional(11.0), FAINT);
                     let sx = row.right() - 8.0 - srg.size().x;
                                         let high = pl.tier.starts_with("HT");
                     let chip_g = p.layout_no_wrap(pl.tier[..2].to_string(), display(10.0), if high { INK } else { Color32::from_rgb(200, 204, 214) });
                     let chip = Rect::from_min_size(pos2(sx - 8.0 - chip_g.size().x - 10.0, row.center().y - 9.0), vec2(chip_g.size().x + 10.0, 18.0));
                     p.rect_filled(chip, CornerRadius::same(5), if high { Color32::from_white_alpha(230) } else { Color32::from_white_alpha(26) });
                     p.galley(chip.center() - chip_g.size() / 2.0, chip_g, if high { INK } else { Color32::from_rgb(200, 204, 214) });
-                    p.galley(pos2(sx, row.center().y - srg.size().y / 2.0), srg, Color32::from_rgb(138, 144, 160));
+                    p.galley(pos2(sx, row.center().y - srg.size().y / 2.0), srg, FAINT);
                     let max_w = chip.left() - 8.0 - (row.left() + 38.0);
                     let mut job = egui::text::LayoutJob::simple_singleline(pl.name.clone(), display(13.0), TEXT);
                     job.wrap = egui::text::TextWrapping::truncate_at_width(max_w.max(10.0));
@@ -383,11 +381,11 @@ fn coach(st: &mut RankedState, ui: &mut egui::Ui) {
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 0.0;
                                     ui.label(RichText::new(fmt_skill(c.values[i], s)).font(display(17.0)).color(GOLD));
-                                    ui.label(RichText::new(format!("goal {}{}", if s.decimals > 0 { format!("{:.*}", s.decimals, s.target) } else { format!("{}", s.target) }, s.unit)).size(10.5).color(Color32::from_rgb(138, 144, 160)));
+                                    ui.label(RichText::new(format!("goal {}{}", if s.decimals > 0 { format!("{:.*}", s.decimals, s.target) } else { format!("{}", s.target) }, s.unit)).size(10.5).color(FAINT));
                                 });
                             });
                         });
-                        ui.label(RichText::new(s.what).size(12.0).color(Color32::from_rgb(138, 144, 160)));
+                        ui.label(RichText::new(s.what).size(12.0).color(FAINT));
                         ui.label(RichText::new(s.tip).size(13.0).color(Color32::from_rgb(223, 226, 234)));
                         for (title, q) in s.videos {
                             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
@@ -395,7 +393,7 @@ fn coach(st: &mut RankedState, ui: &mut egui::Ui) {
                             p.rect_filled(r, CornerRadius::same(9), if resp.hovered() { Color32::from_white_alpha(22) } else { Color32::from_black_alpha(60) });
                             p.rect_stroke(r, CornerRadius::same(9), Stroke::new(1.0, Color32::from_white_alpha(if resp.hovered() { 60 } else { 18 })), egui::StrokeKind::Inside);
                             let ic = Rect::from_min_size(pos2(r.left() + 10.0, r.center().y - 6.5), vec2(18.0, 13.0));
-                            p.rect_filled(ic, CornerRadius::same(4), Color32::from_rgb(232, 234, 237));
+                            p.rect_filled(ic, CornerRadius::same(4), FILL);
                             let c0 = ic.center() + vec2(1.0, 0.0);
                             p.add(egui::Shape::convex_polygon(vec![c0 + vec2(-2.5, -3.0), c0 + vec2(3.0, 0.0), c0 + vec2(-2.5, 3.0)], INK, Stroke::NONE));
                             p.text(pos2(ic.right() + 8.0, r.center().y), Align2::LEFT_CENTER, *title, FontId::proportional(12.5), TEXT);
@@ -462,12 +460,12 @@ fn matches(st: &mut RankedState, ui: &mut egui::Ui, d: &Ranked, w: f32) {
         paint_head(p, hr, tex, 8);
         if a < 1.0 { p.rect_filled(hr, CornerRadius::same(8), Color32::from_black_alpha(90)); }
         p.text(pos2(hr.right() + 12.0, r.center().y - 9.0), Align2::LEFT_CENTER, &m.opp, display(14.0), TEXT.gamma_multiply(a));
-        p.text(pos2(hr.right() + 12.0, r.center().y + 10.0), Align2::LEFT_CENTER, format!("{} SR ({}) · {} · {}", m.opp_sr, m.src, if m.server.is_empty() { "server" } else { &m.server }, ago(m.t)), FontId::proportional(12.0), Color32::from_rgb(138, 144, 160).gamma_multiply(a));
+        p.text(pos2(hr.right() + 12.0, r.center().y + 10.0), Align2::LEFT_CENTER, format!("{} SR ({}) · {} · {}", m.opp_sr, m.src, if m.server.is_empty() { "server" } else { &m.server }, ago(m.t)), FontId::proportional(12.0), FAINT.gamma_multiply(a));
         let perf = m.perf.label();   // ping, jitter and frame times during the round, beside the result
         if !perf.is_empty() {
             let x = r.right() - if m.counted { 70.0 } else { 16.0 };
             let y = if m.counted { r.center().y } else { r.center().y + 11.0 };
-            p.text(pos2(x, y), Align2::RIGHT_CENTER, &perf, FontId::proportional(11.5), Color32::from_rgb(138, 144, 160).gamma_multiply(a));
+            p.text(pos2(x, y), Align2::RIGHT_CENTER, &perf, FontId::proportional(11.5), FAINT.gamma_multiply(a));
         }
         let wy = if m.counted || perf.is_empty() { r.center().y } else { r.center().y - 9.0 };
         if m.counted { p.text(pos2(r.right() - 16.0, r.center().y), Align2::RIGHT_CENTER, format!("{}{}", if m.delta >= 0 { "+" } else { "" }, m.delta), display(16.0), fg); }

@@ -47,18 +47,14 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui, content: Rect, _t: f32) {
     ui.scope_builder(egui::UiBuilder::new().max_rect(center_col(content, 1180.0).shrink2(vec2(12.0, 0.0))), |ui| {
         smooth_scroll(ui, "clips", None, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            reveal(ui, "cl-head", |ui| ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    rise_title(ui, "Clips", display(H2), TEXT);
-                    let key = KEYS.iter().find(|k| Some(k.1) == app.state::<St>().cfg.as_ref().and_then(|c| c["key"].as_i64())).map(|k| k.0).unwrap_or("=");
-                    ui.label(RichText::new(format!("Press {key} in game to save the last moments. Only Minecraft's window is recorded, never your desktop.")).color(MUTED));
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let key = KEYS.iter().find(|k| Some(k.1) == app.state::<St>().cfg.as_ref().and_then(|c| c["key"].as_i64())).map(|k| k.0).unwrap_or("=");
+            let sub = format!("Press {key} in game to save the last moments. Only Minecraft's window is recorded, never your desktop.");
+            reveal(ui, "cl-head", |ui| {
+                page_head(ui, "Clips", &sub, |ui| {
                     if ghost_button(ui, "  Clip now  ").clicked() { engine::clip_now(); }
-                    ui.add_space(6.0);
-                    pill(ui, &status);
+                    ui.add_space(6.0); pill(ui, &status);
                 });
-            }));
+            });
             ui.add_space(10.0);
             if let Some((msg, at, ok)) = &status.last {
                 if at.elapsed().as_secs() < 12 {
@@ -85,16 +81,16 @@ fn pill(ui: &mut egui::Ui, s: &engine::Status) {
         "starting" => (WARN, format!("Starting  ·  {}", s.detail)),
         "error" => (WARN, s.detail.clone()),
         "off" => (DIM, "Off".to_string()),
+        _ if !s.detail.is_empty() => (DIM, s.detail.clone()),
         _ => (DIM, "Waiting for Minecraft".to_string()),
     };
-    egui::Frame::new().fill(Color32::from_white_alpha(8)).stroke(Stroke::new(1.0, Color32::from_white_alpha(22))).corner_radius(CornerRadius::same(99)).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
-        let g = ui.painter().layout_no_wrap(text, FontId::proportional(12.5), TEXT);
-        let (r, _) = ui.allocate_exact_size(g.size() + vec2(16.0, 0.0), Sense::hover());
-        let t = ui.ctx().input(|i| i.time) as f32;
-        let a = if s.state == "recording" { 0.55 + 0.45 * (t * 3.0).sin().abs() } else { 1.0 };
-        ui.painter().circle_filled(pos2(r.left() + 4.0, r.center().y), 4.0, dot.gamma_multiply(a));
-        ui.painter().galley(pos2(r.left() + 16.0, r.top()), g, TEXT);
-    });
+    let g = ui.painter().layout_no_wrap(text, FontId::proportional(12.5), TEXT);
+    let (r, _) = ui.allocate_exact_size(g.size() + vec2(40.0, 14.0), Sense::hover());
+    ui.painter().rect(r, CornerRadius::same(99), Color32::from_white_alpha(8), Stroke::new(1.0, Color32::from_white_alpha(22)), egui::StrokeKind::Inside);
+    let t = ui.ctx().input(|i| i.time) as f32;
+    let a = if s.state == "recording" { 0.55 + 0.45 * (t * 3.0).sin().abs() } else { 1.0 };
+    ui.painter().circle_filled(pos2(r.left() + 16.0, r.center().y), 4.0, dot.gamma_multiply(a));
+    ui.painter().galley(pos2(r.left() + 28.0, r.top() + 7.0), g, TEXT);
 }
 
 fn mmss(s: f64) -> String { let s = s.max(0.0) as i64; format!("{}:{:02}", s / 60, s % 60) }
@@ -107,70 +103,74 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     let w = ui.available_width();
-    let cols = ((w + 14.0) / 290.0).floor().max(1.0) as usize;
-    let cw = (w - 14.0 * (cols as f32 - 1.0)) / cols as f32;
-    let th = cw * 9.0 / 16.0;
     let list = st.list.clone();
     let mut loads = 0;
-    for chunk in list.chunks(cols) {
+    let mut rest = &list[..];
+    let gap = 14.0;
+    let cols = ((w + gap) / 290.0).floor().max(1.0) as usize;
+    let cw = (w - gap * (cols as f32 - 1.0)) / cols as f32;
+    let th = cw * 9.0 / 16.0;
+    for chunk in rest.chunks(cols) {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 14.0;
+            ui.spacing_mut().item_spacing.x = gap;
             for c in chunk {
-                let id = c["id"].as_str().unwrap_or("").to_string();
                 let (r, resp) = ui.allocate_exact_size(vec2(cw, th + 64.0), Sense::click());
                 if !ui.is_rect_visible(r) { continue; }
-                let st = app.state::<St>();
-                if !st.thumbs.contains_key(&id) && loads < 3 {
-                    loads += 1;
-                    let tex = c["thumb"].as_str().and_then(|p| std::fs::read(p).ok()).and_then(|b| image::load_from_memory(&b).ok()).map(|img| {
-                        let rgba = img.to_rgba8();
-                        ui.ctx().load_texture(format!("clip-{id}"), egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba), Default::default())
-                    });
-                    st.thumbs.insert(id.clone(), tex);
-                }
                 let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.14);
-                let p = ui.painter();
                 let tr = Rect::from_min_size(r.min, vec2(cw, th)).translate(vec2(0.0, -3.0 * hov));
-                p.rect_filled(tr.expand(1.0), CornerRadius::same(14), Color32::from_white_alpha((10.0 + 30.0 * hov) as u8));
-                match st.thumbs.get(&id).and_then(|t| t.as_ref()) {
-                    Some(t) => { p.add(egui::Shape::image(t.id(), tr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE)); }
-                    None => { p.rect_filled(tr, CornerRadius::same(13), Color32::from_rgb(20, 22, 27)); }
-                }
-                // rounded corners over the image
-                p.rect_stroke(tr, CornerRadius::same(13), Stroke::new(3.0, Color32::from_rgb(11, 12, 15)), StrokeKind::Outside);
-                p.rect_stroke(tr, CornerRadius::same(13), Stroke::new(1.0, Color32::from_white_alpha((20.0 + 60.0 * hov) as u8)), StrokeKind::Inside);
-                // duration badge, tag, star, link
-                let dur = mmss(c["dur"].as_f64().unwrap_or(0.0));
-                let g = p.layout_no_wrap(dur, FontId::proportional(12.0), TEXT);
-                let br = Rect::from_min_size(pos2(tr.right() - g.size().x - 18.0, tr.bottom() - g.size().y - 14.0), g.size() + vec2(10.0, 4.0));
-                p.rect_filled(br, CornerRadius::same(6), Color32::from_black_alpha(170));
-                p.galley(br.min + vec2(5.0, 2.0), g, TEXT);
-                let mut x = tr.left() + 10.0;
-                let tagtxt = c["tag"].as_str().unwrap_or("").to_uppercase();
-                for (txt, col) in [(tagtxt.as_str(), GOOD), (if c["fav"].as_bool() == Some(true) { "★" } else { "" }, GOLD), (if c["share"].is_object() { "SHARED" } else { "" }, SKY)] {
-                    if txt.is_empty() { continue; }
-                    let g = p.layout_no_wrap(txt.to_string(), FontId::proportional(10.5), col);
-                    let rr = Rect::from_min_size(pos2(x, tr.top() + 10.0), g.size() + vec2(12.0, 5.0));
-                    p.rect_filled(rr, CornerRadius::same(6), Color32::from_black_alpha(160));
-                    p.galley(rr.min + vec2(6.0, 2.5), g, col);
-                    x = rr.right() + 6.0;
-                }
-                if hov > 0.01 {
-                    p.circle_filled(tr.center(), 24.0, Color32::from_black_alpha((150.0 * hov) as u8));
-                    let c0 = tr.center();
-                    p.add(egui::Shape::convex_polygon(vec![c0 + vec2(-6.0, -10.0), c0 + vec2(-6.0, 10.0), c0 + vec2(11.0, 0.0)], Color32::from_white_alpha((240.0 * hov) as u8), Stroke::NONE));
-                }
-                let title = c["title"].as_str().unwrap_or("");
-                let tg = p.layout(title.to_string(), FontId::proportional(14.0), TEXT, cw - 8.0);
-                let tg = if tg.rows.len() > 1 { p.layout_no_wrap(format!("{}…", title.chars().take(((cw / 8.0) as usize).max(10)).collect::<String>()), FontId::proportional(14.0), TEXT) } else { tg };
-                p.galley(pos2(r.left() + 2.0, tr.bottom() + 12.0), tg, TEXT);
-                let sub = format!("{}  ·  {}", crate::pages::stats_day(c["created"].as_i64().unwrap_or(0)), size(c["size"].as_u64().unwrap_or(0)));
-                p.text(pos2(r.left() + 2.0, tr.bottom() + 36.0), egui::Align2::LEFT_TOP, sub, FontId::proportional(12.0), MUTED);
-                if resp.clicked() { viewer::open(&id); }
-                resp.on_hover_text("Open in the clip studio: play, trim, share");
+                picture(app, ui, c, tr, 13, hov, &mut loads);
+                super::mods_page::look::text_fit(ui.painter(), pos2(r.left() + 2.0, tr.bottom() + 21.0), c["title"].as_str().unwrap_or(""), FontId::proportional(14.0), TEXT, cw - 8.0);
+                ui.painter().text(pos2(r.left() + 2.0, tr.bottom() + 36.0), egui::Align2::LEFT_TOP, about(c), FontId::proportional(12.0), MUTED);
+                clicked(c, resp);
             }
         });
-        ui.add_space(14.0);
+        ui.add_space(gap);
+    }
+}
+
+fn about(c: &Value) -> String { format!("{}  ·  {}", crate::pages::stats_day(c["created"].as_i64().unwrap_or(0)), size(c["size"].as_u64().unwrap_or(0))) }
+
+fn clicked(c: &Value, resp: egui::Response) {
+    if resp.clicked() { viewer::open(c["id"].as_str().unwrap_or("")); }
+    resp.on_hover_text("Open in the clip studio: play, trim, share");
+}
+
+/// The clip's picture with its badges and, under the pointer, a play sign. Loads at most 3 new pictures a frame.
+fn picture(app: &mut App, ui: &mut egui::Ui, c: &Value, tr: Rect, rad: u8, hov: f32, loads: &mut i32) {
+    let id = c["id"].as_str().unwrap_or("").to_string();
+    let st = app.state::<St>();
+    if !st.thumbs.contains_key(&id) && *loads < 3 {
+        *loads += 1;
+        let tex = c["thumb"].as_str().and_then(|p| std::fs::read(p).ok()).and_then(|b| image::load_from_memory(&b).ok()).map(|img| {
+            let rgba = img.to_rgba8();
+            ui.ctx().load_texture(format!("clip-{id}"), egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba), Default::default())
+        });
+        st.thumbs.insert(id.clone(), tex);
+    }
+    let p = ui.painter();
+    p.rect_filled(tr, CornerRadius::same(rad), POP);
+    if let Some(t) = st.thumbs.get(&id).and_then(|t| t.as_ref()) {
+        p.add(egui::epaint::RectShape::filled(tr, CornerRadius::same(rad), Color32::WHITE).with_texture(t.id(), super::games::cover_uv(t.size_vec2(), tr.size(), 1.0)));
+    }
+    p.rect_stroke(tr, CornerRadius::same(rad), Stroke::new(1.0, Color32::from_white_alpha((20.0 + 60.0 * hov) as u8)), StrokeKind::Inside);
+    let g = p.layout_no_wrap(mmss(c["dur"].as_f64().unwrap_or(0.0)), FontId::proportional(12.0), TEXT);
+    let br = Rect::from_min_size(pos2(tr.right() - g.size().x - 18.0, tr.bottom() - g.size().y - 14.0), g.size() + vec2(10.0, 4.0));
+    p.rect_filled(br, CornerRadius::same(6), Color32::from_black_alpha(170));
+    p.galley(br.min + vec2(5.0, 2.0), g, TEXT);
+    let mut x = tr.left() + 10.0;
+    let tagtxt = c["tag"].as_str().unwrap_or("").to_uppercase();
+    for (txt, col) in [(tagtxt.as_str(), GOOD), (if c["fav"].as_bool() == Some(true) { "★" } else { "" }, GOLD), (if c["share"].is_object() { "SHARED" } else { "" }, SKY)] {
+        if txt.is_empty() { continue; }
+        let g = p.layout_no_wrap(txt.to_string(), FontId::proportional(10.5), col);
+        let rr = Rect::from_min_size(pos2(x, tr.top() + 10.0), g.size() + vec2(12.0, 5.0));
+        p.rect_filled(rr, CornerRadius::same(6), Color32::from_black_alpha(160));
+        p.galley(rr.min + vec2(6.0, 2.5), g, col);
+        x = rr.right() + 6.0;
+    }
+    if hov > 0.01 {
+        let c0 = tr.center();
+        p.circle_filled(c0, 24.0, Color32::from_black_alpha(150).gamma_multiply(hov));
+        p.add(egui::Shape::convex_polygon(vec![c0 + vec2(-6.0, -10.0), c0 + vec2(-6.0, 10.0), c0 + vec2(11.0, 0.0)], Color32::from_white_alpha(240).gamma_multiply(hov), Stroke::NONE));
     }
 }
 
@@ -231,6 +231,6 @@ fn seg_row(ui: &mut egui::Ui, title: &str, hint: &str, items: &[&str], cfg: &mut
         // right-to-left layout: hand it reversed so it reads left to right
         let (items, vals): (Vec<&str>, Vec<i64>) = (items.iter().rev().copied().collect(), vals.iter().rev().copied().collect());
         let mut sel = vals.iter().position(|v| *v == cur).unwrap_or(0);
-        if tools_seg_right(ui, &items, &mut sel) { cfg[key] = json!(vals[sel]); }
+        if segmented(ui, &items, &mut sel) { cfg[key] = json!(vals[sel]); }
     });
 }
