@@ -68,7 +68,7 @@ $files = 'app.zip', 'latest.json', 'OrbitNative.exe', 'Orbit-Pack.zip', 'Orbit-N
 if (-not $DryRun) {
   $text = if ($Notes) { Get-Content $Notes -Raw -Encoding UTF8 } else { "Orbit $ver" }
   $n = "$dist\notes.md"; [IO.File]::WriteAllText($n, $text, (New-Object Text.UTF8Encoding $false))
-  $more = if ($Pre) { @('--prerelease') } else { @('--latest') }
+  [string[]]$more = if ($Pre) { '--prerelease' } else { '--latest' }
   gh release create "v$ver" @files --repo $repo --title "Orbit $ver" --notes-file $n @more
   if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
 }
