@@ -4,6 +4,8 @@ import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import org.objectweb.asm.ClassWriter;
@@ -24,7 +26,6 @@ public final class HudEditor {
     private HudEditor() {}
 
     private static final int KEY_ESC = 256, KEY_RSHIFT = 344, KEY_RIGHT = 262, KEY_LEFT = 263, KEY_DOWN = 264, KEY_UP = 265;
-    private static final int GREEN = 0xFFE8EAED;   // soft white: the module being moved
 
     private static boolean ready, broken;
     private static Constructor<?> make;
@@ -144,41 +145,57 @@ public final class HudEditor {
     }
     private static void render0(Object ctx, int mx, int my, float delta) {
         try {
-            int W = Hud.width(), H = Hud.height();
             if (drag == null) hover = hit(mx, my);
-            if (!Float.isNaN(guideX)) Hud.fillOn(ctx, (int) guideX, 0, (int) guideX + 1, H, 0x99E8EAED);
-            if (!Float.isNaN(guideY)) Hud.fillOn(ctx, 0, (int) guideY, W, (int) guideY + 1, 0x99E8EAED);
-            for (Map.Entry<String, float[]> e : Hud.boxes.entrySet()) {
-                float[] b = e.getValue();
-                int x1 = Math.round(b[0]) - 1, y1 = Math.round(b[1]) - 1, x2 = Math.round(b[0] + b[2] * b[4]) + 1, y2 = Math.round(b[1] + b[3] * b[4]) + 1;
-                boolean hot = e.getKey().equals(hover) || e.getKey().equals(drag), sel = e.getKey().equals(selected);
-                outline(ctx, x1, y1, x2, y2, hot || sel ? GREEN : 0x66FFFFFF);
-                if (sel || hot) Hud.fillOn(ctx, x2 - 3, y2 - 3, x2 + 1, y2 + 1, GREEN);   // resize corner
-                if (hot && drag == null) {
-                    String name = name(e.getKey());
-                    int ty = y1 >= 11 ? y1 - 10 : y2 + 2;
-                    Hud.fillOn(ctx, x1, ty - 1, x1 + Hud.textWidth(name) + 4, ty + 9, 0xCC000000);
-                    Hud.textOn(ctx, name, x1 + 2, ty, 0xFFFFFFFF, false);
-                }
-            }
             hideHud(drag == null && !panelHidden);   // the HUD (Gnetum caches it on top) would show through the panel
             if (drag == null && !panelHidden) panel(ctx, mx, my);   // hidden while dragging so it never covers the drop spot
-            else if (panelHidden) {   // Tab hid it: say how to bring it back
-                Ui.frame(ctx);
-                String t = "Drag any module  ·  scroll on it to resize  ·  Tab for modules";
-                float w = Ui.width(t, 0.66f) + 18;
-                Ui.rrect(W / 2f - w / 2, H - 58, W / 2f + w / 2, H - 44, 7, 0xE60D0E11);
-                Ui.rrect(W / 2f - w / 2 + 7, H - 58, W / 2f + w / 2 - 7, H - 57.5f, 0, 0x22FFFFFF);
-                Ui.text(t, W / 2f - w / 2 + 9, H - 53.5f, 0xFFF4F5F8, 0.66f);
-            }
+            else arrange(ctx, mx, my);
         } catch (Throwable t) {
             System.out.println("[Orbit] HUD editor draw error: " + t);
         }
     }
 
-    private static void outline(Object ctx, int x1, int y1, int x2, int y2, int c) throws Exception {
-        Hud.fillOn(ctx, x1, y1, x2, y1 + 1, c); Hud.fillOn(ctx, x1, y2 - 1, x2, y2, c);
-        Hud.fillOn(ctx, x1, y1, x1 + 1, y2, c); Hud.fillOn(ctx, x2 - 1, y1, x2, y2, c);
+    // ------------------------------------------------------------------ arranging: hairlines, the name of the one in hand, and a way out
+    static boolean arranging() { return Hud.editing && panelHidden; }
+    private static final List<Object[]> bar = new ArrayList<>();   // {x1, x2, y1, y2, what}
+    private static String barHover;
+    private static void arrange(Object ctx, int mx, int my) throws Exception {
+        int W = Hud.width(), H = Hud.height(); Ui.frame(ctx);
+        if (!Float.isNaN(guideX)) Ui.rrect(guideX - 0.25f, 0, guideX + 0.5f, H, 0, 0xE6FFFFFF);
+        if (!Float.isNaN(guideY)) Ui.rrect(0, guideY - 0.25f, W, guideY + 0.5f, 0, 0xE6FFFFFF);
+        String hand = drag != null ? drag : hover != null && barHover == null ? hover : selected;
+        for (Map.Entry<String, float[]> e : Hud.boxes.entrySet()) {
+            float[] b = e.getValue(); float x1 = b[0] - 1, y1 = b[1] - 1, x2 = b[0] + b[2] * b[4] + 1, y2 = b[1] + b[3] * b[4] + 1; boolean hot = e.getKey().equals(hand);
+            if (hot) Ui.rrect(x1, y1, x2, y2, 0, 0x14FFFFFF);
+            line(x1, y1, x2, y2, hot ? 0xFFFFFFFF : 0x4DFFFFFF, hot ? 0.75f : 0.4f);
+        }
+        float[] b = hand == null ? null : Hud.boxes.get(hand);
+        if (b != null) {   // its corner to pull, its name and size
+            float x1 = b[0] - 1, y1 = b[1] - 1, x2 = b[0] + b[2] * b[4] + 1, y2 = b[1] + b[3] * b[4] + 1;
+            Ui.rrect(x2 - 2, y2 - 2, x2 + 2, y2 + 2, 1, 0xFF0D0E11); Ui.rrect(x2 - 1.4f, y2 - 1.4f, x2 + 1.4f, y2 + 1.4f, 0.6f, 0xFFFFFFFF);
+        }
+        bar.clear();
+        if (drag == null) {
+            // the one under the mouse (or picked) and its size, else how this works
+            String t = "Drag to move, scroll to resize, right-click for settings"; float tw = Ui.width(t, 0.6f), w = tw + 24 + 46 + 40, x = W / 2f - w / 2, y = Math.round(H * 0.70f);
+            Ui.rrect(x - 0.5f, y - 0.5f, x + w + 0.5f, y + 21.5f, 5.5f, 0x1FFFFFFF); Ui.rrect(x, y, x + w, y + 21, 5, Win.BODY);
+            if (b == null) Ui.text(t, x + 9, Win.mid(y + 10.5f, 0.6f), Win.SOFT, 0.6f);
+            else {
+                String n = name(hand), s = Math.round(b[4] * 100) + "%", k = "Scroll to resize, right-click for settings";
+                Ui.text(n, x + 9, Win.mid(y + 10.5f, 0.64f), 0xFFFFFFFF, 0.64f); Ui.text(s, x + 14 + Ui.width(n, 0.64f), Win.mid(y + 10.5f, 0.6f), Win.QUIET, 0.6f);
+                Ui.text(k, x + 9 + tw - Ui.width(k, 0.56f), Win.mid(y + 10.5f, 0.56f), Win.QUIET, 0.56f);
+            }
+            float bx = x + tw + 17; bx = barButton("Modules", bx, y + 4, 46, mx, my); barButton("Done", bx, y + 4, 36, mx, my);
+        }
+        barHover = null; for (Object[] k : bar) if (mx >= (Float) k[0] && mx < (Float) k[1] && my >= (Float) k[2] && my < (Float) k[3]) barHover = (String) k[4];
+    }
+    private static float barButton(String t, float x, float y, float w, int mx, int my) throws Exception {
+        float h = Win.hov("bar" + t, t.equals(barHover), 0.016f);
+        Ui.rrect(x, y, x + w, y + 13, 3, Win.mix(0xFF23252B, 0xFF30333B, h)); Win.centre(t, x + w / 2, Win.mid(y + 6.5f, 0.6f), Win.mix(Win.ACC, 0xFFFFFFFF, h), 0.6f);
+        bar.add(new Object[] { x, x + w, y, y + 13, t });
+        return x + w + 4;
+    }
+    private static void line(float x1, float y1, float x2, float y2, int c, float t) throws Exception {
+        Ui.rrect(x1, y1, x2, y1 + t, 0, c); Ui.rrect(x1, y2 - t, x2, y2, 0, c); Ui.rrect(x1, y1 + t, x1 + t, y2 - t, 0, c); Ui.rrect(x2 - t, y1 + t, x2, y2 - t, 0, c);
     }
 
     // The panel itself is Modules (the module browser); this class keeps the screen and the on-screen HUD dragging.
@@ -213,6 +230,7 @@ public final class HudEditor {
             Modules.opened();
             String cat = System.getProperty("orbit.test.cat");   // test only: which category to show
             if (cat != null) Modules.cat = Integer.parseInt(cat);
+            Modules.cfg = System.getProperty("orbit.test.cfg"); panelHidden = Boolean.getBoolean("orbit.test.arrange");
             setScreen.invoke(mc, make.newInstance(literal.invoke(null, "Orbit HUD")));
         } catch (Throwable t) { System.out.println("[Orbit] test open failed: " + t); }
     }
@@ -256,10 +274,12 @@ public final class HudEditor {
         try {
             double x = (Double) clickX.invoke(click), y = (Double) clickY.invoke(click);
             int button = (Integer) clickButton.invoke(click);
-            if (!panelHidden && Modules.click(x, y, button)) return true;
+            binding = false;   // a click instead of a key: they changed their mind
+            if (!panelHidden) { if (!Modules.click(x, y, button)) Modules.requestClose(); return true; }   // beside the menu: close it, like the other screens
+            if (panelHidden && barHover != null) { if (barHover.equals("Done")) { Hud.save(); close(); } else panelHidden = false; barHover = null; return true; }
             String id = selected != null && onCorner(selected, x, y) ? selected : hit(x, y);
             if (id == null) { selected = null; return true; }
-            if (button == 1) { Hud.put(id, "on", false); Hud.save(); selected = null; return true; }
+            if (button == 1) { selected = null; panelHidden = false; Modules.page(id); return true; }
             if (button != 0) return true;
             selected = drag = id;
             resizing = onCorner(id, x, y);
@@ -292,7 +312,7 @@ public final class HudEditor {
     }
 
     public static boolean mouseScrolled(double mx, double my, double h, double v) {
-        if (!panelHidden && Modules.scroll(mx, my, v)) return true;
+        if (!panelHidden) { Modules.scroll(mx, my, v); return true; }
         String id = hit(mx, my);
         if (id == null || v == 0) return true;
         float[] b = Hud.boxes.get(id);
@@ -322,7 +342,8 @@ public final class HudEditor {
                 else Modules.requestClose();   // fades and scales out, then closes
                 return true;
             }
-            if (selected != null && Hud.boxes.containsKey(selected)) {
+            if (panelHidden && selected != null && Hud.boxes.containsKey(selected)) {
+                if (key == 261) { Hud.put(selected, "on", false); Hud.save(); selected = null; return true; }   // Delete takes it off the screen
                 int step = shift ? 5 : 1, ddx = key == KEY_LEFT ? -step : key == KEY_RIGHT ? step : 0, ddy = key == KEY_UP ? -step : key == KEY_DOWN ? step : 0;
                 if (ddx != 0 || ddy != 0) {
                     float[] b = Hud.boxes.get(selected);
@@ -367,18 +388,20 @@ public final class HudEditor {
         Hud.put(id, "scale", sc);
     }
 
-    /** Snaps to the screen edges (2px margin), the centre lines and other modules' edges. */
+    /** Snaps to the screen edges (4 units in), the centre lines, other modules' edges, and 4 units beside them. */
     private static float[] snap(String id, float x, float y, float w, float h) {
         int W = Hud.width(), H = Hud.height();
         final float T = 3;
         guideX = guideY = Float.NaN;
-        float[][] xs = {{x, 2}, {x + w, W - 2}, {x + w / 2, W / 2f}}, ys = {{y, 2}, {y + h, H - 2}, {y + h / 2, H / 2f}};
+        float[][] xs = {{x, 4}, {x + w, W - 4}, {x + w / 2, W / 2f}}, ys = {{y, 4}, {y + h, H - 4}, {y + h / 2, H / 2f}};
         for (float[] c : xs) if (Math.abs(c[0] - c[1]) < T) { x += c[1] - c[0]; guideX = c[1]; break; }
         for (float[] c : ys) if (Math.abs(c[0] - c[1]) < T) { y += c[1] - c[0]; guideY = c[1]; break; }
         for (Map.Entry<String, float[]> e : Hud.boxes.entrySet()) {
             if (e.getKey().equals(id)) continue;
             float[] o = e.getValue();
             float ox2 = o[0] + o[2] * o[4], oy2 = o[1] + o[3] * o[4];
+            if (Float.isNaN(guideX)) { if (Math.abs(x - ox2 - 4) < T / 2) { x = ox2 + 4; guideX = x; } else if (Math.abs(x + w + 4 - o[0]) < T / 2) { x = o[0] - 4 - w; guideX = x + w; } }
+            if (Float.isNaN(guideY)) { if (Math.abs(y - oy2 - 4) < T / 2) { y = oy2 + 4; guideY = y; } else if (Math.abs(y + h + 4 - o[1]) < T / 2) { y = o[1] - 4 - h; guideY = y + h; } }
             if (Float.isNaN(guideX)) for (float t : new float[] {o[0], ox2}) for (float edge : new float[] {0, w})
                 if (Math.abs(x + edge - t) < T) { x = t - edge; guideX = t; }
             if (Float.isNaN(guideY)) for (float t : new float[] {o[1], oy2}) for (float edge : new float[] {0, h})

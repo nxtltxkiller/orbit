@@ -17,14 +17,14 @@ public final class Looks {
     private Looks() {}
 
     static final int TWEAKS = 0, SKIES = 1, PACKS = 2, PAINT = 3;
-    private static final String[] PAGES = { "Pack Tweaks", "Custom Skies", "PvP Packs", "Pack Maker" };
+    private static final String[] PAGES = { "Tweaks", "Skies", "Packs", "Pack Maker" };
     private static final int ACC = Modules.ACC, INK = 0xFF121317;
 
     private static java.lang.reflect.Constructor<?> make;
     private static Method setScreen, literal, clickX, clickY, clickBtn, keyCode, codepoint;
     private static int page;
     private static long openedAt, closingAt, lastFrame, pageAt;
-    private static float X1, Y1, X2, Y2, SB, scroll, scrollTo, maxScroll;
+    private static float X1, Y1, X2, Y2, scroll, scrollTo, maxScroll;
     private static boolean skyJump = true;
     private static final List<Object[]> hits = new ArrayList<>();
     private static String hoverAct, drag;
@@ -104,33 +104,10 @@ public final class Looks {
     }
     private static boolean over(String act, Object ref) { return act.equals(hoverAct) && (ref == null || ref.equals(hoverRef)); }
     private static void sw(float x, float y, boolean on, Object key, float dt) throws Exception {
-        float t = anim(key, on, dt, 0.045f), w = 15, h = 8;
-        Ui.rrect(x, y, x + w, y + h, h / 2, Modules.mix(0xFF2A2D35, ACC, t));
-        float kx = x + 1 + (w - h) * t;
-        Ui.rrect(kx, y + 1, kx + h - 2, y + h - 1, (h - 2) / 2f, Modules.mix(0xFF6B707C, INK, t));
+        Win.toggle(x, y, anim(key, on, dt, 0.045f));
     }
-    private static float btn(float x, float y, String label, String act, Object ref, boolean primary) throws Exception {
-        float w = Ui.width(label, 0.62f) + 14, h = 14;
-        boolean o = over(act, ref);
-        if (primary) Ui.rrect(x, y, x + w, y + h, 4, o ? 0xFFFFFFFF : ACC);
-        else Ui.rrect(x, y, x + w, y + h, 4, o ? 0x24FFFFFF : 0x10FFFFFF);
-        Ui.text(label, x + 7, y + 4.2f, primary ? INK : o ? 0xFFFFFFFF : 0xCCFFFFFF, 0.62f);
-        hit(x, y, x + w, y + h, act, ref);
-        return w;
-    }
-    private static void closeX(float kx, float ky) throws Exception {
-        boolean o = over("close", null);
-        if (o) Ui.rrect(kx, ky, kx + 15, ky + 15, 7.5f, 0x14FFFFFF);
-        Ui.line(kx + 5, ky + 5, kx + 10, ky + 10, 1.1f, o ? 0xFFFFFFFF : 0x99FFFFFF);
-        Ui.line(kx + 10, ky + 5, kx + 5, ky + 10, 1.1f, o ? 0xFFFFFFFF : 0x99FFFFFF);
-        hit(kx, ky, kx + 15, ky + 15, "close", null);
-    }
-    private static void layout() {
-        int W = Hud.width(), H = Hud.height();
-        float pw = Math.min(W - 16, 640), ph = Math.min(H - 16, 360);
-        X1 = Math.round((W - pw) / 2); Y1 = Math.round((H - ph) / 2); X2 = X1 + pw; Y2 = Y1 + ph;
-        SB = pw < 460 ? 104 : 124;
-    }
+    private static final float TOP = Win.HEAD + Win.CHIPS + 1;
+    private static void layout() { Win.layout(); X1 = Win.X1; Y1 = Win.Y1; X2 = Win.X2; Y2 = Win.Y2; }
 
     // ------------------------------------------------------------------ frame
     public static void background(Object ctx, int mx, int my, float d) { }
@@ -150,18 +127,16 @@ public final class Looks {
                 open = Math.min(open, 1 - c * c);
                 if (c >= 1) { setScreen.invoke(Hud.client(), (Object) null); return; }
             }
-            Hud.fillOn(ctx, 0, 0, Hud.width(), Hud.height(), Math.round(0x8C * open) << 24 | 0x050608);
+            Hud.fillOn(ctx, 0, 0, Hud.width(), Hud.height(), Math.round(0x70 * open) << 24);
             hits.clear();
             float prev = Ui.alpha;
             Ui.alpha = open;
-            Ui.push((X1 + X2) / 2, (Y1 + Y2) / 2, 0.95f + 0.05f * open);
+            Ui.push((X1 + X2) / 2, (Y1 + Y2) / 2, 0.97f + 0.03f * open);
             try {
-                for (int i = 3; i >= 1; i--) Ui.rrect(X1 - i * 2, Y1 - i * 2 + 3, X2 + i * 2, Y2 + i * 2 + 3, 10 + i * 2, (0x16 / i) << 24);
-                Ui.rrect(X1, Y1, X2, Y2, 10, 0xE6101114);
-                Ui.rrect(X1, Y1, X1 + SB, Y2, 10, 0x40000000);
-                Ui.rrect(X1 + SB, Y1 + 8, X1 + SB + 0.5f, Y2 - 8, 0, 0x14FFFFFF);
-                Ui.rrect(X1 + 10, Y1, X2 - 10, Y1 + 0.5f, 0, 0x22FFFFFF);
-                sidebar(dt);
+                Win.frame(open);
+                String hv = "page".equals(hoverAct) ? "cat:" + hoverRef : hoverAct;
+                Win.head(2, page == PACKS ? search.toString() : null, hv, dt, Looks::winHit);
+                Win.chips(PAGES, ORDER, page, hv, dt, Looks::winHit);
                 float fade = Modules.ease((now - pageAt) / 170f), p2 = Ui.alpha;
                 Ui.alpha = p2 * fade;
                 float slide = (1 - fade) * 8;
@@ -171,7 +146,7 @@ public final class Looks {
                     else if (page == PAINT) paintPage(dt, slide, mx, my);
                     else packsPage(dt, slide);
                 } finally { Ui.alpha = p2; }
-                footer();
+                footer(dt);
             } finally { Ui.pop(); Ui.alpha = prev; }
             Object[] h = hitAt(mx, my);
             hoverAct = h == null ? null : (String) h[4];
@@ -179,68 +154,18 @@ public final class Looks {
         } catch (Throwable t) { System.out.println("[Orbit] looks draw error: " + t); }
     }
 
-    private static void sidebar(float dt) throws Exception {
-        float x1 = X1, x2 = X1 + SB;
-        Ui.text("Orbit", x1 + 12, Y1 + 11, 0xFFF4F5F8, 0.85f);
-        Ui.text("Looks", x1 + 12 + Ui.width("Orbit ", 0.85f), Y1 + 11, 0x80FFFFFF, 0.85f);
-        float y = Y1 + 34, rh = 17;
-        float ind = animTo("ind", y + page * rh, dt, 0.05f);
-        Ui.rrect(x1 + 6, ind, x2 - 6, ind + rh - 2, 4, 0x14FFFFFF);
-        Ui.rrect(x1 + 6, ind + 4, x1 + 7.5f, ind + rh - 6, 0.75f, ACC);
-        for (int i = 0; i < PAGES.length; i++) {
-            float ry = y + i * rh;
-            boolean on = i == page, o = over("page", i);
-            if (o && !on) Ui.rrect(x1 + 6, ry, x2 - 6, ry + rh - 2, 4, 0x0AFFFFFF);
-            pageIcon(i, x1 + 13, ry + 3.5f, on ? 0xFFFFFFFF : 0x80FFFFFF);
-            Ui.text(PAGES[i], x1 + 26, ry + 4.6f, on ? 0xFFFFFFFF : o ? 0xE6FFFFFF : 0x99FFFFFF, 0.7f);
-            hit(x1 + 6, ry, x2 - 6, ry + rh - 2, "page", i);
-        }
-        // what's on, at a glance
-        float sy = y + PAGES.length * rh + 10;
-        Ui.rrect(x1 + 12, sy - 4, x2 - 12, sy - 3.5f, 0, 0x12FFFFFF);
-        Ui.text("ACTIVE", x1 + 12, sy + 1, 0x59FFFFFF, 0.52f);
-        sy += 10;
-        int n = 0;
-        for (T t : TW) if (Tweaks.on(t.key)) n++;
-        String sky = Hud.s("sky", "id", "vanilla");
-        String[][] rows = { { n + " of " + TW.length, "tweaks" }, { sky.startsWith("pack:") ? packName(sky.substring(5)) : Tweaks.skyName(sky), "sky" }, { String.valueOf(order == null ? 0 : order.size()), "packs on" } };
-        for (String[] r : rows) {
-            Ui.text(Modules.fit(r[0], SB - 30 - Ui.width(r[1], 0.56f), 0.62f), x1 + 12, sy, 0xE6FFFFFF, 0.62f);
-            Ui.text(r[1], x2 - 12 - Ui.width(r[1], 0.56f), sy + 0.6f, 0x59FFFFFF, 0.56f);
-            sy += 11;
-        }
-        // the preset, always one click away
-        float by = Y2 - 30;
-        boolean o = over("preset", null), all = presetOn();
-        Ui.rrect(x1 + 8, by, x2 - 8, by + 20, 5, all ? 0x14FFFFFF : o ? 0xFFFFFFFF : ACC);
-        String l1 = all ? "Orbit PvP is on" : "Orbit PvP preset";
-        Ui.text(l1, x1 + SB / 2 - Ui.width(l1, 0.64f) / 2, by + 3.6f, all ? 0xCCFFFFFF : INK, 0.64f);
-        String l2 = all ? "click to turn it off" : "fire, shield, sword, glass";
-        Ui.text(l2, x1 + SB / 2 - Ui.width(l2, 0.5f) / 2, by + 12, all ? 0x66FFFFFF : 0x99121317, 0.5f);
-        hit(x1 + 8, by, x2 - 8, by + 20, "preset", null);
-    }
-    private static void pageIcon(int i, float x, float y, int col) throws Exception {
-        if (i == 0) { Ui.rrect(x, y + 1, x + 8, y + 2, 0.5f, col); Ui.rrect(x, y + 6, x + 8, y + 7, 0.5f, col); Ui.rrect(x + 1, y, x + 4, y + 3, 1.5f, col); Ui.rrect(x + 4.5f, y + 5, x + 7.5f, y + 8, 1.5f, col); }
-        else if (i == 1) { Ui.rrect(x + 1, y + 1, x + 7, y + 7, 3, col); Ui.rrect(x + 2.2f, y + 2.2f, x + 5.8f, y + 5.8f, 1.8f, 0xFF15171B); Ui.line(x - 0.5f, y + 5.5f, x + 8.5f, y + 2.5f, 0.9f, col); }
-        else if (i == 3) { Ui.line(x + 1.5f, y + 6.5f, x + 6.5f, y + 1.5f, 1.6f, col); Ui.rrect(x, y + 6, x + 2.5f, y + 8.5f, 1.2f, col); }
-        else { Ui.rrect(x, y + 2, x + 6, y + 8, 1, col); Ui.rrect(x + 2, y, x + 8, y + 6, 1, col); Ui.rrect(x + 3, y + 1, x + 7, y + 5, 0.5f, 0xFF15171B); }
-    }
-    private static void footer() throws Exception {
-        float x1 = X1 + SB + 12, x2 = X2 - 12;
-        String s = Tweaks.busy() && Tweaks.status != null ? Tweaks.status
-                : dirty() ? "Pack changes apply when you close  ·  one reload"
-                : page == TWEAKS ? "Live tweaks change as you click  ·  Esc closes"
-                : page == SKIES ? "Skies render through Nuit  ·  the time is only on your screen"
-                : page == PAINT ? (pmNote != null ? pmNote : "Type to find any item  ·  left paints, right erases  ·  Z undoes  ·  applies when you close")
-                : "Top of the list wins  ·  type to search  ·  Esc closes";
-        Ui.text(Modules.fit(s, x2 - x1, 0.56f), x1, Y2 - 12, dirty() || Tweaks.busy() ? 0xE6FFFFFF : 0x59FFFFFF, 0.56f);
-    }
-    private static float header(String title, String sub) throws Exception {
-        float x1 = X1 + SB + 12, x2 = X2 - 12;
-        Ui.text(title, x1, Y1 + 10, 0xFFFFFFFF, 0.85f);
-        Ui.text(sub, x1 + Ui.width(title, 0.85f) + 6, Y1 + 11.6f, 0x59FFFFFF, 0.56f);
-        closeX(x2 - 15, Y1 + 7);
-        return x2 - 22;
+    private static final int[] ORDER = { PACKS, TWEAKS, SKIES, PAINT };
+    private static void winHit(float x1, float y1, float x2, float y2, String act) { if (act.startsWith("cat:")) hit(x1, y1, x2, y2, "page", Integer.parseInt(act.substring(4))); else hit(x1, y1, x2, y2, act, null); }
+    private static void footer(float dt) throws Exception {
+        float x = Win.button("PvP tweaks", presetOn() ? "on" : "off", X1 + Win.PAD, "preset", hoverAct, dt, Looks::winHit) + 5;
+        String s = "preset".equals(hoverAct) ? "Low fire, low shield, small sword and clear glass, from your own packs"
+                : Tweaks.busy() && Tweaks.status != null ? Tweaks.status
+                : dirty() ? "Your pack changes apply when you close this"
+                : page == TWEAKS ? "Changes show as you click"
+                : page == SKIES ? (Tweaks.nuit() ? "The time of day is only on your screen" : "Nuit isn't installed: Orbit's skies need it")
+                : page == PAINT ? (pmNote != null ? pmNote : "Left paints, right erases, Z undoes. It applies when you close.")
+                : "The pack at the top wins";
+        Win.note(s, x, dirty() || Tweaks.busy() ? 0xFFFFFFFF : Win.DIM);
     }
 
     // ------------------------------------------------------------------ Pack Tweaks
@@ -265,8 +190,7 @@ public final class Looks {
     }
 
     private static void tweaksPage(float dt, float slide, int mx, int my) throws Exception {
-        float right = header("Pack Tweaks", "PvP textures, made from your own packs");
-        float x1 = X1 + SB + 12 + slide, x2 = X2 - 12 + slide, top = Y1 + 30, bot = Y2 - 18, gap = 6;
+        float x1 = X1 + Win.PAD + slide, x2 = X2 - Win.PAD + slide, top = Y1 + TOP, bot = Y2 - Win.FOOT - 1, gap = 6;
         float cw = (x2 - x1 - gap) / 2;
         float[] colY = { 0, 0 };
         // masonry: each card goes in the shorter column; heights ease as cards open
@@ -290,27 +214,21 @@ public final class Looks {
                 tweakCard(TW[i], place[i][0], cy, cw, place[i][2], dt, top, bot);
             }
         } finally { Ui.unclip(); }
-        if (maxScroll > 0) {
-            float th = Math.max(16, (bot - top) * (bot - top) / (bot - top + maxScroll)), ty = top + (bot - top - th) * (scroll / maxScroll);
-            Ui.rrect(x2 + 4, ty, x2 + 5.5f, ty + th, 0.75f, 0x33FFFFFF);
-        }
+        Win.scrollbar(top, bot, scroll, maxScroll);
     }
     private static void tweakCard(T t, float x, float y, float w, float h, float dt, float top, float bot) throws Exception {
         boolean on = Tweaks.on(t.key), o = hoverRef == t;
         float hv = anim("hov:" + t.key, o, dt, 0.05f), a = anim("sw:" + t.key, on, dt, 0.045f);
-        y -= hv * 1.2f;
-        if (hv > 0.01f) Ui.rrect(x + 1, y + 2, x + w - 1, y + h + 1.5f, 6, Math.round(0x30 * hv) << 24);
-        Ui.rrect(x, y, x + w, y + h, 6, Modules.mix(0x0BFFFFFF, 0x17FFFFFF, hv));
-        if (on) Ui.rrect(x + 6, y, x + w - 6, y + 0.5f, 0, 0x30FFFFFF);
+        Ui.rrect(x, y, x + w, y + h, 4.5f, Win.mix(Win.mix(Win.PLATE, Win.PLATE_ON, a), Win.PLATE_HOT, hv * 0.55f));
         float is = 20, ix = x + 7, iy = y + 8;
         Ui.rrect(ix, iy, ix + is, iy + is, 5, Modules.mix(0xFF1B1D22, 0xFF2E3138, a));
         tweakIcon(t.icon, ix + 5, iy + 5, 10, Modules.mix(0x8CFFFFFF, 0xFFFFFFFF, a));
         float tx = ix + is + 7;
-        Ui.text(Modules.fit(t.name, w - (tx - x) - 30, 0.7f), tx, y + 9, on ? 0xFFF4F5F8 : 0xCCFFFFFF, 0.7f);
+        Ui.text(Modules.fit(t.name, w - (tx - x) - 33, 0.7f), tx, y + 9, on ? 0xFFF4F5F8 : 0xCCFFFFFF, 0.7f);
         Ui.text(Modules.fit(t.desc, w - (tx - x) - 10, 0.54f), tx, y + 20, 0x73FFFFFF, 0.54f);
         if (t.pack) { String c = "PACK"; float cw2 = Ui.width(c, 0.44f) + 6, cx = tx + Ui.width(t.name, 0.7f) + 5;
-            if (cx + cw2 <= x + w - 28) { Ui.rrect(cx, y + 8, cx + cw2, y + 15, 2, 0x12FFFFFF); Ui.text(c, cx + 3, y + 9.7f, 0x66FFFFFF, 0.44f); } }
-        sw(x + w - 22, y + 8, on, "k:" + t.key, dt);
+            if (cx + cw2 <= x + w - 28) { Ui.rrect(cx, y + 8, cx + cw2, y + 15, 2, 0x12FFFFFF); Ui.text(c, cx + 3, y + 9.7f, Win.QUIET, 0.44f); } }
+        sw(x + w - 25, y + 7.5f, on, "k:" + t.key, dt);
         float hy1 = Math.max(y, top), hy2 = Math.min(y + 34, bot);
         if (hy2 > hy1) hit(x, hy1, x + w, hy2, "tweak", t);
         if (h < 40) return;
@@ -399,21 +317,19 @@ public final class Looks {
     // ------------------------------------------------------------------ Custom Skies
     private static final List<String> skyList = new ArrayList<>();
     private static void skiesPage(float dt, float slide) throws Exception {
-        header("Custom Skies", Tweaks.nuit() ? "Orbit's own skies, or one from your packs" : "Nuit isn't installed: Orbit skies need it");
-        float x1 = X1 + SB + 12 + slide, x2 = X2 - 12 + slide, top = Y1 + 30, bot = Y2 - 18;
+        float x1 = X1 + Win.PAD + slide, x2 = X2 - Win.PAD + slide, top = Y1 + TOP, bot = Y2 - Win.FOOT - 1;
         // controls: time of day, sun, moon
-        float ch = 40;
-        Ui.rrect(x1, top, x2, top + ch, 6, 0x0BFFFFFF);
+        boolean two = x2 - x1 < 300; float ch = two ? 54 : 40;
+        Ui.rrect(x1, top, x2, top + ch, 4.5f, Win.PLATE);
         boolean tOn = Hud.b("sky", "timeOn", false);
         float tv = tOn ? Hud.f("sky", "time", 6000) : Tweaks.timeNow(), k = tv / 24000f;
-        Ui.text("Time of day", x1 + 9, top + 6, 0xFFF4F5F8, 0.66f);
-        float cx0 = x1 + 9 + Ui.width("Time of day", 0.66f) + 6;
-        Ui.text(clock(tv), cx0, top + 6.6f, tOn ? 0xE6FFFFFF : 0x66FFFFFF, 0.6f);
+        Ui.text("Time of day", x1 + 9, Win.mid(top + 10.25f, 0.62f), 0xFFFFFFFF, 0.62f);
+        float cx0 = x1 + 9 + Ui.width("Time of day", 0.62f) + 6;
+        Ui.text(clock(tv), cx0, Win.mid(top + 10.25f, 0.62f), tOn ? 0xFFFFFFFF : Win.DIM, 0.62f);
         float swx = cx0 + Ui.width("00:00", 0.6f) + 8;
-        sw(swx, top + 6, tOn, "k:time", dt);
-        Ui.text(tOn ? "only on your screen" : "following the world", swx + 20, top + 7.2f, 0x59FFFFFF, 0.5f);
-        hit(x1, top, swx + 18, top + 18, "timeOn", null);
-        float sx1 = x1 + 10, sx2 = x2 - 10, sy0 = top + 26;
+        sw(swx, top + 5.25f, tOn, "k:time", dt);
+        hit(x1, top, swx + 21, top + 18, "timeOn", null);
+        float sx1 = x1 + 10, sx2 = x2 - 10, sy0 = top + (two ? 40 : 26);
         timeGeo = new float[] { sx1, sx2 };
         int[] grad = new int[192];   // the day as a colour strip: dawn, day, dusk, night, dawn
         for (int i = 0; i < grad.length; i++) grad[i] = 0xFF000000 | dayColour(i * 24000f / (grad.length - 1));
@@ -425,14 +341,14 @@ public final class Looks {
         Ui.rrect(kx - kr, sy0 - kr, kx + kr, sy0 + kr, kr, 0xFFF4F5F8);
         Ui.rrect(kx - 2, sy0 - 2, kx + 2, sy0 + 2, 2, 0xFF000000 | dayColour(tv));
         hit(sx1 - 5, sy0 - 7, sx2 + 5, sy0 + 8, "time", null);
-        float bx = x2 - 192;
+        float bx = two ? x1 + 9 : x2 - 189, by0 = two ? top + 14 : top;
         for (String s2 : new String[] { "timeOfDay", "sun", "moon" }) {   // timeOfDay: the Orbit sky follows the world's day (day, sunset, night, sunrise)
             boolean on = Hud.b("sky", s2, true);
             String lb = s2.equals("sun") ? "Sun" : s2.equals("moon") ? "Moon" : "Day cycle";
             float lw = Math.max(28, Ui.width(lb, 0.62f) + 5);
-            Ui.text(lb, bx, top + 6.6f, 0xE6FFFFFF, 0.62f);
-            sw(bx + lw, top + 6, on, "k:" + s2, dt);
-            hit(bx - 4, top + 2, bx + lw + 18, top + 17, "celestial", s2);
+            Ui.text(lb, bx, Win.mid(by0 + 10.25f, 0.62f), Win.SOFT, 0.62f);
+            sw(bx + lw, by0 + 5.25f, on, "k:" + s2, dt);
+            hit(bx - 4, by0 + 2, bx + lw + 21, by0 + 17, "celestial", s2);
             bx += lw + 32;
         }
         // tiles
@@ -481,7 +397,7 @@ public final class Looks {
                 String name = id.startsWith("pack:") ? packName(id.substring(5)) : Tweaks.skyName(id);
                 Ui.text(Modules.fit(name, tw - 24, 0.62f), tx + 6, ly + ih + 4.5f, sel ? 0xFFFFFFFF : 0xD9FFFFFF, 0.62f);
                 String sub = id.equals("vanilla") ? "Minecraft" : !usable ? "Needs Nuit" : id.startsWith("pack:") ? "From a pack" : "Orbit";
-                Ui.text(sub, tx + tw - 6 - Ui.width(sub, 0.48f), ly + ih + 5.6f, 0x59FFFFFF, 0.48f);
+                Ui.text(sub, tx + tw - 6 - Ui.width(sub, 0.48f), ly + ih + 5.6f, Win.QUIET, 0.48f);
                 if (sa > 0.01f) {   // check badge
                     float bx2 = tx + tw - 10, by2 = ly + 9, r = 5 * sa;
                     Ui.rrect(bx2 - r, by2 - r, bx2 + r, by2 + r, r, 0xFFF4F5F8);
@@ -492,7 +408,7 @@ public final class Looks {
                 if (hy2 > hy1 && usable) hit(tx, hy1, tx + tw, hy2, "sky", id);
             }
         } finally { Ui.unclip(); }
-        if (ps == null) Ui.text("Looking for skies in your packs…", x1, bot - 9, 0x66FFFFFF, 0.54f);
+        if (ps == null) Ui.text("Looking for skies in your packs…", x1, bot - 9, Win.QUIET, 0.54f);
     }
     private static Object skyTex(String id) throws Exception {
         if (id.startsWith("pack:")) { Tweaks.PackInfo p = pack(id.substring(5)); return p == null || p.icon == null ? null : Ui.image("looks:icon:" + p.id, p.iw, p.ih, p.icon); }
@@ -519,42 +435,20 @@ public final class Looks {
 
     // ------------------------------------------------------------------ PvP Packs
     private static void packsPage(float dt, float slide) throws Exception {
-        float right = header("PvP Packs", "Your resourcepacks folder");
-        float x1 = X1 + SB + 12 + slide, x2 = X2 - 12 + slide, top = Y1 + 30, bot = Y2 - 18;
-        // search
-        float sw = Math.min(150, (x2 - x1) * 0.35f), sx = right - 6 - sw, sy = Y1 + 7, sh = 15;
-        boolean act = search.length() > 0;
-        Ui.rrect(sx, sy, sx + sw, sy + sh, sh / 2, act ? 0xFF1C1E24 : 0xFF16181C);
-        float mgx = sx + 9, mgy = sy + sh / 2 - 0.6f;
-        Ui.rrect(mgx - 3, mgy - 3, mgx + 3, mgy + 3, 3, 0x99FFFFFF);
-        Ui.rrect(mgx - 2, mgy - 2, mgx + 2, mgy + 2, 2, act ? 0xFF1C1E24 : 0xFF16181C);
-        Ui.line(mgx + 2, mgy + 2, mgx + 4.3f, mgy + 4.3f, 1.1f, 0x99FFFFFF);
-        boolean caret = (System.currentTimeMillis() / 530) % 2 == 0;
-        if (act) Ui.text(Modules.fit(search.toString(), sw - 24, 0.66f) + (caret ? "|" : ""), sx + 17, sy + 4.4f, 0xFFFFFFFF, 0.66f);
-        else Ui.text("Search packs", sx + 17, sy + 4.4f, 0x66FFFFFF, 0.66f);
+        float x1 = X1 + Win.PAD + slide, x2 = X2 - Win.PAD + slide, top = Y1 + TOP, bot = Y2 - Win.FOOT - 1;
         List<Tweaks.PackInfo> ps = packs;
         if (ps == null) { Ui.text("Reading your packs…", x1, top + 6, 0x80FFFFFF, 0.66f); return; }
-        // the preset banner
-        float bh = 30;
-        Ui.rrect(x1, top, x2, top + bh, 6, 0x10FFFFFF);
-        Ui.rrect(x1 + 6, top, x2 - 6, top + 0.5f, 0, 0x26FFFFFF);
-        Ui.text("Orbit PvP", x1 + 10, top + 6, 0xFFF4F5F8, 0.72f);
-        Ui.text("Low fire, low shield, small sword and clear glass, made from your own packs", x1 + 10, top + 17.5f, 0x80FFFFFF, 0.54f);
-        boolean all = presetOn();
-        String bl = all ? "On  ·  turn off" : "Turn on";
-        float bw = Ui.width(bl, 0.62f) + 14;
-        btn(x2 - 8 - bw, top + 8, bl, "preset", null, !all);
         String q = search.toString().trim().toLowerCase(Locale.ROOT);
         List<Object> rows = new ArrayList<>();   // String = section header, PackInfo = a pack
-        rows.add("ENABLED  ·  TOP WINS");
+        rows.add("On");
         int nOn = 0;
         for (String id : order) { Tweaks.PackInfo p = pack(id); if (p != null && matches(p, q)) { rows.add(p); nOn++; } }
         if (nOn == 0) rows.add(q.isEmpty() ? "-Nothing on: Minecraft's own textures" : "-No enabled pack matches");
-        rows.add("IN YOUR FOLDER");
+        rows.add("In your folder");
         int nOff = 0;
         for (Tweaks.PackInfo p : ps) if (!order.contains(p.id) && matches(p, q)) { rows.add(p); nOff++; }
         if (nOff == 0) rows.add("-" + (q.isEmpty() ? "Every pack is on" : "Nothing matches “" + q + "”"));
-        float lt = top + bh + 6, rh = 30, hh = 16, total = 0;
+        float lt = top, rh = 30, hh = 16, total = 0;
         for (Object r : rows) total += r instanceof String s ? (s.startsWith("-") ? 18 : hh) : rh + 3;
         maxScroll = Math.max(0, total - (bot - lt));
         scrollTo = Math.max(0, Math.min(maxScroll, scrollTo));
@@ -565,8 +459,8 @@ public final class Looks {
             int idx = 0;
             for (Object r : rows) {
                 if (r instanceof String s) {
-                    if (s.startsWith("-")) { if (y + 18 > lt && y < bot) Ui.text(s.substring(1), x1 + 4, y + 4, 0x59FFFFFF, 0.58f); y += 18; }
-                    else { if (y + hh > lt && y < bot) Ui.text(s, x1 + 2, y + 6, 0x59FFFFFF, 0.52f); y += hh; idx = 0; }
+                    if (s.startsWith("-")) { if (y + 18 > lt && y < bot) Ui.text(s.substring(1), x1 + 4, y + 4, Win.QUIET, 0.58f); y += 18; }
+                    else { if (y + hh > lt && y < bot) Ui.text(s, x1, y + 5.5f, Win.QUIET, 0.58f); y += hh; idx = 0; }
                     continue;
                 }
                 Tweaks.PackInfo p = (Tweaks.PackInfo) r;
@@ -574,10 +468,7 @@ public final class Looks {
                 y += rh + 3; idx++;
             }
         } finally { Ui.unclip(); }
-        if (maxScroll > 0) {
-            float th = Math.max(16, (bot - lt) * (bot - lt) / (bot - lt + maxScroll)), ty = lt + (bot - lt - th) * (scroll / maxScroll);
-            Ui.rrect(x2 + 4, ty, x2 + 5.5f, ty + th, 0.75f, 0x33FFFFFF);
-        }
+        Win.scrollbar(lt, bot, scroll, maxScroll);
     }
     private static boolean matches(Tweaks.PackInfo p, String q) { return q.isEmpty() || strip(p.name).toLowerCase(Locale.ROOT).contains(q) || strip(p.desc).toLowerCase(Locale.ROOT).contains(q); }
     private static String strip(String s) { return s.replaceAll("§.", ""); }
@@ -587,19 +478,19 @@ public final class Looks {
         float ay = animTo("py:" + p.id, y, dt, 0.07f);   // rows glide when the order changes
         if (Math.abs(ay - y) > 200) { anim.put("py:" + p.id, new float[] { y }); ay = y; }
         y = ay;
-        Ui.rrect(x1, y, x2, y + h, 6, Modules.mix(on ? 0x10FFFFFF : 0x08FFFFFF, 0x1AFFFFFF, hv));
-        if (on) Ui.rrect(x1 + 6, y, x2 - 6, y + 0.5f, 0, 0x26FFFFFF);
+        Ui.rrect(x1, y, x2, y + h, 4.5f, Win.mix(on ? Win.PLATE_ON : Win.PLATE, Win.PLATE_HOT, hv * 0.55f));
         float is = h - 8;
         Object tex = p.icon == null ? null : Ui.image("looks:icon:" + p.id, p.iw, p.ih, p.icon);
         Ui.rrect(x1 + 4, y + 4, x1 + 4 + is, y + 4 + is, 3, 0xFF1C1F26);
+        if (tex == null) { Ui.rrect(x1 + 4 + is * 0.3f, y + 4 + is * 0.3f, x1 + 4 + is * 0.62f, y + 4 + is * 0.62f, 1, 0x40FFFFFF); Ui.rrect(x1 + 4 + is * 0.4f, y + 4 + is * 0.4f, x1 + 4 + is * 0.72f, y + 4 + is * 0.72f, 1, 0x8CFFFFFF); }   // two sheets: a pack without a picture
         if (tex != null) Ui.image(tex, x1 + 4, y + 4, is, is, 0, 0, p.iw, p.ih, p.iw, p.ih, on ? 0xFFFFFFFF : 0xB3FFFFFF);
         float tx = x1 + 10 + is, ctrl = on ? 64 : 30;
-        String nm = p.name + (p.sky ? "  §8· sky" : "");
-        Ui.text(Modules.fit(nm, x2 - tx - ctrl, 0.66f), tx, y + 6, on ? 0xFFF4F5F8 : 0xCCFFFFFF, 0.66f);
+        String nm = p.name.replaceFirst("^[^\\p{L}\\p{N}\u00A7]+(?=[\\p{L}\\p{N}])", "") + (p.sky ? "  §8· sky" : "");
+        Ui.text(Modules.fit(nm, x2 - tx - ctrl, 0.66f), tx, y + 7, on ? 0xFFFFFFFF : 0xE6FFFFFF, 0.66f);
         String d = p.desc.isEmpty() ? "§8No description" : "§7" + p.desc;
-        Ui.text(Modules.fit(d, x2 - tx - ctrl, 0.54f), tx, y + 17, on ? 0xB3FFFFFF : 0x80FFFFFF, 0.54f);
-        float swx = x2 - 22;
-        sw(swx, y + h / 2 - 4, on, "pk:" + p.id, dt);
+        Ui.text(Modules.fit(d, x2 - tx - ctrl, 0.54f), tx, y + 17.5f, 0xFFFFFFFF, 0.54f);
+        float swx = x2 - 25;
+        sw(swx, y + h / 2 - 5, on, "pk:" + p.id, dt);
         boolean vis = y >= top && y + h <= bot;
         if (vis) hit(x1, y, x2, y + h, "pack", p);
         if (on) {   // move up / down
@@ -625,8 +516,7 @@ public final class Looks {
     private static String pmNote;
     private static final float[] canvasGeo = new float[3];   // x, y, size
     private static void paintPage(float dt, float slide, int mx, int my) throws Exception {
-        float right = header("Pack Maker", "paint any item or pick a look");
-        float x1 = X1 + SB + 12 - slide, x2 = right + 22, top = Y1 + 30, bot = Y2 - 20;
+        float x1 = X1 + Win.PAD - slide, x2 = X2 - Win.PAD, top = Y1 + TOP, bot = Y2 - Win.FOOT - 8;
         List<String[]> items = PackMaker.items;
         if (items == null) { Ui.text("Reading your item textures…", x1, top + 6, 0x80FFFFFF, 0.64f); return; }
         if (PackMaker.sel < 0 && !items.isEmpty()) PackMaker.select(0);
@@ -634,15 +524,14 @@ public final class Looks {
         int cols = 4; float ic = 16, lw = cols * ic + 4;
         {
             boolean f = PackMaker.searchFocus, act = f || PackMaker.query.length() > 0;
-            if (f) Ui.rrect(x1 - 1, top - 1, x1 + lw + 1, top + 14, 7.5f, 0xB3E8EAED);
-            Ui.rrect(x1, top, x1 + lw, top + 13, 6.5f, act ? 0xFF22252C : 0xFF16181C);
+            Ui.rrect(x1, top, x1 + lw, top + 13, 3, act ? 0xFF2A2C32 : 0xFF1A1B1F);
             float mx0 = x1 + 7, my0 = top + 6;
             Ui.rrect(mx0 - 2.5f, my0 - 2.5f, mx0 + 2.5f, my0 + 2.5f, 2.5f, act ? 0xFFFFFFFF : 0x99FFFFFF);
-            Ui.rrect(mx0 - 1.6f, my0 - 1.6f, mx0 + 1.6f, my0 + 1.6f, 1.6f, act ? 0xFF22252C : 0xFF16181C);
+            Ui.rrect(mx0 - 1.6f, my0 - 1.6f, mx0 + 1.6f, my0 + 1.6f, 1.6f, act ? 0xFF2A2C32 : 0xFF1A1B1F);
             Ui.line(mx0 + 1.6f, my0 + 1.6f, mx0 + 3.6f, my0 + 3.6f, 1, act ? 0xFFFFFFFF : 0x99FFFFFF);
             boolean caret = f && (System.currentTimeMillis() / 530) % 2 == 0;
             String q = PackMaker.query.toString();
-            if (q.isEmpty() && !f) Ui.text("Search", x1 + 13, top + 3.8f, 0x66FFFFFF, 0.56f);
+            if (q.isEmpty() && !f) Ui.text("Search", x1 + 13, top + 3.8f, Win.QUIET, 0.56f);
             else Ui.text(Modules.fit(q, lw - 18, 0.56f) + (caret ? "|" : ""), x1 + 13, top + 3.8f, 0xFFFFFFFF, 0.56f);
             hit(x1, top, x1 + lw, top + 13, "pmSearch", null);
         }
@@ -652,9 +541,9 @@ public final class Looks {
         float maxS = Math.max(0, rowsN * ic + 4 - (bot - gtop));
         pmScrollTo = Math.max(0, Math.min(maxS, pmScrollTo));
         pmScroll = Modules.approach(pmScroll, pmScrollTo, dt, 0.06f);
-        Ui.rrect(x1, gtop, x1 + lw, bot, 6, 0x0BFFFFFF);
+        Ui.rrect(x1, gtop, x1 + lw, bot, 4.5f, Win.PLATE);
         int hoverItem = -1;
-        if (vis.isEmpty()) Ui.text("No match", x1 + 6, gtop + 6, 0x66FFFFFF, 0.54f);
+        if (vis.isEmpty()) Ui.text("No match", x1 + 6, gtop + 6, Win.QUIET, 0.54f);
         Ui.clip(x1, gtop + 2, x1 + lw, bot - 2);
         try {
             for (int k = 0; k < vis.size(); k++) {
@@ -675,19 +564,19 @@ public final class Looks {
             }
         } finally { Ui.unclip(); }
         // right: tools, colours, quick looks
-        float tw = 90, tx1 = x2 - tw, ty = top;
-        Ui.text("TOOLS", tx1, ty, 0x59FFFFFF, 0.5f); ty += 8;
-        float bw2 = (tw - 3) / 2;
+        float tw = 90, tx1 = x2 - tw, ty = top; boolean low = bot - top < 163, lower = bot - top < 148;   // a low window: more in a row
+        Ui.text("Tool", tx1, ty, Win.QUIET, 0.56f); ty += 8;
+        int tc = lower ? 4 : 2, ac = low ? 3 : 2; float bw2 = (tw - 3 * (tc - 1)) / tc, tsc = lower ? 0.46f : 0.58f;
         for (int i = 0; i < 4; i++) {
-            float bx = tx1 + (i % 2) * (bw2 + 3), by = ty + (i / 2) * 15;
+            float bx = tx1 + (i % tc) * (bw2 + 3), by = ty + (i / tc) * 15;
             boolean on = PackMaker.tool == i, o = over("pmTool", i);
-            Ui.rrect(bx, by, bx + bw2, by + 13, 4, on ? ACC : o ? 0x24FFFFFF : 0x10FFFFFF);
+            Ui.rrect(bx, by, bx + bw2, by + 13, 3, on ? 0xFF3A3D46 : o ? 0xFF2B2D34 : Win.PLATE);
             String t = PackMaker.TOOLS[i];
-            Ui.text(t, bx + bw2 / 2 - Ui.width(t, 0.58f) / 2, by + 3.8f, on ? INK : 0xCCFFFFFF, 0.58f);
+            Ui.text(t, bx + bw2 / 2 - Ui.width(t, tsc) / 2, Win.mid(by + 6.5f, tsc), on ? 0xFFFFFFFF : Win.SOFT, tsc);
             hit(bx, by, bx + bw2, by + 13, "pmTool", i);
         }
-        ty += 34;
-        Ui.text("COLOUR", tx1, ty, 0x59FFFFFF, 0.5f);
+        ty += lower ? 18 : 34; bw2 = (tw - 3 * (ac - 1)) / ac; tsc = low ? 0.5f : 0.58f;
+        Ui.text("Colour", tx1, ty, Win.QUIET, 0.56f);
         Ui.rrect(tx1 + tw - 22, ty - 1.5f, tx1 + tw, ty + 6, 3, PackMaker.colour);   // the current colour
         ty += 9;
         float sz = (tw - 7 * 2) / 8;
@@ -701,7 +590,7 @@ public final class Looks {
             hit(sx, sy, sx + sz, sy + sz, "pmCol", i);
         }
         ty += 2 * (sz + 2) + 8;
-        Ui.text("QUICK LOOKS", tx1, ty, 0x59FFFFFF, 0.5f); ty += 9;
+        Ui.text("Quick looks", tx1, ty, Win.QUIET, 0.56f); ty += 9;
         float lz = (tw - 4 * 2.5f) / 5;
         for (int i = 0; i < PackMaker.LOOKS.length; i++) {
             float sx = tx1 + (i % 5) * (lz + 2.5f), sy = ty + (i / 5) * (lz * 0.6f + 2.5f);
@@ -715,10 +604,10 @@ public final class Looks {
         ty += 2 * (lz * 0.6f + 2.5f) + 4;
         String[][] acts = { { "Outline", "outline" }, { "Brighter", "brighter" }, { "Darker", "darker" }, { "Undo", "undo" }, { "Reset", "reset" }, { "Export", "export" } };
         for (int i = 0; i < acts.length; i++) {
-            float bx = tx1 + (i % 2) * (bw2 + 3), by = ty + (i / 2) * 15;
-            boolean o = over("pmAct", acts[i][1]), dim = acts[i][1].equals("undo") && !PackMaker.canUndo(), prim = acts[i][1].equals("export");
-            Ui.rrect(bx, by, bx + bw2, by + 13, 4, prim ? (o ? 0xFFFFFFFF : ACC) : o && !dim ? 0x24FFFFFF : 0x10FFFFFF);
-            Ui.text(acts[i][0], bx + bw2 / 2 - Ui.width(acts[i][0], 0.58f) / 2, by + 3.8f, prim ? INK : dim ? 0x40FFFFFF : 0xCCFFFFFF, 0.58f);
+            float bx = tx1 + (i % ac) * (bw2 + 3), by = ty + (i / ac) * 15;
+            boolean o = over("pmAct", acts[i][1]), dim = acts[i][1].equals("undo") && !PackMaker.canUndo();
+            Ui.rrect(bx, by, bx + bw2, by + 13, 3, o && !dim ? 0xFF2B2D34 : Win.PLATE);
+            Ui.text(acts[i][0], bx + bw2 / 2 - Ui.width(acts[i][0], tsc) / 2, Win.mid(by + 6.5f, tsc), dim ? 0x40FFFFFF : Win.SOFT, tsc);
             hit(bx, by, bx + bw2, by + 13, "pmAct", acts[i][1]);
         }
         // middle: the canvas
@@ -748,7 +637,7 @@ public final class Looks {
     }
 
     // ------------------------------------------------------------------ input
-    private static void setPage(int p) { if (p != page) { page = p; pageAt = System.currentTimeMillis(); scroll = scrollTo = 0; skyJump = true; } }
+    private static void setPage(int p) { if (p != page) { page = p; pageAt = System.currentTimeMillis(); scroll = scrollTo = 0; skyJump = true; search.setLength(0); } }
     public static boolean mouseClicked(Object click, boolean doubled) {
         try {
             double x = (Double) clickX.invoke(click), y = (Double) clickY.invoke(click);
@@ -760,6 +649,8 @@ public final class Looks {
             PackMaker.searchFocus = "pmSearch".equals(act);
             switch (act) {
                 case "close" -> requestClose();
+                case "clear" -> { search.setLength(0); scroll = scrollTo = 0; }
+                case String s when s.startsWith("go:") -> { Win.go(Integer.parseInt(s.substring(3))); }
                 case "page" -> setPage((Integer) ref);
                 case "preset" -> preset();
                 case "tweak" -> toggle(((T) ref).key);

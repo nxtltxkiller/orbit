@@ -16,6 +16,8 @@ New-Item -ItemType Directory "$out\orbit\pets" | Out-Null   # shoulder bunny tex
 Copy-Item "$root\assets\pets\*.png" "$out\orbit\pets\"
 New-Item -ItemType Directory "$out\orbit\ui" | Out-Null   # Orbit lockups (scripts/make-wordmark.py), read by Splash / TitleMenu
 Copy-Item "$root\assets\ui\*.png" "$out\orbit\ui\"
+New-Item -ItemType Directory "$out\orbit\thumbs" | Out-Null   # the Wardrobe's pictures (Booth.java + scripts/booth.py), read by Wardrobe
+Copy-Item "$root\agent\thumbs\*.png" "$out\orbit\thumbs\"
 
 $manifest = Join-Path $out 'MANIFEST.MF'
 [IO.File]::WriteAllText($manifest, "Premain-Class: orbit.agent.StutterAgent`r`n", (New-Object Text.UTF8Encoding($false)))

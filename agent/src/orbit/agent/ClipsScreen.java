@@ -29,7 +29,7 @@ public final class ClipsScreen {
     private static java.lang.reflect.Constructor<?> make;
     private static Method setScreen, literal, clickX, clickY, keyCode, setClipboard;
     private static long openedAt, closingAt, lastFrame;
-    private static float X1, Y1, X2, Y2, SB, scroll, scrollTo, maxScroll;
+    private static float X1, Y1, X2, Y2, scroll, scrollTo, maxScroll;
     private static final List<Object[]> hits = new ArrayList<>();
     private static String hoverAct; private static Object hoverRef;
     private static final Map<Object, float[]> anim = new HashMap<>();
@@ -111,7 +111,12 @@ public final class ClipsScreen {
             java.awt.Graphics2D g = dst.createGraphics();
             g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             g.drawImage(src, 0, 0, TW, TH, null); g.dispose();
-            return dst.getRGB(0, 0, TW, TH, null, 0, TW);
+            int[] px = dst.getRGB(0, 0, TW, TH, null, 0, TW); float r = 7;   // round corners, like the frame around it
+            for (int y = 0; y < TH; y++) for (int x = 0; x < TW; x++) {
+                float dx = Math.max(0, Math.max(r - x - 0.5f, x + 0.5f - (TW - r))), dy = Math.max(0, Math.max(r - y - 0.5f, y + 0.5f - (TH - r)));
+                if (dx > 0 && dy > 0) px[y * TW + x] = Math.round(255 * Math.max(0, Math.min(1, r + 0.5f - (float) Math.sqrt(dx * dx + dy * dy)))) << 24 | px[y * TW + x] & 0xFFFFFF;
+            }
+            return px;
         } catch (Throwable t) { return new int[0]; }
     }
     private static void say(String s) { note = s; noteAt = System.currentTimeMillis(); }
@@ -160,32 +165,26 @@ public final class ClipsScreen {
     }
     private static boolean over(String act, Object ref) { return act.equals(hoverAct) && (ref == null || ref.equals(hoverRef)); }
     private static void sw(float x, float y, boolean on, Object k, float dt) throws Exception {
-        float t = anim(k, on, dt, 0.045f), w = 15, h = 8;
-        Ui.rrect(x, y, x + w, y + h, h / 2, Modules.mix(0xFF2A2D35, ACC, t));
-        float kx = x + 1 + (w - h) * t;
-        Ui.rrect(kx, y + 1, kx + h - 2, y + h - 1, (h - 2) / 2f, Modules.mix(0xFF6B707C, INK, t));
+        Win.toggle(x, y, anim(k, on, dt, 0.045f));
     }
     private static float pill(float x, float y, String label, String act, Object ref, boolean on) throws Exception {
         float w = Ui.width(label, 0.6f) + 12, h = 13;
         boolean o = over(act, ref);
-        Ui.rrect(x, y, x + w, y + h, 4, on ? (o ? 0xFFFFFFFF : ACC) : o ? 0x24FFFFFF : 0x10FFFFFF);
-        Ui.text(label, x + 6, y + 4, on ? INK : o ? 0xFFFFFFFF : 0xB3FFFFFF, 0.6f);
+        Ui.rrect(x, y, x + w, y + h, 3, on ? (o ? 0xFFFFFFFF : ACC) : o ? 0xFF30333B : 0xFF23252B);
+        Ui.text(label, x + 6, Win.mid(y + h / 2, 0.6f), on ? INK : o ? 0xFFFFFFFF : 0xB3FFFFFF, 0.6f);
         hit(x, y, x + w, y + h, act, ref);
         return w + 3;
     }
     private static String mmss(float s) { int t = Math.max(0, Math.round(s)); return t / 60 + ":" + String.format("%02d", t % 60); }
+    /** "win vs x 2026-12-22 22-55-13": the time is said under it already. */
+    private static String title(String t) { t = t.replaceFirst("\\s+\\d{4}-\\d\\d-\\d\\d \\d\\d-\\d\\d-\\d\\d$", ""); return t.isEmpty() || t.equals("Minecraft") ? "Clip" : Character.toUpperCase(t.charAt(0)) + t.substring(1); }
     private static String when(long ms) {
         java.time.LocalDateTime d = java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(ms), java.time.ZoneId.systemDefault());
         return d.getDayOfMonth() + " " + d.getMonth().getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH) + "  " + String.format("%02d:%02d", d.getHour(), d.getMinute());
     }
 
     // ------------------------------------------------------------------ frame
-    private static void layout() {
-        int W = Hud.width(), H = Hud.height();
-        float pw = Math.min(W - 16, 640), ph = Math.min(H - 16, 360);
-        X1 = Math.round((W - pw) / 2); Y1 = Math.round((H - ph) / 2); X2 = X1 + pw; Y2 = Y1 + ph;
-        SB = pw < 460 ? 116 : 136;
-    }
+    private static void layout() { Win.layout(); X1 = Win.X1; Y1 = Win.Y1; X2 = Win.X2; Y2 = Win.Y2; }
     public static void background(Object ctx, int mx, int my, float d) { }
     public static void render(Object ctx, int mx, int my, float delta) {
         try {
@@ -202,20 +201,20 @@ public final class ClipsScreen {
                 op = Math.min(op, 1 - c * c);
                 if (c >= 1) { setScreen.invoke(Hud.client(), (Object) null); return; }
             }
-            Hud.fillOn(ctx, 0, 0, Hud.width(), Hud.height(), Math.round(0x8C * op) << 24 | 0x050608);
+            Hud.fillOn(ctx, 0, 0, Hud.width(), Hud.height(), Math.round(0x70 * op) << 24);
             hits.clear();
             float prev = Ui.alpha;
             Ui.alpha = op;
-            Ui.push((X1 + X2) / 2, (Y1 + Y2) / 2, 0.95f + 0.05f * op);
+            Ui.push((X1 + X2) / 2, (Y1 + Y2) / 2, 0.97f + 0.03f * op);
             try {
-                for (int i = 3; i >= 1; i--) Ui.rrect(X1 - i * 2, Y1 - i * 2 + 3, X2 + i * 2, Y2 + i * 2 + 3, 10 + i * 2, (0x16 / i) << 24);
-                Ui.rrect(X1, Y1, X2, Y2, 10, 0xE6101114);
-                Ui.rrect(X1, Y1, X1 + SB, Y2, 10, 0x40000000);
-                Ui.rrect(X1 + SB, Y1 + 8, X1 + SB + 0.5f, Y2 - 8, 0, 0x14FFFFFF);
-                Ui.rrect(X1 + 10, Y1, X2 - 10, Y1 + 0.5f, 0, 0x22FFFFFF);
-                sidebar(dt, now);
+                Win.frame(op);
+                Win.head(4, null, hoverAct, dt, ClipsScreen::winHit);
+                bar(dt, now);
                 grid(dt, mx, my);
-                footer(now);
+                float fx = Win.button("Clip the last " + (seconds >= 60 ? "minute" : seconds + " s"), null, X1 + Win.PAD, "now", hoverAct, dt, ClipsScreen::winHit);
+                fx = Win.button("Open the studio", null, fx, "studio", hoverAct, dt, ClipsScreen::winHit) + 5;
+                boolean said = note != null && now - noteAt < 5000;
+                Win.note(said ? note : !lastMsg.isEmpty() ? lastMsg : clips.size() + (clips.size() == 1 ? " clip" : " clips"), fx, said ? 0xFFFFFFFF : Win.DIM);
             } finally { Ui.pop(); Ui.alpha = prev; }
             Object[] h = hitAt(mx, my);
             hoverAct = h == null ? null : (String) h[4];
@@ -223,67 +222,32 @@ public final class ClipsScreen {
         } catch (Throwable t) { System.out.println("[Orbit] clips draw error: " + t); }
     }
 
-    private static void sidebar(float dt, long now) throws Exception {
-        float x1 = X1, x2 = X1 + SB, y = Y1 + 11;
-        Ui.text("Orbit", x1 + 12, y, 0xFFF4F5F8, 0.85f);
-        Ui.text("Clips", x1 + 12 + Ui.width("Orbit ", 0.85f), y, 0x80FFFFFF, 0.85f);
-        y += 18;
-        // recorder state
+    private static void winHit(float x1, float y1, float x2, float y2, String act) { hit(x1, y1, x2, y2, act, null); }
+    /** Where the other screens have their categories: is it recording, and how. */
+    private static void bar(float dt, long now) throws Exception {
+        float x = X1 + Win.PAD, cy = Y1 + Win.HEAD + 14, r = X2 - Win.PAD;
         boolean rec = "recording".equals(state);
-        int dot = rec ? 0xFF8FD6AA : "error".equals(state) ? 0xFFE8B37A : 0xFF6B7180;
-        float pulse = rec ? 0.55f + 0.45f * (float) Math.abs(Math.sin(now / 320.0)) : 1;
-        Ui.rrect(x1 + 12, y + 1.5f, x1 + 17, y + 6.5f, 2.5f, (Math.round(255 * pulse) << 24) | (dot & 0xFFFFFF));
-        String st = error != null ? "Orbit isn't open" : rec ? "Recording  ·  " + mmss(buffered) : "starting".equals(state) ? "Starting…" : "error".equals(state) ? "Can't record" : !enabled ? "Recording off" : "Waiting";
-        Ui.text(Modules.fit(st, SB - 30, 0.62f), x1 + 21, y + 1, 0xE6FFFFFF, 0.62f);
-        y += 10;
-        if (!detail.isEmpty() && error == null) Ui.text(Modules.fit(detail, SB - 24, 0.5f), x1 + 12, y + 1, 0x59FFFFFF, 0.5f);
-        y += 13;
-        // Clip now
-        boolean o = over("now", null);
-        Ui.rrect(x1 + 8, y, x2 - 8, y + 20, 5, o ? 0xFFFFFFFF : ACC);
-        String l1 = "Clip now", l2 = "last " + (seconds >= 60 ? "minute" : seconds + " seconds") + "  ·  in game: " + HudEditor.keyName(key);
-        Ui.text(l1, x1 + SB / 2 - Ui.width(l1, 0.64f) / 2, y + 3.6f, INK, 0.64f);
-        Ui.text(Modules.fit(l2, SB - 22, 0.5f), x1 + SB / 2 - Ui.width(Modules.fit(l2, SB - 22, 0.5f), 0.5f) / 2, y + 12, 0x99121317, 0.5f);
-        hit(x1 + 8, y, x2 - 8, y + 20, "now", null);
-        y += 28;
-        // settings
-        Ui.rrect(x1 + 12, y - 3, x2 - 12, y - 2.5f, 0, 0x12FFFFFF);
-        Ui.text("SETTINGS", x1 + 12, y + 1, 0x59FFFFFF, 0.52f);
-        y += 10;
-        Ui.text("Clip length", x1 + 12, y + 3, 0xCCFFFFFF, 0.6f);
-        y += 11;
-        float px = x1 + 12;
-        px += pill(px, y, "30 s", "len", 30, seconds == 30);
-        pill(px, y, "1 min", "len", 60, seconds >= 60);
-        y += 18;
-        Ui.text("Clip key", x1 + 12, y + 3, 0xCCFFFFFF, 0.6f);
-        pill(x2 - 12 - Ui.width(HudEditor.keyName(key), 0.6f) - 12, y, HudEditor.keyName(key), "key", null, false);
-        y += 17;
-        Ui.text("Clip won fights", x1 + 12, y + 1, 0xCCFFFFFF, 0.6f);
-        sw(x2 - 27, y, autoWin, "auto", dt); hit(x1 + 8, y - 2, x2 - 8, y + 10, "auto", null);
-        y += 14;
-        Ui.text("Record", x1 + 12, y + 1, 0xCCFFFFFF, 0.6f);
-        sw(x2 - 27, y, enabled, "rec", dt); hit(x1 + 8, y - 2, x2 - 8, y + 10, "rec", null);
-        // the full editor
-        float by = Y2 - 26;
-        boolean so = over("studio", null);
-        Ui.rrect(x1 + 8, by, x2 - 8, by + 16, 5, so ? 0x24FFFFFF : 0x10FFFFFF);
-        String t = "Open the studio";
-        Ui.text(t, x1 + SB / 2 - Ui.width(t, 0.6f) / 2, by + 5.4f, so ? 0xFFFFFFFF : 0xCCFFFFFF, 0.6f);
-        hit(x1 + 8, by, x2 - 8, by + 16, "studio", null);
+        String st = error != null ? "Orbit isn't open" : rec ? "Recording, " + mmss(buffered) + " kept" : "starting".equals(state) ? "Starting…" : "error".equals(state) ? "Can't record" + (detail.isEmpty() ? "" : ": " + detail) : !enabled ? "Recording is off" : "Waiting for the game";
+        r = option("Record", enabled, r, cy, "rec", dt); r = option("Clip won fights", autoWin, r, cy, "auto", dt);
+        String kn = HudEditor.keyName(key); float kw = Math.max(13, Ui.width(kn, 0.58f) + 9), kh = Win.hov("clipkey", over("key", null), dt);
+        Ui.rrect(r - kw, cy - 5.5f, r, cy + 6.5f, 2.5f, 0xFF0C0D0F); Ui.rrect(r - kw, cy - 5.5f, r, cy + 5.5f, 2.5f, Win.mix(0xFF33353C, 0xFF484B54, kh)); Win.centre(kn, r - kw / 2, Win.mid(cy, 0.58f), 0xFFFFFFFF, 0.58f); hit(r - kw, cy - 7, r, cy + 7, "key", null); r -= kw + 5;
+        r -= Ui.width("Key", 0.6f); Ui.text("Key", r, Win.mid(cy, 0.6f), Win.QUIET, 0.6f); r -= 14;
+        for (int s : new int[] { 60, 30 }) {
+            String t = s == 60 ? "1 min" : "30 s"; float w = Ui.width(t, 0.6f) + 10, h = Win.hov("cliplen" + s, over("len", s), dt); boolean on = s == 60 ? seconds >= 60 : seconds == s;
+            if (on) Ui.rrect(r - w, cy - 6, r, cy + 6, 3, Win.CHIP); Ui.text(t, r - w + 5, Win.mid(cy, 0.6f), on ? 0xFFFFFFFF : Win.mix(Win.QUIET, 0xFFFFFFFF, h), 0.6f); hit(r - w, cy - 7, r, cy + 7, "len", s); r -= w + 2;
+        }
+        Ui.rrect(x, cy - 2.2f, x + 4.4f, cy + 2.2f, 2.2f, rec ? 0xFF8FD6AA : 0xFF6B7180);
+        Ui.text(Modules.fit(st, r - x - 16, 0.62f), x + 9, Win.mid(cy, 0.62f), 0xFFFFFFFF, 0.62f);
+    }
+    private static float option(String t, boolean on, float r, float cy, String act, float dt) throws Exception {
+        float w = Ui.width(t, 0.6f), h = Win.hov("clipo" + act, over(act, null), dt); sw(r - 18, cy - 5, on, act, dt);
+        Ui.text(t, r - 23 - w, Win.mid(cy, 0.6f), Win.mix(Win.SOFT, 0xFFFFFFFF, h), 0.6f); hit(r - 25 - w, cy - 7, r, cy + 7, act, null);
+        return r - 37 - w;
     }
 
     private static void grid(float dt, int mx, int my) throws Exception {
-        float gx1 = X1 + SB + 12, gx2 = X2 - 12, gy1 = Y1 + 30, gy2 = Y2 - 20;
-        Ui.text("Your clips", gx1, Y1 + 10, 0xFFFFFFFF, 0.85f);
+        float gx1 = X1 + Win.PAD, gx2 = X2 - Win.PAD, gy1 = Y1 + Win.HEAD + Win.CHIPS + 1, gy2 = Y2 - Win.FOOT;
         List<ClipRow> l = clips;
-        Ui.text(l.size() + (l.size() == 1 ? " clip" : " clips") + "  ·  hover for Share and Studio", gx1 + Ui.width("Your clips", 0.85f) + 6, Y1 + 11.6f, 0x59FFFFFF, 0.56f);
-        float cx = X2 - 22, cy = Y1 + 13;   // close
-        boolean co = over("close", null);
-        if (co) Ui.rrect(cx - 7, cy - 7, cx + 7, cy + 7, 7, 0x24FFFFFF);
-        Ui.line(cx - 3, cy - 3, cx + 3, cy + 3, 1, co ? 0xFFFFFFFF : 0x99FFFFFF);
-        Ui.line(cx - 3, cy + 3, cx + 3, cy - 3, 1, co ? 0xFFFFFFFF : 0x99FFFFFF);
-        hit(cx - 8, cy - 8, cx + 8, cy + 8, "close", null);
         if (!loaded) { Ui.text("Loading…", gx1, gy1 + 6, 0x80FFFFFF, 0.7f); return; }
         if (error != null) { Ui.text(error, gx1, gy1 + 6, 0xB3FFFFFF, 0.7f); return; }
         if (l.isEmpty()) {
@@ -294,7 +258,7 @@ public final class ClipsScreen {
         int cols = (gx2 - gx1) > 420 ? 3 : 2;
         float gap = 8, cw = (gx2 - gx1 - gap * (cols - 1)) / cols, th = cw * 9 / 16, ch = th + 26;
         int rows = (l.size() + cols - 1) / cols;
-        maxScroll = Math.max(0, rows * (ch + gap) - gap - (gy2 - gy1));
+        maxScroll = Math.max(0, rows * (ch + gap) - gap + 6 - (gy2 - gy1));
         scrollTo = Math.max(0, Math.min(maxScroll, scrollTo));
         scroll = Modules.approach(scroll, scrollTo, dt, 0.06f);
         Ui.clip(gx1 - 2, gy1 - 2, gx2 + 2, gy2);
@@ -317,8 +281,8 @@ public final class ClipsScreen {
                 Ui.rrect(x + cw - dw - 4, ty + th - 12, x + cw - 4, ty + th - 4, 3, 0xB3000000);
                 Ui.text(d, x + cw - dw, ty + th - 10, 0xFFFFFFFF, 0.55f);
                 float tx = x + 4;
-                if (!c.tag.isEmpty()) { String tg = c.tag.toUpperCase(); float w = Ui.width(tg, 0.5f) + 8; Ui.rrect(tx, ty + 4, tx + w, ty + 12, 3, 0xB3000000); Ui.text(tg, tx + 4, ty + 6, 0xFF8FD6AA, 0.5f); tx += w + 3; }
-                if (!c.share.isEmpty()) { float w = Ui.width("LINK", 0.5f) + 8; Ui.rrect(tx, ty + 4, tx + w, ty + 12, 3, 0xB3000000); Ui.text("LINK", tx + 4, ty + 6, 0xFF82BEF0, 0.5f); }
+                if (!c.tag.isEmpty() && !title(c.title).toLowerCase().startsWith(c.tag.toLowerCase())) { String tg = Character.toUpperCase(c.tag.charAt(0)) + c.tag.substring(1); float w = Ui.width(tg, 0.5f) + 8; Ui.rrect(tx, ty + 4, tx + w, ty + 12, 3, 0xB3000000); Ui.text(tg, tx + 4, ty + 6, 0xFF8FD6AA, 0.5f); tx += w + 3; }
+                if (!c.share.isEmpty()) { float w = Ui.width("Link", 0.5f) + 8; Ui.rrect(tx, ty + 4, tx + w, ty + 12, 3, 0xB3000000); Ui.text("Link", tx + 4, ty + 6, 0xFF82BEF0, 0.5f); }
                 // hover: the two actions over the picture
                 if (lift > 0.02f) {
                     float a = Ui.alpha; Ui.alpha = a * lift;
@@ -326,20 +290,15 @@ public final class ClipsScreen {
                     String b = busy.get(c.id);
                     String s1 = b != null ? b : c.share.isEmpty() ? "Share link" : "Copy link";
                     float bx = x + 6, by = ty + th - 19;
-                    bx += pill(bx, by, s1, "share", c.id, true) + 2;
+                    bx += pill(bx, by, s1, "share", c.id, false) + 2;
                     pill(bx, by, "Studio", "open", c.id, false);
                     Ui.alpha = a;
                 }
-                Ui.text(Modules.fit(c.title, cw - 4, 0.62f), x + 1, ty + th + 5, 0xFFF4F5F8, 0.62f);
-                Ui.text(when(c.created) + (c.fav ? "  ·  ★" : ""), x + 1, ty + th + 15, 0x66FFFFFF, 0.52f);
+                Ui.text(Modules.fit(title(c.title), cw - 4, 0.62f), x, ty + th + 4, 0xFFF4F5F8, 0.62f);
+                Ui.text(when(c.created) + (c.fav ? "  ·  ★" : ""), x, ty + th + 14.5f, Win.QUIET, 0.52f);
             }
         } finally { Ui.unclip(); }
-    }
-
-    private static void footer(long now) throws Exception {
-        float x1 = X1 + SB + 12, x2 = X2 - 12;
-        String s = note != null && now - noteAt < 5000 ? note : !lastMsg.isEmpty() ? lastMsg : "Esc closes  ·  scroll for more  ·  everything also in Orbit's Clips tab";
-        Ui.text(Modules.fit(s, x2 - x1, 0.56f), x1, Y2 - 12, note != null && now - noteAt < 5000 ? 0xE6FFFFFF : 0x59FFFFFF, 0.56f);
+        Win.scrollbar(gy1, gy2, scroll, maxScroll);
     }
 
     // ------------------------------------------------------------------ input
@@ -354,6 +313,7 @@ public final class ClipsScreen {
             Object ref = h[5];
             switch (act) {
                 case "close" -> requestClose();
+                case String s when s.startsWith("go:") -> Win.go(Integer.parseInt(s.substring(3)));
                 case "now" -> async(() -> { try { http("POST", "/api/clipnow", "{}", 3000); say("Clipping the last " + (seconds >= 60 ? "minute" : seconds + " seconds") + "…"); } catch (Throwable t) { say("Open Orbit to record clips"); } });
                 case "len" -> { seconds = (Integer) ref; setting("{\"seconds\":" + seconds + "}"); }
                 case "key" -> { int i = 0; while (i < KEYS.length && KEYS[i] != key) i++; key = KEYS[(i + 1) % KEYS.length]; setting("{\"key\":" + key + "}"); }

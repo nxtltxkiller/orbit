@@ -459,11 +459,12 @@ public final class Pets {
     private static int[] cosMemo; private static int cosMemoV = -1; private static long cosMemoAt;
     private static int[] myCos0() {
         long now = System.currentTimeMillis();
-        if (cosMemo != null && cosMemoV == Hud.version && now - cosMemoAt < 1000) return cosMemo.clone();
+        if (cosMemo != null && cosMemoV == Hud.version && now - cosMemoAt < 1000 && !Booth.ON) return cosMemo.clone();
         cosMemoV = Hud.version; cosMemoAt = now; cosMemo = myCos1();
         return cosMemo.clone();
     }
     private static int[] myCos1() {
+        if (Booth.wear != null) return Booth.wear;
         return new int[] { (int) Hud.f("cos", "pet", -1), (int) Hud.f("cos", "seat", 0), TEST_AURA >= 0 ? Math.min(AURAS.length - 1, TEST_AURA + testShotsDone) : (int) Hud.f("cos", "aura", 0), (int) Hud.f("cos", "hands", 0), (int) Hud.f("cos", "hat", 0), (int) Hud.f("cos", "wings", 0),
             (int) Hud.f("cos", "wingSize", 100), (int) Hud.f("cos", "wingY", 0), (int) Hud.f("cos", "wingZ", 0), myCape(), (int) Hud.f("cos", "back", 0),
             unlockedOr0(0, (int) Hud.f("cos", "trail", 0)), unlockedOr0(1, (int) Hud.f("cos", "killfx", 0)), unlockedOr0(2, (int) Hud.f("cos", "glow", 0)), Winter.tryhard() ? 1 : 0 };
@@ -493,6 +494,8 @@ public final class Pets {
         int[] w = u.equals(self()) ? myCos() : cos.get(u);
         return w != null && w.length > 9 ? w[9] : -1;
     }
+    /** Does your pet sit on you (the bunnies and the chick)? The others walk or float beside you. */
+    static boolean sits() { int v = myCos()[0]; return v < WOLF || v >= VARIANTS.length; }
     static UUID me() { return self(); }
     /** This player's name glow (0 none, 1 gold, 2 rainbow). */
     /** 1 = the Tryhard rank (every winter day played), 0 = none. */
@@ -708,7 +711,7 @@ public final class Pets {
                 getCamera = fGameRenderer.getType().getMethod("method_19418");
                 camYaw = getCamera.getReturnType().getMethod("method_19330");
             }
-            double cy = Math.toRadians((Float) camYaw.invoke(getCamera.invoke(fGameRenderer.get(client))));
+            double cy = Math.toRadians(state == Wardrobe.shownState ? Wardrobe.spinYaw : (Float) camYaw.invoke(getCamera.invoke(fGameRenderer.get(client))));   // the Wardrobe's preview has its own camera: seen edge-on, an aura was a few thin lines
             double wx = -Math.cos(cy), wz = -Math.sin(cy);   // world right
             double b = Math.toRadians(Refl.field(state, "field_53446").getFloat(state)), cb = Math.cos(b), sb = Math.sin(b);
             return new float[] { (float) (wx * cb + wz * sb), (float) (wx * sb - wz * cb) };
@@ -1320,6 +1323,7 @@ public final class Pets {
     // 10-11 owner's last x z, 12 owner speed, 13 seconds idle at its spot (sits after a while), 14 side (+1 / -1)
     private static Class<?> followCls; private static java.lang.reflect.Field fFx, fFy, fFz, fFyaw;
     private static float[] follow(UUID who, Object state) throws Exception {
+        if (state == Wardrobe.shownState) return new float[] { 1.05f, 1.501f, -0.1f, 0, 0, 0, 0, 0 };   // the preview: at your side, looking where you look
         Class<?> c = state.getClass();
         if (c != followCls) {   // was four Class.getField searches per pet per frame
             fFx = c.getField("field_53325"); fFy = c.getField("field_53326"); fFz = c.getField("field_53327"); fFyaw = c.getField("field_53446"); followCls = c;   // last: a failed lookup is retried
@@ -1684,6 +1688,8 @@ public final class Pets {
     private static int testShotsDone;
     private static boolean testKillDone;
     static void testShot() {
+        if (Booth.ON) { try { Booth.step(client); } catch (Throwable t) { System.out.println("[Orbit] booth: " + t); } return; }
+        try { Booth.tour(client); } catch (Throwable t) { System.out.println("[Orbit] tour: " + t); }
         if (TEST_SHOT_MS < 0 || testShotAt < 0 || !ready || fPlayer == null) return;
         long now = System.currentTimeMillis();
         if (testShotAt == 0) {
@@ -1846,11 +1852,12 @@ public final class Pets {
             final int emote = fx == null ? -1 : fx.emote;
             final float time = t, age = (Float) Refl.field(state, "field_53328").get(state);
             final boolean sneak = fSneak.getBoolean(state);
-            if (Hud.b("pets", "bunny", true) && variant >= WOLF && variant < VARIANTS.length && who != null) {   // follow-pets stay with you while flying too (the old glide check dropped them into the bunny path, which drew nothing)
+            final boolean pet = Hud.b("pets", "bunny", true) && (state != Wardrobe.shownState || Wardrobe.petHere());
+            if (pet && variant >= WOLF && variant < VARIANTS.length && who != null) {   // follow-pets stay with you while flying too (the old glide check dropped them into the bunny path, which drew nothing)
                 final float[] w = follow(who, state);
                 Object wolf = pooled(((entry, vc) -> { if (variant < WOLF + 2) drawWolf(entry, vc, light, variant - WOLF, w, age); else if (variant == 15) drawWolf(entry, vc, 0xF000F0, 2, w, age); else drawBuddy(entry, vc, light, variant, w, age); }));
                 submitCustom.invoke(queue, matrices, whiteLayer(), wolf);
-            } else if (Hud.b("pets", "bunny", true) && variant < WOLF) {   // the proxy is only made when the bunny really draws
+            } else if (pet && variant < WOLF) {   // the proxy is only made when the bunny really draws
                 Object bunny = pooled(((entry, vc) -> drawBunny(entry, vc, light, variant, onHead, emote, time, age, sneak, headYaw, pitch)));
                 submitCustom.invoke(queue, matrices, variant == SKIN ? skinLayer(tex) : layer(variant), bunny);
             }   // only bunny variants have a bunny texture (a follow-pet with no player id used to throw here every frame until pets switched off)
@@ -1870,7 +1877,7 @@ public final class Pets {
                 submitCustom.invoke(queue, matrices, hat == 2 ? whiteGlow() : whiteLayer(), hatDraw);
             }
             // far players (32+ blocks): skip the particle-heavy effects you couldn't see anyway (big FPS win in crowded lobbies)
-            final boolean near = distSq(state) < 32 * 32 && !TitleMenu.close(state);
+            final boolean near = distSq(state) < 32 * 32 && !TitleMenu.close(state) && !(state == Wardrobe.shownState && Wardrobe.upClose());
             final int trail = !near ? 0 : wear != null && wear.length > 11 ? Math.min(wear[11], TRAILS.length - 1) : 0;
             if (trail > 0 && !Hud.lite()) {
                 final float ampT = Refl.field(state, "field_53451").getFloat(state);

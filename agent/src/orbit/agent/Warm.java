@@ -123,7 +123,11 @@ final class Warm {
             if (!todo.isEmpty()) System.out.println("[Orbit] warm start: loaded " + loaded + ", failed " + failed + " of " + todo.size()
                     + " in " + busy / 1_000_000 + " ms busy, " + (System.currentTimeMillis() - wall0) / 1000 + " s wall");
             finished = true;
-            while (!dead) { maybeRecord(System.currentTimeMillis()); Thread.sleep(1000); }
+            boolean menu = false;
+            while (!dead) {
+                maybeRecord(System.currentTimeMillis()); Thread.sleep(1000);
+                if (!menu && hudAt != 0 && Hud.client() != null) { menu = true; try { Modules.warm(); } catch (Throwable t) { System.out.println("[Orbit] menu warm-up: " + t); } }
+            }
         } catch (Throwable e) { off(e); }
     }
 

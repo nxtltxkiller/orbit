@@ -45,6 +45,7 @@ public final class Fx {
         snap = Hud.b("snaplook", "on", false);
         stopwatchOn = Hud.b("stopwatch", "on", false);
         autoText = Hud.b("autotext", "on", false);
+        again = Hud.b("rematch", "on", false); alert = Hud.b("ready", "on", false); popScale = 0.8f * Hud.f("totem", "pop", 1f);
         shots = Hud.b("shots", "on", false);
         tips = Hud.b("tooltips", "on", false);
         tagBg = Hud.f("nametag", "bg", -1); tagScale = Math.max(0.3f, Math.min(3f, Hud.f("nametag", "scale", 1)));
@@ -261,8 +262,45 @@ public final class Fx {
     }
 
     // ------------------------------------------------------------------ outgoing chat (ChatScreen.sendMessage start): .orbit commands
+    // Rematch: the last queue command you typed on this server, once more with a key. Only ever your own line, one press = one send.
+    private static final java.util.regex.Pattern QUEUE = java.util.regex.Pattern.compile("/(play|queue|q|joinqueue|join|duel|duels|ranked|unranked|match|ffa|practice|rejoin|game)\\s+\\S.*", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static String lastQueue, lastQueueAt = ""; private static long againAt;
+    static boolean queue(String msg) { return QUEUE.matcher(msg.trim()).matches(); }
+    private static void again() {
+        long now = System.currentTimeMillis();
+        if (now - againAt < 1500) return;   // a held or doubled key is one queue
+        againAt = now;
+        if (lastQueue == null || !lastQueueAt.equals(Fight.ready ? Fight.server() : "")) { note("Rematch: type your queue command once here (like /play or /queue), then this key repeats it"); return; }
+        send(lastQueue); note("Again: " + lastQueue);
+    }
+    // Match alert: while you look at another window, a title or a jump to another place means it starts
+    private static boolean again, alert; private static float popScale = 0.8f; private static long alertedAt; private static Object alertWorld; private static double alertX, alertZ; private static long handle;
+    private static Method focused, attention, posX, posZ; private static Field titleTime;
+    private static void alertTick() throws Exception {
+        Object me = fPlayer.get(mc), w = fWorld.get(mc);
+        if (me == null || w == null) { alertWorld = null; return; }
+        if (focused == null) {
+            Class<?> glfw = Class.forName("org.lwjgl.glfw.GLFW", false, cl);
+            focused = mc.getClass().getMethod("method_1569"); posX = me.getClass().getMethod("method_23317"); posZ = me.getClass().getMethod("method_23321");
+            titleTime = Hud.c(cl, "class_329").getDeclaredField("field_2023"); titleTime.setAccessible(true); attention = glfw.getMethod("glfwRequestWindowAttention", long.class);
+            Object window = Refl.method(mc, "method_22683").invoke(mc); handle = (Long) Refl.method(window, "method_4490").invoke(window);
+        }
+        double x = (Double) posX.invoke(me), z = (Double) posZ.invoke(me);
+        boolean moved = alertWorld != null && (alertWorld != w || Math.abs(x - alertX) + Math.abs(z - alertZ) > 24), titled = titleTime.getInt(Refl.field(mc, "field_1705").get(mc)) > 0;
+        alertWorld = w; alertX = x; alertZ = z;
+        long now = System.currentTimeMillis();
+        if (!(moved || titled) || now - alertedAt < 8000 || (boolean) focused.invoke(mc) && !Boolean.getBoolean("orbit.test.away")) return;
+        alertedAt = now;
+        attention.invoke(null, handle);
+        Hud.ping();
+        System.out.println("[Orbit] match alert: " + (titled ? "a title" : "moved"));
+    }
+    /** ScreenEffectRenderer: how big the popped totem flies over the screen (Minecraft: 0.8). */
+    public static float pop() { return popScale; }
+
     /** True = it was an Orbit command (handled here, never sent to the server). */
     public static boolean outgoing(String msg) {
+        if (msg != null && queue(msg)) { lastQueue = msg.trim(); lastQueueAt = Fight.ready ? Fight.server() : ""; }
         if (msg == null || !msg.startsWith(".orbit")) return false;
         try {
             String[] p = msg.trim().split("\\s+", 3);
@@ -292,7 +330,7 @@ public final class Fx {
     private static Method keyCode; private static Object perspBefore; private static Method getPersp, setPersp; private static Object[] persps;
     private static long swStart, swAcc, swTapAt;
     static void key(int action, Object keyInput) {
-        if (!(snap || stopwatchOn || autoText || shots) || keyInput == null || action == 2 || !init()) return;
+        if (!(snap || stopwatchOn || autoText || shots || again) || keyInput == null || action == 2 || !init()) return;
         try {
             if (keyCode == null) keyCode = keyInput.getClass().getMethod("comp_4795");
             int k = (Integer) keyCode.invoke(keyInput);
@@ -314,6 +352,7 @@ public final class Fx {
                 swTapAt = now;
                 return;
             }
+            if (again && k > 0 && k == (int) Hud.f("rematch", "key", 0)) { again(); return; }
             if (autoText) for (int i = 1; i <= 3; i++) {
                 int bound = (int) Hud.f("autotext" + i, "key", AT_KEYS[i - 1]);
                 if (bound > 0 && k == bound) { String t = Hud.s("autotext" + i, "text", ""); if (!t.isBlank()) send(t); else note("Auto Text " + i + " is empty: type .orbit text " + i + " <message>"); return; }
@@ -335,6 +374,7 @@ public final class Fx {
     static void tick() {
         if (pending != null && System.currentTimeMillis() >= pendingAt) { String p = pending; pending = null; send(p); }
         if (shotAt != 0) shotTick();
+        if (alert) try { if (init()) alertTick(); } catch (Throwable t) { alert = false; System.out.println("[Orbit] match alert off: " + t); }
         if (weather == 0 && !tnt && wxWorld == null) return;
         try {
             if (!init()) return;

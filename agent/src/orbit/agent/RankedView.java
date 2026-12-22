@@ -34,12 +34,12 @@ public final class RankedView {
                 profileOf = Class.forName("net.minecraft.class_640", false, cl).getMethod("method_2966");
                 make = Wardrobe.defineScreen(cl, "net/minecraft/OrbitRankedScreen", "orbit/agent/RankedView");
             }
+            openedAt = System.currentTimeMillis(); lastFrame = 0;
             setScreen.invoke(mc, make.newInstance(literal.invoke(null, "Orbit Ranked")));
         } catch (Throwable t) { System.out.println("[Orbit] ranked screen off: " + t); }
     }
 
     // ------------------------------------------------------------------ drawing
-    private static final int RED = 0xFF2742;
     private static final float S = 0.75f, T = 0.62f;
     public static void background(Object ctx, int mx, int my, float d) { }
 
@@ -47,43 +47,38 @@ public final class RankedView {
         long c0 = Cost.start();
         try { render0(ctx, mx, my, delta); } finally { Cost.end("ranked menu", c0); }
     }
+    private static final List<Object[]> heads = new ArrayList<>();   // {x1, y1, x2, y2, action} of the window's head
+    private static String hoverAct; private static long openedAt, lastFrame;
     private static void render0(Object ctx, int mx, int my, float delta) {
         Ui.coveredAt = System.currentTimeMillis();
+        float prev = 1;
         try {
-            int W = Hud.width(), H = Hud.height();
-            Hud.fillOn(ctx, 0, 0, W, H, 0xC8060709);
-            Ui.frame(ctx);
-            float cw = Math.min(W - 24, 470), ch = Math.min(H - 20, 270), x1 = (W - cw) / 2, y1 = (H - ch) / 2, x2 = x1 + cw, y2 = y1 + ch;
-            Ui.glow(x1, y1, x2, y2, 9, 0x000000, 90);
-            Ui.rrect(x1 - 0.5f, y1 - 0.5f, x2 + 0.5f, y2 + 0.5f, 9.5f, 0x26FFFFFF, 0x10FFFFFF);
-            Ui.rrect(x1, y1, x2, y2, 9, 0xF8131519, 0xF80D0E11);
-            float p = 12;
-            // header
-            Ui.rrect(x1 + p, y1 + 10, x1 + p + 7, y1 + 17, 2, 0xFFF4F5F8, 0xFFC9CED6);
-            Ui.text("Orbit", x1 + p + 11, y1 + 9.5f, 0xFFF4F5F8, 0.85f);
-            Ui.text("Ranked & Coach", x1 + p + 11 + Ui.width("Orbit ", 0.85f), y1 + 9.5f, 0xFF8A8F9C, 0.85f);
-            String close = "close";
-            Ui.text(close, x2 - p - Ui.width(close, T), y1 + 11, 0xFF6E7383, T);
-            keycap(x2 - p - Ui.width(close, T) - 4 - (Ui.width("Esc", T) + 7), y1 + 9, "Esc");
-            Ui.rrect(x1 + p, y1 + 26, x2 - p, y1 + 27, 0, 0x12FFFFFF);
-
-            float colW = (cw - 2 * p - 2 * 10) / 3, cx1 = x1 + p, cx2 = cx1 + colW + 10, cx3 = cx2 + colW + 10, top = y1 + 34;
+            Ui.frame(ctx); Win.layout(); HudEditor.hideHud(true);
+            long now = System.nanoTime(); float dt = lastFrame == 0 ? 0.016f : Math.min(0.1f, (now - lastFrame) / 1e9f); lastFrame = now;
+            float open = Modules.ease((System.currentTimeMillis() - openedAt) / 170f), p = Win.PAD, x1 = Win.X1, y1 = Win.Y1, x2 = Win.X2, y2 = Win.Y2 - Win.FOOT, cw = x2 - x1;
+            Ui.rrect(0, 0, Hud.width(), Hud.height(), 0, Math.round(0x70 * open) << 24);
+            prev = Ui.alpha; Ui.alpha = open;
+            heads.clear();
+            Win.frame(open);
+            Win.head(3, null, hoverAct, dt, (a, b, c, d, act) -> heads.add(new Object[] { a, b, c, d, act }));
+            hoverAct = null; for (Object[] h : heads) if (mx >= (Float) h[0] && mx < (Float) h[2] && my >= (Float) h[1] && my < (Float) h[3]) hoverAct = (String) h[4];
+            float colW = (cw - 2 * p - 2 * 10) / 3, cx1 = x1 + p, cx2 = cx1 + colW + 10, cx3 = cx2 + colW + 10, top = y1 + Win.HEAD + 10;
             // column 1: you
             int sr = Ranked.sr();
             int[] rec = Ranked.record();
-            label("YOUR RATING", cx1, top);
+            label("Your rating", cx1, top);
             Ui.text(String.valueOf(sr), cx1, top + 10, 0xFFFFFFFF, 2.2f);
             float bx = cx1 + Ui.width(String.valueOf(sr), 2.2f) + 4;
             Ui.text("SR", bx, top + 22, 0xFF8A8F9C, S);
             String tier = Ranked.tierOf(sr);
             float tw = Ui.width(tier, 0.85f) + 12;
-            Ui.rrect(cx1 + colW - tw, top + 12, cx1 + colW, top + 26, 4, 0xFF000000 | Ranked.tierColor(sr), 0xFF000000 | Ui.darker(Ranked.tierColor(sr)));
+            Ui.rrect(cx1 + colW - tw, top + 12, cx1 + colW, top + 26, 4, 0xFF000000 | Ranked.tierColor(sr));
             Ui.text(tier, cx1 + colW - tw + 6, top + 15.5f, 0xFF0D0E12, 0.85f);
             int played = rec[0] + rec[1];
             Ui.text(rec[0] + "W  ·  " + rec[1] + "L  ·  " + (played == 0 ? 0 : Math.round(rec[0] * 100f / played)) + "% wins", cx1, top + 33, 0xFFA8ADBB, S);
             float into = sr < 1000 ? sr / 1000f : sr >= 1900 ? 1 : ((sr - 1000) % 100) / 100f;
             Ui.rrect(cx1, top + 44, cx1 + colW, top + 47, 1.5f, 0x14FFFFFF);
-            Ui.rrect(cx1, top + 44, cx1 + Math.max(3, colW * into), top + 47, 1.5f, 0xFFF4F5F8, 0xFFC9CED6);
+            Ui.rrect(cx1, top + 44, cx1 + Math.max(3, colW * into), top + 47, 1.5f, Win.ACC);
             String next = sr >= 1900 ? "Top tier" : sr < 1000 ? (1000 - sr) + " SR to LT5" : (100 - (sr - 1000) % 100) + " SR to " + Ranked.TIERS[Math.min(9, (sr - 1000) / 100 + 1)];
             Ui.text(next, cx1, top + 51, 0xFF6E7383, T);
             // tiers per kit (only kits you have played)
@@ -103,7 +98,7 @@ public final class RankedView {
             if (shownKits == 0) Ui.text("Kit tiers appear after your first kit rounds", cx1, ky + 1, 0xFF5E6372, T);
             float shift = ky + 14 - (top + 66);
             // in this lobby
-            label("ORBIT PLAYERS HERE", cx1, top + 66 + shift);
+            label("Orbit players here", cx1, top + 66 + shift);
             List<Object[]> here = lobby();
             float ly = top + 77 + shift;
             if (here.isEmpty()) Ui.text("None yet in this lobby", cx1, ly, 0xFF5E6372, S);
@@ -115,11 +110,11 @@ public final class RankedView {
                 String t = s + " · " + Ranked.tierOf(s);
                 Ui.text(t, cx1 + colW - Ui.width(t, S), ly, 0xFF000000 | Ranked.tierColor(s), S);
             }
-            Ui.text(fit("Singleplayer never counts · max 6 a day vs one player", colW, T), cx1, y2 - 14, 0xFF5E6372, T);
+            Ui.text(fit("Singleplayer never counts. At most 6 rounds a day against one player.", x2 - x1 - 2 * p, T), cx1, Win.mid(Win.Y2 - Win.FOOT / 2, T), Win.DIM, T);
 
             // column 2: coach
             Coach.Report read = Coach.report(), r = read == null ? Coach.Empty.REPORT : read;
-            label("COACH · WORK ON", cx2, top);
+            label("Work on these", cx2, top);
             watch.clear();
             int[] focus = r.focus();
             float fy = top + 10;
@@ -129,7 +124,7 @@ public final class RankedView {
             for (int k = 0; k < Math.min(focus.length, fit); k++) {
                 int i = focus[k];
                 float h = 62;
-                Ui.rrect(cx2, fy, cx2 + colW, fy + h - 4, 5, 0x0DFFFFFF);
+                Ui.rrect(cx2, fy, cx2 + colW, fy + h - 4, 4.5f, Win.PLATE);
                 Ui.text(Coach.SKILLS[i].name(), cx2 + 6, fy + 5, 0xFFF4F5F8, S);
                 String v = Coach.fmt(i, r.value()[i]), goal = "goal " + Coach.fmt(i, Coach.SKILLS[i].target());
                 Ui.text(v, cx2 + colW - 6 - Ui.width(v, S), fy + 5, 0xFFE8C38A, S);
@@ -147,7 +142,7 @@ public final class RankedView {
             if (r.fights() > 0) Ui.text(fit("From " + r.fights() + " fights · " + r.hits() + " hits, " + r.taken() + " taken", colW, T), cx2, y2 - 14, 0xFF5E6372, T);
 
             // column 3: recent rounds, then every skill as a bar
-            label("RECENT ROUNDS", cx3, top);
+            label("Recent rounds", cx3, top);
             float ry = top + 10;
             List<Ranked.Match> ms = Ranked.recent(5);
             if (ms.isEmpty()) Ui.text("No rounds yet", cx3, ry, 0xFF5E6372, S);
@@ -159,7 +154,7 @@ public final class RankedView {
                 Ui.text(d, cx3 + colW - Ui.width(d, S), ry + 1, m.counted() ? (m.won() ? 0xFF7FD6A0 : 0xFF9AA0AA) : 0xFF6E7383, S);
                 ry += 13;
             }
-            label("ALL SKILLS", cx3, top + 80);
+            label("All skills", cx3, top + 80);
             for (int i = 0; i < Coach.SKILLS.length; i++) {
                 float yy = top + 91 + i * Math.min(11, (y2 - 10 - (top + 91)) / Coach.SKILLS.length);   // short windows: rows tighten instead of spilling out
                 double sc = r.score()[i];
@@ -175,15 +170,10 @@ public final class RankedView {
                 Ui.text(v, cx3 + colW - Ui.width(v, T), yy, 0xFFE9ECF2, T);
             }
         } catch (Throwable t) { System.out.println("[Orbit] ranked screen draw error: " + t); }
+        finally { Ui.alpha = prev; }
     }
 
-    private static void label(String t, float x, float y) throws Exception { Ui.text(t, x, y, 0xFF6E7383, T); }
-    private static float keycap(float x, float y, String label) throws Exception {
-        float w = Ui.width(label, T) + 7;
-        Ui.rrect(x, y, x + w, y + 9, 2.5f, 0xFF30333C, 0xFF262930);
-        Ui.text(label, x + 3.5f, y + 2.2f, 0xFFD8DBE3, T);
-        return w;
-    }
+    private static void label(String t, float x, float y) throws Exception { Ui.text(t, x, y, Win.QUIET, T); }
     private static String fit(String t, float max, float sc) throws Exception {
         if (Ui.width(t, sc) <= max) return t;
         while (t.length() > 1 && Ui.width(t + "…", sc) > max) t = t.substring(0, t.length() - 1);
@@ -228,6 +218,12 @@ public final class RankedView {
         try {
             double x = (Double) clickX.invoke(click), y = (Double) clickY.invoke(click);
             if ((Integer) clickButton.invoke(click) != 0) return true;
+            for (Object[] h : heads) if (x >= (Float) h[0] && x < (Float) h[2] && y >= (Float) h[1] && y < (Float) h[3]) {
+                String act = (String) h[4];
+                if (act.startsWith("go:")) Win.go(Integer.parseInt(act.substring(3))); else setScreen.invoke(Hud.client(), (Object) null);
+                return true;
+            }
+            if (x < Win.X1 || x > Win.X2 || y < Win.Y1 || y > Win.Y2) { setScreen.invoke(Hud.client(), (Object) null); return true; }
             for (float[] b : watch) if (x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]) { Coach.watch((int) b[4]); return true; }
         } catch (Throwable ignored) {}
         return true;
@@ -239,6 +235,6 @@ public final class RankedView {
         try { if ((Integer) keyCode.invoke(keyInput) == 256) { setScreen.invoke(Hud.client(), (Object) null); return true; } } catch (Throwable ignored) {}
         return false;
     }
-    public static void removed() { }
+    public static void removed() { HudEditor.hideHud(false); }
     public static boolean charTyped(Object ch) { return false; }
 }

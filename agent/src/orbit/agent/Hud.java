@@ -243,6 +243,7 @@ public final class Hud {
 
     /** Bumped on every layout change (file reload or put), so prepared HUD data rebuilds. */
     static int version;
+    static void unset(String id, String key) { cfg.remove(id + "." + key); version++; }
     static void put(String id, String key, Object value) { cfg.setProperty(id + "." + key, String.valueOf(value)); version++; }
 
     // Parsed-value cache, two map hops and no string building: the HUD asks for ~40 settings per module per frame and
@@ -454,39 +455,60 @@ public final class Hud {
                 if (!editing && !aiOn && GLASS.contains(id)) continue;   // the Glass panels are the AI's HUD: only while it plays (F8)
                 if (aiOn && !editing && (id.equals("effects") || id.equals("net") || id.equals("ping"))) continue;   // Glass covers these then
                 long m0 = Cost.start();
-                switch (id) {
-                    case "keystrokes" -> keystrokes(id);
-                    case "armor" -> armor(id, player);
-                    case "totems" -> totems(id, player);
-                    case "mend" -> Mend.draw(id, player);
-                    case "effects" -> effects(id, player);
-                    case "ring" -> ring(id, player);
-                    case "opparmor" -> oppArmor(id, player);
-                    case "jr" -> jumpResets(id);
-                    case "hittype" -> hitType(id);
-                    case "waypoints" -> { if (!cached || editing) Waypoints.hud(ctx, W, H, player); }
-                    case "target" -> target(id, player);
-                    case "compass" -> compass(id, player);
-                    case "pots", "gapples", "pearls", "arrows", "crystals", "webs", "xp", "wind", "anchors", "glow", "obby" -> counter(id, player);
-                    case "lowhp" -> lowHp(id, player);
-                    case "zoom" -> zoomHud(id);
-                    case "lyrics" -> { if (editing || !s(id, "style", "world").equals("world")) lyricsHud(id); else if (!cached) LyricWorld.draw(ctx, W, H, player); }
-                    case "topbar" -> gTopbar(id, player);
-                    case "vitals" -> gVitals(id, player);
-                    case "perfgraph" -> gPerf(id);
-                    case "potions" -> gPotions(id, player);
-                    case "resources" -> gResources(id, player);
-                    case "invgrid" -> gInv(id, player);
-                    case "position" -> gPosition(id, player);
-                    case "waila" -> waila(id, player);
-                    case "cooldowns" -> cooldowns(id, player);
-                    case "tracker" -> tracker(id, player);
-                    case "bedwars" -> bedwars(id);
-                    case "minimap" -> { if (!cached || editing) minimap(id, player); }   // live, like the markers
-                    default -> textModule(id, player);
-                }
+                one(id, player);
                 Cost.end(id, m0);
             }
+    }
+
+    private static void one(String id, Object player) throws Exception {
+        switch (id) {
+            case "keystrokes" -> keystrokes(id);
+            case "armor" -> armor(id, player);
+            case "totems" -> totems(id, player);
+            case "mend" -> Mend.draw(id, player);
+            case "effects" -> effects(id, player);
+            case "ring" -> ring(id, player);
+            case "opparmor" -> oppArmor(id, player);
+            case "jr" -> jumpResets(id);
+            case "hittype" -> hitType(id);
+            case "waypoints" -> { if (!cached || editing) Waypoints.hud(ctx, W, H, player); }
+            case "target" -> target(id, player);
+            case "compass" -> compass(id, player);
+            case "pots", "gapples", "pearls", "arrows", "crystals", "webs", "xp", "wind", "anchors", "glow", "obby" -> counter(id, player);
+            case "lowhp" -> lowHp(id, player);
+            case "zoom" -> zoomHud(id);
+            case "lyrics" -> { if (editing || !s(id, "style", "world").equals("world")) lyricsHud(id); else if (!cached) LyricWorld.draw(ctx, W, H, player); }
+            case "topbar" -> gTopbar(id, player);
+            case "vitals" -> gVitals(id, player);
+            case "perfgraph" -> gPerf(id);
+            case "potions" -> gPotions(id, player);
+            case "resources" -> gResources(id, player);
+            case "invgrid" -> gInv(id, player);
+            case "position" -> gPosition(id, player);
+            case "waila" -> waila(id, player);
+            case "cooldowns" -> cooldowns(id, player);
+            case "tracker" -> tracker(id, player);
+            case "bedwars" -> bedwars(id);
+            case "minimap" -> { if (!cached || editing) minimap(id, player); }   // live, like the markers
+            default -> textModule(id, player);
+        }
+    }
+    // ------------------------------------------------------------------ a module inside the Right Shift menu
+    private static float[] tileAt; private static boolean tileEmpty; static float tileZoom;
+    private static final java.util.Set<String> NO_TILE = new java.util.HashSet<>(java.util.List.of("waypoints", "lowhp", "zoom", "lyrics", "minimap", "motionblur", "topbar", "vitals", "perfgraph", "waila", "tracker", "bedwars", "ring"));
+    /** Draws the module, with its sample values, around (cx, cy) and no bigger than maxW x maxH, on Ui's context. False: it has nothing to show there. */
+    static boolean tile(String id, float cx, float cy, float maxW, float maxH) {
+        if (NO_TILE.contains(id) || failed || !ready || Ui.ctx == null) return false;
+        boolean known = false; for (String k : IDS) if (k.equals(id)) { known = true; break; }
+        if (!known) return false;
+        Object c0 = ctx, m0 = mat, t0 = tr; int w0 = W, h0 = H;
+        try {
+            Object player = fPlayer.get(client); if (player == null || hPush == null) return false;
+            ctx = Ui.ctx; mat = mats(ctx); tr = fText.get(client); tileAt = new float[] { cx, cy, maxW, maxH }; tileEmpty = false;
+            one(id, player);
+            return !tileEmpty && tileAt.length == 5;
+        } catch (Throwable t) { NO_TILE.add(id); System.out.println("[Orbit] no live tile for " + id + ": " + t); return false; }
+        finally { tileAt = null; ctx = c0; mat = m0; tr = t0; W = w0; H = h0; }
     }
 
     // DrawContext getters as exact MethodHandles: Hud.render asked for them by reflection 6 times a frame
@@ -566,6 +588,7 @@ public final class Hud {
             matrixHandles();
             W = sW(ctx); H = sH(ctx);
             Fx.draw(W, H);   // screenshot toast
+            Ui.bakeTest();
             if (hudOn) Pets.killHud(ctx, W, H, player);
             if (hudOn) DeathScene.hud(ctx, W, H);
             if (hudOn) trackSpeed(player);
@@ -720,6 +743,11 @@ public final class Hud {
 
     /** Places a w x h box (unscaled) by its anchor, offset and scale; returns {left, top, scale}. */
     static float[] place(String id, float w, float h) {
+        if (tileAt != null) {   // in the menu: centred on its tile, as big as fits
+            float k = Math.min(Math.min(tileAt[2] / w, tileAt[3] / h), tileZoom > 0 ? tileZoom : 1f), cx = tileAt[0], cy = tileAt[1];
+            tileAt = new float[] { cx, cy, tileAt[2], tileAt[3], 1 };
+            return new float[] { cx - w * k / 2, cy - h * k / 2, k };
+        }
         float sc = Math.max(0.25f, f(id, "scale", 1f));
         String[] d = DEF.get(id);
         String a = s(id, "anchor", d != null ? d[0] : "topLeft");
@@ -807,8 +835,22 @@ public final class Hud {
      * says otherwise; keys 2px apart keep separate outlines), and a faint glass line along the top.
      * The launcher's editor draws the same pixels (hud-editor.js panel()).
      */
+    static final String[] LOOKS = { "clean", "glass", "square", "none" }, LOOK_NAMES = { "Clean", "Glass", "Square", "Text only" };
+    /** The widgets' look (hud.look), for all of them: 0 clean, 1 glass (the old one), 2 square, 3 text only. */
+    static int look() { if (lookVersion != version) { lookVersion = version; look = Math.max(0, java.util.Arrays.asList(LOOKS).indexOf(s("hud", "look", "clean"))); } return look; }
+    private static int look, lookVersion = -1;
     static void panel(String id, int x1, int y1, int x2, int y2, int bg, int defOutline) throws Exception {
-        int ol = argb(id, "outline", defOutline);
+        int ol = argb(id, "outline", defOutline), look = look();
+        if (look == 3 && !id.equals("keystrokes")) return;
+        if (look != 1) {   // flat: no rim, no shine. An outline only if the player chose a colour for it (white was the old look's)
+            if ((ol & 0xFFFFFF) == 0xFFFFFF) ol = 0;
+            if ((bg & 0xFFFFFF) == 0 && (bg >>> 24) != 0) bg = (look == 2 ? 0x80 : 0xA6) << 24 | (look == 2 ? 0 : 0x0C0D10);
+            if ((bg >>> 24) == 0 && ol == 0) return;
+            Object flat = look == 2 ? null : Ui.flatImage(x2 - x1, y2 - y1, bg, ol);
+            if (flat != null) { int w = x2 - x1, h = y2 - y1; Ui.imageGui(flat, x1, y1, w, h, 0, 0, w * Ui.PS, h * Ui.PS, w * Ui.PS, h * Ui.PS); }
+            else { rect(x1, y1, x2, y2, bg); if (ol != 0) { rect(x1, y1, x2, y1 + 1, ol); rect(x1, y2 - 1, x2, y2, ol); rect(x1, y1 + 1, x1 + 1, y2 - 1, ol); rect(x2 - 1, y1 + 1, x2, y2 - 1, ol); } }
+            return;
+        }
         if ((bg & 0xFFFFFF) == 0 && (bg >>> 24) != 0) bg = (Math.max(0x86, bg >>> 24) << 24) | 0x0D0F13;   // plain black -> Orbit slate glass
         boolean fillOn = (bg >>> 24) != 0, lineOn = (ol >>> 24) != 0;
         if (!fillOn && !lineOn) return;
@@ -881,6 +923,7 @@ public final class Hud {
 
     /** A grabbable stand-in for a module that has nothing to show right now (editor only). */
     private static void placeholder(String id, String label, int w, int h) throws Exception {
+        if (tileAt != null) { tileEmpty = true; return; }
         float[] p = place(id, w, h);
         begin(p);
         rect(0, 0, w, h, 0x55000000);
@@ -892,7 +935,7 @@ public final class Hud {
     // Change-driven text modules: their text only changes with game state, which moves once per tick (50 ms), so the
     // lines, their widths and the box size are rebuilt at most every 50 ms (or when the layout reloads / the editor
     // toggles) and every other frame just draws the prepared strings. Render thread only.
-    private static final class Prepared { long at; int version; boolean editing; String[] shown; int[] widths; int w, h; }
+    private static final class Prepared { long at; int version; boolean editing; String[] shown; int[] widths; int w, h; String[][] part; int[][] at2; boolean[][] quiet; }
     private static final Map<String, Prepared> prepared = new java.util.HashMap<>();
     private static void textModule(String id, Object player) throws Exception {
         long now = System.nanoTime();
@@ -905,6 +948,7 @@ public final class Hud {
             int tw = 0;
             for (int i = 0; i < pr.shown.length; i++) { String l = brackets ? "[" + lines.get(i) + "]" : lines.get(i); pr.shown[i] = l; pr.widths[i] = tw(l); tw = Math.max(tw, pr.widths[i]); }
             pr.w = Math.max((int) f(id, "minWidth", 0), tw + 10); pr.h = pr.shown.length * 10 + 5;
+            tones(pr);
             pr.at = now; pr.version = version; pr.editing = editing;
         }
         if (pr.shown.length == 0) { if (editing) placeholder(id, id, 40, 15); return; }
@@ -915,9 +959,37 @@ public final class Hud {
         panel(id, 0, 0, w, h, argb(id, "bg", 0x6F000000), 0xFFFFFFFF);
         int color = argb(id, "color", 0xFFFFFF) & 0xFFFFFF;
         boolean shadow = b(id, "shadow", true), center = shown.length == 1;
-        for (int i = 0; i < shown.length; i++) text(shown[i], center ? (w - pr.widths[i]) / 2 : 5, 4 + i * 10, color, shadow);
+        int soft = look() == 1 ? color : quieter(color);
+        for (int i = 0; i < shown.length; i++) {
+            int x = center ? (w - pr.widths[i]) / 2 : 5, y = 4 + i * 10;
+            for (int k = 0; k < pr.part[i].length; k++) text(pr.part[i][k], x + pr.at2[i][k], y, pr.quiet[i][k] ? soft : color, shadow);
+        }
         end();
     }
+
+    /** "240 FPS" -> 240 bright, FPS quiet. Words without a digit are quiet, in lines that have a digit. */
+    private static void tones(Prepared pr) {
+        int n = pr.shown.length; pr.part = new String[n][]; pr.at2 = new int[n][]; pr.quiet = new boolean[n][];
+        for (int i = 0; i < n; i++) {
+            String l = pr.shown[i]; List<String> parts = new ArrayList<>(); List<Boolean> q = new ArrayList<>();
+            boolean any = false; for (int c = 0; c < l.length() && !any; c++) any = Character.isDigit(l.charAt(c));
+            if (!any || l.indexOf('\u00A7') >= 0) { parts.add(l); q.add(false); }
+            else for (int from = 0; from < l.length(); ) {   // runs of words of the same kind, spaces kept with the run before them
+                int to = from; Boolean kind = null;
+                while (to < l.length()) {
+                    int e = l.indexOf(' ', to); if (e < 0) e = l.length(); else while (e < l.length() && l.charAt(e) == ' ') e++;
+                    boolean digit = false, letter = false; for (int c = to; c < e; c++) { digit |= Character.isDigit(l.charAt(c)); letter |= Character.isLetter(l.charAt(c)); }
+                    boolean quiet = !digit && letter; if (!digit && !letter) quiet = kind != null && kind;   // "|", "/": as what came before
+                    if (kind != null && kind != quiet) break;
+                    kind = quiet; to = e;
+                }
+                parts.add(l.substring(from, to)); q.add(kind); from = to;
+            }
+            int m = parts.size(); pr.part[i] = parts.toArray(new String[0]); pr.at2[i] = new int[m]; pr.quiet[i] = new boolean[m];
+            for (int k = 0, x = 0; k < m; k++) { pr.at2[i][k] = x; pr.quiet[i][k] = q.get(k); x += tw(pr.part[i][k]); }
+        }
+    }
+    static int quieter(int rgb) { return (int) (((rgb >> 16) & 255) * 0.66f) << 16 | (int) (((rgb >> 8) & 255) * 0.67f) << 8 | (int) ((rgb & 255) * 0.70f); }
 
     static final java.util.Set<String> GLASS = java.util.Set.of("topbar", "vitals", "perfgraph", "potions", "resources", "position");
     private static String[] withGlassIds = new String[0];
@@ -973,7 +1045,7 @@ public final class Hud {
             case "memory" -> { Runtime r = Runtime.getRuntime(); long used = (r.totalMemory() - r.freeMemory()) >> 20, max = r.maxMemory() >> 20; out.add("Mem " + used * 100 / Math.max(1, max) + "% " + used + "/" + max + "MB"); }
             case "session" -> { long s = (System.currentTimeMillis() - STARTED) / 1000; out.add(String.format("Session %d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)); }
             case "rotation" -> out.add(String.format("Yaw %.1f  Pitch %.1f", ((((Float) getYaw.invoke(player)) % 360) + 540) % 360 - 180, (Float) Refl.method(player, "method_36455").invoke(player)));
-            case "entities" -> { Object w = fWorld.get(client); if (w != null) out.add("Entities " + Refl.method(w, "method_18120").invoke(w)); }
+            case "entities" -> { Object w = fWorld.get(client); if (w != null) out.add(Refl.method(w, "method_18120").invoke(w) + " entities"); }
             case "players" -> { Object net = getNet.invoke(client); if (net != null) out.add("Players " + ((java.util.Collection<?>) Refl.method(net, "method_2880").invoke(net)).size()); }
             case "combo" -> { if (Fight.combo >= 2 || editing) out.add((editing ? 3 : Fight.combo) + " Combo"); }
             case "reach" -> { if (System.currentTimeMillis() - Fight.lastHitAt < 3000 || editing) out.add(String.format("%.2f blocks", editing ? 2.87 : Fight.lastReach)); }
@@ -1011,7 +1083,7 @@ public final class Hud {
                 if (!pid.startsWith("file/") && !pid.equals("server")) continue;   // the game's and mods' built-in packs
                 if (pid.equals(Tweaks.PACK_ID) || pid.startsWith("file/Orbit ")) continue;   // Orbit's own packs
                 Object nm = Refl.method(prof, "method_14457").invoke(prof);
-                names.add(0, String.valueOf(Refl.method(nm, "getString").invoke(nm)).replaceAll("\u00A7.", "").replace(".zip", ""));
+                names.add(0, String.valueOf(Refl.method(nm, "getString").invoke(nm)).replaceAll("\u00A7.", "").replace(".zip", "").replaceFirst("^[^\\p{L}\\p{N}]+(?=[\\p{L}\\p{N}])", ""));   // "! Pack": the mark only sorts it first
             }
             int max = Math.max(1, (int) f(id, "max", 3));
             for (int i = 0; i < Math.min(max, names.size()); i++) packLines.add(names.get(i));
@@ -1282,8 +1354,9 @@ public final class Hud {
             String item = e.getKey();
             if (item.endsWith(want) || item.endsWith(want + "s") || (id.equals("arrows") && item.contains("arrow")) || (id.equals("gapples") && item.contains("golden_apple"))) { n += e.getValue(); if (icon == null) icon = sn.first.get(item); }
         }
-        if (n == 0 && !editing && !b(id, "showZero", false)) return;
-        String t = editing && n == 0 ? "x16" : "x" + n;
+        if (n == 0 && !editing && tileAt == null && !b(id, "showZero", false)) return;
+        if (icon == null) icon = Modules.stackOf(Modules.ITEMS.get(id));   // none carried: still say what it counts
+        String t = (editing || tileAt != null) && n == 0 ? "x16" : "x" + n;
         float cd = 0;
         if (icon != null) {   // item cooldown (pearl, wind charge, chorus...), as a bar under the number
             if (cooldowns == null) { cooldowns = Refl.method(player, "method_7357"); cdProgress = cooldowns.getReturnType().getMethod("method_7905", icon.getClass(), float.class); }
@@ -1714,12 +1787,14 @@ public final class Hud {
         return t.length() > 3 ? t.substring(0, 3) : t;
     }
 
+    static boolean showPressed;   // a module's page: W is drawn held down, to see the colour
     private static void key(int i, int x, int y, int w, int h, String label, int up, int pressed, int color, int pressedColor, boolean shadow) throws Exception {
+        float f = i == 0 && showPressed ? 1 : fade[i];
         // fade in 8 steps: each step is one baked panel, so held/tapped keys never re-bake (profiled: 16% of the render thread)
-        panel("keystrokes", x, y, x + w, y + h, lerpArgb(up, pressed, Math.round(fade[i] * 8) / 8f), 0xFFFFFFFF);
+        panel("keystrokes", x, y, x + w, y + h, lerpArgb(up, pressed, Math.round(f * 8) / 8f), 0xFFFFFFFF);
         if (label != null) {
-            int c = lerp(color, pressedColor, fade[i]);
-            text(label, x + (w - tw(label)) / 2, y + (h - 8) / 2, c, shadow && fade[i] < 0.5f);
+            int c = lerp(color, pressedColor, f);
+            text(label, x + (w - tw(label)) / 2, y + (h - 8) / 2, c, shadow && f < 0.5f);
         }
     }
 
@@ -1819,7 +1894,9 @@ public final class Hud {
     private static Object[] armorShown = new Object[0]; private static String[] armorTxt; private static int[] armorCol;
     private static void armor(String id, Object player) throws Exception {
         long now = System.nanoTime();
-        if (now - armorAt > 100_000_000L || player != armorFor || editing) {
+        if (tileAt != null) {   // the menu shows armour, not what happens to be in your hand
+            armorShown = new Object[] { Modules.stackOf("diamond_helmet"), Modules.stackOf("diamond_chestplate") }; armorTxt = new String[] { "341", "498" }; armorCol = new int[] { 0x7FD6A0, 0x7FD6A0 }; armorAt = 0;
+        } else if (now - armorAt > 100_000_000L || player != armorFor || editing) {
             armorAt = now; armorFor = player;
             Object[] stacks = {equipped.invoke(player, head), equipped.invoke(player, chest), equipped.invoke(player, legs),
                     equipped.invoke(player, feet), b(id, "hand", true) ? mainHand.invoke(player) : null};
@@ -1853,7 +1930,7 @@ public final class Hud {
             drawItem.invoke(ctx, shown[i], ix, y);
             String t = armorTxt[i];
             if (t != null) text(t, leftText ? w - 18 - tw(t) : 18, y + 4, armorCol[i], shadow);
-            String xp = Mend.beside(player, shown[i]);   // Perfect Mend: bottles this piece needs, on the side away from the screen's edge
+            String xp = tileAt != null ? null : Mend.beside(player, shown[i]);   // Perfect Mend: bottles this piece needs, on the side away from the screen's edge
             if (xp != null) text(xp, p[0] + w * p[2] / 2 > W / 2f ? -5 - tw(xp) : w + 5, y + 4, Mend.color, shadow);
         }
         end();
@@ -1875,22 +1952,27 @@ public final class Hud {
         }
         if (!low) return;
         lastCrack = System.currentTimeMillis();
-        if (crackSound == null) {
-            ClassLoader cl = client.getClass().getClassLoader();
-            crackSound = Class.forName("net.minecraft.class_3417", false, cl).getField("field_15075").get(null);   // SoundEvents.ENTITY_ITEM_BREAK
+        if (crackSound == null) crackSound = sound("field_15075");   // SoundEvents.ENTITY_ITEM_BREAK
+        playSound.invoke(soundManager.invoke(client), uiSound.invoke(null, crackSound, 0.75f + (float) Math.random() * 0.3f));
+    }
+    /** Two soft bell notes: something wants you back in the game (Fx.alertTick). */
+    static void ping() throws Exception { Object bell = sound("field_14793"); playSound.invoke(soundManager.invoke(client), uiSound.invoke(null, bell, 1f)); playSound.invoke(soundManager.invoke(client), uiSound.invoke(null, bell, 1.5f)); }
+    private static Object sound(String field) throws Exception {
+        ClassLoader cl = client.getClass().getClassLoader();
+        if (playSound == null) {
             Class<?> entry = Class.forName("net.minecraft.class_6880", false, cl), inst = Class.forName("net.minecraft.class_1113", false, cl);
             uiSound = Class.forName("net.minecraft.class_1109", false, cl).getMethod("method_47978", entry, float.class);   // PositionedSoundInstance.ui
             soundManager = Refl.method(client, "method_1483");
             playSound = soundManager.getReturnType().getMethod("method_4873", inst);
         }
-        playSound.invoke(soundManager.invoke(client), uiSound.invoke(null, crackSound, 0.75f + (float) Math.random() * 0.3f));
+        return Class.forName("net.minecraft.class_3417", false, cl).getField(field).get(null);
     }
 
     // Jump resets (above the hotbar): the last result for 1.5 s and your session rate. Only real ones count: on the
     // ground when the hit landed and the jump started within one tick of it.
     private static void jumpResets(String id) throws Exception {
         long age = System.currentTimeMillis() - Fight.jrAt;
-        String rate = Fight.jrChances == 0 ? "JR --" : "JR " + Fight.jrMade + "/" + Fight.jrChances + " (" + Math.round(100f * Fight.jrMade / Fight.jrChances) + "%)";
+        String rate = Fight.jrChances == 0 ? tileAt != null || editing ? "JR 4/5 (80%)" : "JR --" : "JR " + Fight.jrMade + "/" + Fight.jrChances + " (" + Math.round(100f * Fight.jrMade / Fight.jrChances) + "%)";
         String main = age < 1500 ? switch (Fight.jrResult) {
             case 0 -> "JUMP RESET ✔ perfect"; case -1 -> "JUMP RESET ✔ 1 tick early"; case 1 -> "JUMP RESET ✔ 1 tick late";
             default -> "NO JUMP RESET"; } : (editing ? "JUMP RESET ✔ perfect" : null);

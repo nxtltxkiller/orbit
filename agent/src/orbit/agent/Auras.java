@@ -74,10 +74,10 @@ final class Auras {
     // a warm ring floating over your head, breathing, with a faint column of light falling from it
     private static void halo(float t) throws Exception {
         float y = F - 2.08f + sin(t * 1.6f) * 0.03f, br = 0.8f + 0.2f * sin(t * 2.4f);
-        for (int i = 0; i < 36; i++) {
-            float a = i * TAU / 36 + t * 0.4f;
-            p(cos(a) * 0.28f, y, sin(a) * 0.28f, 0.032f, 0xFFF1C8, 0.85f * br);
-            p(cos(a) * 0.28f, y, sin(a) * 0.28f, 0.07f, 0xFFD88A, 0.14f * br);
+        for (int i = 0; i < 44; i++) {   // thin: a line of light, not a hat
+            float a = i * TAU / 44 + t * 0.4f;
+            p(cos(a) * 0.29f, y, sin(a) * 0.29f, 0.019f, 0xFFF3D2, 0.95f * br);
+            p(cos(a) * 0.29f, y, sin(a) * 0.29f, 0.042f, 0xFFD88A, 0.10f * br);
         }
         for (int i = 0; i < 14; i++) {   // light motes drifting down from it
             float ph = (t * 0.35f + h(i)) % 1f, a = i * 2.4f;

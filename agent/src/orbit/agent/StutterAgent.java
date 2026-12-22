@@ -480,6 +480,9 @@ public final class StutterAgent {
                                     }
                                 };
                             }
+                            if (overlay && "method_70939".equals(method)) return new MethodVisitor(Opcodes.ASM9, mv) {   // the popped totem: its size
+                                @Override public void visitLdcInsn(Object v) { if (v instanceof Float f && f == 0.8f) super.visitMethodInsn(Opcodes.INVOKESTATIC, "orbit/agent/Fx", "pop", "()F", false); else super.visitLdcInsn(v); }
+                            };
                             if (overlay && FIRE.equals(method) && "(Lnet/minecraft/class_4587;Lnet/minecraft/class_4597;Lnet/minecraft/class_1058;)V".equals(desc)) {
                                 return new AdviceAdapter(Opcodes.ASM9, mv, access, method, desc) {
                                     @Override protected void onMethodEnter() { mv.visitVarInsn(ALOAD, 0); mv.visitMethodInsn(INVOKESTATIC, "orbit/agent/Tweaks", "fireIn", "(Ljava/lang/Object;)V", false); }

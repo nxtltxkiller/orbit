@@ -75,6 +75,7 @@ final class Bench {
                 case "cosmetics" -> { if (t == 100) perspective(mc, 1); }
                 case "fight" -> fight(mc, me, t);
                 case "lobby" -> lobby(mc, me, t);
+                case "zoo" -> zoo(mc, t);
                 case "combat" -> {
                     if (t == 100) for (int k = 0; k < 6; k++) run(mc, "summon armor_stand ~" + (k - 3) + " ~ ~3 {NoGravity:1b}");
                     if (t % 3 == 0) setYaw.invoke(me, (Float) getYaw.invoke(me) + ((t / 3) % 2 == 0 ? 40f : -40f));
@@ -82,6 +83,21 @@ final class Bench {
                 default -> {}
             }
         } catch (Throwable e) { failed = true; System.out.println("[Orbit] bench scenario off: " + e); }
+    }
+    // ------------------------------------------------------------------ zoo: one of everything, standing still (time frozen), to compare pictures with and without a drawing change
+    private static void zoo(Object mc, int t) throws Exception {
+        String air = ",NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[20f,10f]}", full = "equipment:{head:{id:diamond_helmet,components:{enchantment_glint_override:true}},chest:{id:leather_chestplate},legs:{id:chainmail_leggings},feet:{id:golden_boots},mainhand:{id:shield},offhand:{id:trident}}";
+        String[] all = { "zombie {IsBaby:1b," + full, "zombie {" + full, "skeleton {equipment:{mainhand:{id:bow}}", "creeper {powered:1b", "enderman {carriedBlockState:{Name:grass_block}", "horse {Tame:1b,equipment:{body:{id:diamond_horse_armor},saddle:{id:saddle}}", "villager {VillagerData:{profession:librarian,level:4,type:snow}",
+            "iron_golem {Health:30f", "spider {a:1b", "sheep {Color:3b", "wolf {CollarColor:5b,equipment:{body:{id:wolf_armor}}", "slime {Size:2", "allay {equipment:{mainhand:{id:diamond_sword}}", "chicken {Age:-9000", "warden {a:1b", "pig {equipment:{saddle:{id:saddle}}", "phantom {size:1", "blaze {a:1b", "guardian {a:1b", "bee {a:1b", "llama {Variant:2",
+            "piglin {" + full, "drowned {" + full, "stray {" + full, "vex {a:1b", "witch {a:1b", "zombie {attributes:[{id:scale,base:2.5}]," + full, "zombie {active_effects:[{id:invisibility,duration:9999}]," + full, "zombie {Glowing:1b," + full, "cat {a:1b", "fox {a:1b", "goat {a:1b", "parrot {a:1b", "squid {a:1b", "strider {a:1b", "camel {a:1b" };
+        if (t == 100) for (String s : new String[] { "difficulty normal", "gamerule doDaylightCycle false", "gamerule doMobSpawning false", "time set noon", "gamemode creative", "kill @e[type=!player]", "tp @s ~ ~2 ~ 180 12", "fill ~-14 ~-2 ~-22 ~14 ~8 ~-2 air", "fill ~-14 ~-3 ~-22 ~14 ~-3 ~-2 smooth_stone" }) run(mc, s);
+        int k = t - 105;
+        if (k >= 0 && k < all.length) { String m = all[k]; int i = m.indexOf(' '); run(mc, "summon " + m.substring(0, i) + " ~" + ((k % 9) * 3 - 12) + " ~-2 ~" + (-5 - k / 9 * 4) + " " + m.substring(i + 1) + air); }
+        String[] more = { "summon armor_stand ~-13 ~-2 ~-4 {ShowArms:1b,Pose:{LeftArm:[-90f,20f,0f],Head:[20f,30f,0f]}," + full + "}", "setblock ~-10 ~-2 ~-3 chest", "setblock ~-8 ~-2 ~-3 red_banner", "setblock ~-6 ~-2 ~-3 decorated_pot", "setblock ~6 ~-2 ~-3 blue_bed", "setblock ~8 ~-2 ~-3 purple_shulker_box", "setblock ~10 ~-2 ~-3 player_head", "summon item ~3 ~-1 ~-3 {Item:{id:diamond_sword,components:{enchantment_glint_override:true}},NoGravity:1b,PickupDelay:32767}", "summon item ~4 ~-1 ~-3 {Item:{id:light_blue_stained_glass},NoGravity:1b,PickupDelay:32767}",
+            "summon item_display ~5 ~-1 ~-3 {item:{id:potion}}", "summon text_display ~0 ~2 ~-6 {text:'Orbit',billboard:'center'}", "playerspawn Notch at ~-3 ~-2 ~-3 facing 0 0 in survival", "playerspawn jeb_ at ~-1 ~-2 ~-3 facing 30 0 in survival", "playerspawn Lobby4 at ~1 ~-2 ~-3 facing -30 0 in survival" };
+        if (k >= 40 && k < 40 + more.length) run(mc, more[k - 40]);
+        if (k == 70) for (String s : new String[] { "effect give jeb_ invisibility infinite 0 true", "effect give Lobby4 glowing infinite 0 true", "item replace entity Notch armor.chest with elytra", "item replace entity jeb_ armor.head with netherite_helmet[enchantment_glint_override=true]", "item replace entity Lobby4 weapon.mainhand with crossbow" }) run(mc, s);
+        if (k == 90) run(mc, "tick freeze");
     }
     // ------------------------------------------------------------------ lobby: a crowd of HeroBot players in front of you, half of them in enchanted armour
     private static final int CROWD = Integer.getInteger("orbit.bench.players", 60);

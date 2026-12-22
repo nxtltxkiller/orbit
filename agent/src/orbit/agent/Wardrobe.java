@@ -29,8 +29,8 @@ public final class Wardrobe {
     private static Field player;
     private static final String[] TABS = { "Pets", "Hats", "Wings", "Auras", "Hands", "Emotes", "Capes", "Back", "Effects", "Trapper", "Winter" };
     private static final int[] ORDER = { 0, 6, 10, 1, 7, 2, 3, 4, 8, 5, 9 };   // the order tabs are listed in
-    private static int tab;
-    private static float spinYaw = 25, spinTilt = 8, lastDragX, lastDragY;   // the preview's turn (degrees, any amount) and tilt
+    static int tab;
+    static float spinYaw = 25, spinTilt = 8, lastDragX, lastDragY;   // the preview's turn (degrees, any amount) and tilt
     private static double dragStart = Double.NaN;
     private static long lastTouch;
     private static Method stateOf, addEntity, getHeight;
@@ -43,7 +43,7 @@ public final class Wardrobe {
             Object mc = Hud.client();
             if (!ready) init(mc.getClass().getClassLoader());
             scroll = scrollTo = 0; query = ""; closingAt = 0; lastFrame = 0;
-            openedAt = catAt = System.currentTimeMillis();
+            wornTab = -1; openedAt = catAt = System.currentTimeMillis();
             // test only: -Dorbit.test.tab=<n> opens that tab, -Dorbit.test.spin=<deg> holds the preview at that angle
             if (Integer.getInteger("orbit.test.tab") != null) tab = Integer.getInteger("orbit.test.tab");
             if (System.getProperty("orbit.test.query") != null) query = System.getProperty("orbit.test.query");
@@ -215,7 +215,7 @@ public final class Wardrobe {
     // ------------------------------------------------------------------ state (same kit and timings as Modules)
     private static final int ACC = Modules.ACC, INK = 0xFF121317;
     private static String query = "";
-    private static float scroll, scrollTo, maxScroll, indY = -1, segX = -1, flagT = -1;
+    private static float scroll, scrollTo, maxScroll, segX = -1, flagT = -1;
     private static String segFor = "";
     private static long openedAt, catAt, lastFrame, closingAt;
     private static int catDir = 1;
@@ -257,15 +257,8 @@ public final class Wardrobe {
     private static int row(int t) { for (int r = 0; r < ORDER.length; r++) if (ORDER[r] == t) return r; return 0; }
 
     // ------------------------------------------------------------------ geometry
-    private static float X1, Y1, X2, Y2, SB, GX1, GY1, GX2, GY2;
-    private static final float HEAD = 30, FOOT = 16;
-    private static void layout() {
-        int W = Hud.width(), H = Hud.height();
-        if (W == 0) { W = 427; H = 240; }
-        float pw = Math.min(W - 16, 660), ph = Math.min(H - 16, 372);
-        X1 = Math.round((W - pw) / 2); Y1 = Math.round((H - ph) / 2); X2 = X1 + pw; Y2 = Y1 + ph;
-        SB = pw < 460 ? 96 : 118;
-    }
+    private static float X1, Y1, X2, Y2, GX1, GY1, GX2, GY2;
+    private static void layout() { Win.layout(); X1 = Win.X1; Y1 = Win.Y1; X2 = Win.X2; Y2 = Win.Y2; }
 
     // ------------------------------------------------------------------ drawing
     public static void background(Object ctx, int mx, int my, float delta) { }
@@ -281,6 +274,7 @@ public final class Wardrobe {
             Ui.frame(ctx);
             HudEditor.hideHud(true);   // the HUD (Gnetum caches it on top) would show through the panel
             layout();
+            if (Booth.ON) { Booth.wall(ctx); spinYaw = Booth.yaw(); spinTilt = -16; lastTouch = Long.MAX_VALUE / 2; model(ctx, 0, 0, Hud.width(), Hud.height(), Hud.height() * 10 / 36, delta); return; }
             if (query.isBlank()) query = "";
             long now = System.currentTimeMillis();
             float dt = lastFrame == 0 ? 0.016f : Math.min(0.1f, (now - lastFrame) / 1000f);
@@ -293,25 +287,19 @@ public final class Wardrobe {
             }
             float content = ease((now - catAt) / 170f);
             try { if (rootLayer == null) rootLayer = ctx.getClass().getMethod("method_71048"); rootLayer.invoke(ctx); } catch (Throwable t) { if (!layerWarned) { layerWarned = true; System.out.println("[Orbit] wardrobe layer: " + t); } }
-            Hud.fillOn(ctx, 0, 0, Hud.width(), Hud.height(), Math.round(0xA0 * open) << 24 | 0x050608);
+            Hud.fillOn(ctx, 0, 0, Hud.width(), Hud.height(), Math.round(0x70 * open) << 24);
             hits.clear();
             float prev = Ui.alpha;
             Ui.alpha = open;
-            Ui.push((X1 + X2) / 2, (Y1 + Y2) / 2, 0.95f + 0.05f * open);
+            Ui.push((X1 + X2) / 2, (Y1 + Y2) / 2, 0.97f + 0.03f * open);
             try {
-                // the glass: soft drop shadow, body, a darker sidebar, a hairline, the top edge catching light
-                for (int i = 3; i >= 1; i--) Ui.rrect(X1 - i * 2, Y1 - i * 2 + 3, X2 + i * 2, Y2 + i * 2 + 3, 10 + i * 2, (0x16 / i) << 24);
-                Ui.rrect(X1, Y1, X2, Y2, 10, 0xF20F1013);
-                Ui.rrect(X1, Y1, X1 + SB, Y2, 10, 0x40000000);
-                Ui.rrect(X1 + SB, Y1 + 8, X1 + SB + 0.5f, Y2 - 8, 0, 0x14FFFFFF);
-                Ui.rrect(X1 + 10, Y1, X2 - 10, Y1 + 0.5f, 0, 0x22FFFFFF);
-                sidebar(dt);
-                header();
-                float cx1 = X1 + SB + 10, cx2 = X2 - 10, top = Y1 + HEAD + 4, bot = Y2 - FOOT - 2;
-                float pv = Math.max(110, Math.min(250, (cx2 - cx1) * 0.40f));
+                Win.frame(open);
+                Win.head(1, query, hoverAct, dt, Wardrobe::hit);
+                Win.chips(TABS, ORDER, query.isEmpty() ? tab : -1, hoverAct, dt, Wardrobe::hit);
+                float cx1 = X1 + Win.PAD, cx2 = X2 - Win.PAD, top = Y1 + Win.HEAD + Win.CHIPS + 1, bot = Y2 - Win.FOOT - 8, pv = Math.max(104, (cx2 - cx1) * 0.345f);
                 stage(ctx, cx1, top, cx1 + pv, bot, dt, delta, open);
-                grid(cx1 + pv + 10, top, cx2, bot, dt, content);
-                footer(cx1, cx2);
+                grid(cx1 + pv + 8, top, cx2, Y2 - Win.FOOT, dt, content);
+                Win.note(help(), X1 + Win.PAD, Win.DIM);
             } finally { Ui.pop(); Ui.alpha = prev; }
             hoverAct = hitAt(mx, my);
         } catch (Throwable t) {
@@ -319,126 +307,62 @@ public final class Wardrobe {
         }
     }
 
-    private static void sidebar(float dt) throws Exception {
-        float x1 = X1, x2 = X1 + SB;
-        Ui.text("Orbit", x1 + 12, Y1 + 11, 0xFFF4F5F8, 0.85f);
-        Ui.text("Wardrobe", x1 + 12 + Ui.width("Orbit ", 0.85f), Y1 + 11, 0x80FFFFFF, 0.85f);
-        float y = Y1 + HEAD + 4, rh = Math.min(17, (Y2 - 10 - y) / ORDER.length), bh = rh - 2;
-        boolean searching = !query.isEmpty();
-        float target = y + row(tab) * rh;
-        indY = indY < 0 ? target : approach(indY, target, dt, 0.05f);
-        if (!searching) {
-            Ui.rrect(x1 + 6, indY, x2 - 6, indY + bh, 4, 0x14FFFFFF);
-            Ui.rrect(x1 + 6, indY + 4, x1 + 7.5f, indY + bh - 4, 0.75f, ACC);
-        }
-        for (int r = 0; r < ORDER.length; r++) {
-            int t = ORDER[r];
-            float ry = y + r * rh;
-            boolean on = !searching && t == tab;
-            float hv = hover("cat:" + t, !on && ("cat:" + t).equals(hoverAct), dt);
-            if (hv > 0.02f) Ui.rrect(x1 + 6, ry, x2 - 6, ry + bh, 4, (Math.round(0x0C * hv) << 24) | 0xFFFFFF);
-            glyph(t, x1 + 13, ry + (bh - 8) / 2, 8, on ? 0xFFFFFFFF : mix(0x80FFFFFF, 0xCCFFFFFF, hv));
-            Ui.text(TABS[t], x1 + 26, ry + (bh - 6.3f) / 2 + 0.2f, on ? 0xFFFFFFFF : mix(0x99FFFFFF, 0xE6FFFFFF, hv), 0.7f);
-            String n = String.valueOf(items(t).length);
-            Ui.text(n, x2 - 12 - Ui.width(n, 0.56f), ry + (bh - 5) / 2 + 0.4f, 0x59FFFFFF, 0.56f);
-            hit(x1 + 6, ry, x2 - 6, ry + bh, "cat:" + t);
-        }
-    }
-
-    private static void header() throws Exception {
-        float x1 = X1 + SB, sx = x1 + 10, sw = Math.min(190, X2 - x1 - 80), sy = Y1 + 8, sh = 15;
-        boolean active = !query.isEmpty();
-        Ui.rrect(sx, sy, sx + sw, sy + sh, sh / 2, active ? 0xFF1C1E24 : 0xFF16181C);
-        Ui.rrect(sx, sy, sx + sw, sy + sh, sh / 2, active ? 0x14FFFFFF : 0x08FFFFFF);
-        float cx = sx + 9, cy = sy + sh / 2 - 0.6f;   // magnifier
-        Ui.rrect(cx - 3, cy - 3, cx + 3, cy + 3, 3, 0x99FFFFFF);
-        Ui.rrect(cx - 2, cy - 2, cx + 2, cy + 2, 2, active ? 0xFF1C1E24 : 0xFF16181C);
-        Ui.line(cx + 2, cy + 2, cx + 4.3f, cy + 4.3f, 1.1f, 0x99FFFFFF);
-        boolean caret = (System.currentTimeMillis() / 530) % 2 == 0;
-        if (active) Ui.text(query + (caret ? "|" : ""), sx + 17, sy + 4.4f, 0xFFFFFFFF, 0.68f);
-        else Ui.text("Search wardrobe", sx + 17, sy + 4.4f, 0x66FFFFFF, 0.68f);
-        hit(sx, sy, sx + sw, sy + sh, "search");
-        float kx = X2 - 22, ky = sy;
-        boolean over = "close".equals(hoverAct);
-        if (over) Ui.rrect(kx, ky, kx + 15, ky + 15, 7.5f, 0x14FFFFFF);
-        Ui.line(kx + 5, ky + 5, kx + 10, ky + 10, 1.1f, over ? 0xFFFFFFFF : 0x99FFFFFF);
-        Ui.line(kx + 10, ky + 5, kx + 5, ky + 10, 1.1f, over ? 0xFFFFFFFF : 0x99FFFFFF);
-        hit(kx, ky, kx + 15, ky + 15, "close");
-        String t = "Seen by every Orbit player";
-        float tw = Ui.width(t, 0.58f);
-        if (kx - 8 - tw > sx + sw + 10) {
-            Ui.rrect(kx - 8 - tw - 9, sy + 6, kx - 8 - tw - 5, sy + 10, 2, 0x80FFFFFF);   // a small "live" dot
-            Ui.text(t, kx - 8 - tw, sy + 5, 0x59FFFFFF, 0.58f);
-        }
-    }
-
     // the live preview: spotlight, floor shadow, the player, then the category's options under it
     private static void stage(Object ctx, float x1, float y1, float x2, float y2, float dt, float delta, float open) throws Exception {
-        int rows = tab == 2 ? 3 : tab == 0 || tab == 9 || tab == 3 || tab == 4 || tab == 5 ? 1 : 0;
-        float oh = tab == 5 ? 16 + 8 + 14 + 2 * 18 + 8 : rows == 0 ? 0 : rows == 3 ? 3 * 15 + 2 * 3 + 7 : 16 + 7;   // emotes: + the 4 wheel slots
+        boolean seat = Pets.sits(); int rows = tab == 2 ? 3 : (tab == 0 || tab == 9) && seat || tab == 3 || tab == 4 || tab == 5 ? 1 : 0;
+        int slotCols = y2 - y1 < 150 ? 4 : 2;   // a low window: the wheel's slots in one row
+        float oh = tab == 5 ? 16 + 8 + 14 + 4 / slotCols * 18 + 8 : rows == 0 ? 0 : rows == 3 ? 3 * 15 + 2 * 3 + 7 : 16 + 7;   // emotes: + the 4 wheel slots
         float sy2 = y2 - oh, w = x2 - x1, h = sy2 - y1, cx = (x1 + x2) / 2;
         float bt = y1 + 22, bh = sy2 - bt;   // the model's box: under the Wearing label (the model draws over anything in its box)
         int[] cos = Pets.myCos();
-        float span = cos[5] != 0 ? Math.min(3.6f, 2.6f + cos[6] / 100f * 0.8f) : 3.0f;   // wings: room for most of their tips; big wings may clip at the edge rather than shrink the player to a speck
-        int size = (int) Math.max(18, Math.min(bh / 3.2f, w / span));
+        boolean hats = tab == 1; float span = hats ? 1.3f : cos[5] != 0 || tab == 2 ? Math.min(3.6f, 2.6f + cos[6] / 100f * 0.8f) : petHere() ? 2.7f : 1.9f;   // wings: room for most of their tips; big wings may clip at the edge rather than shrink the player to a speck
+        int size = (int) Math.max(18, Math.min(bh / (hats ? 1.7f : 2.6f), w / span)); focus = hats ? 0.86f : 0.6f;   // hats: up close
         float feet = (bt + sy2) / 2 + size * 1.08f;   // the model is centred at 60% of its height (see model())
-        Ui.rrect(x1, y1, x2, sy2, 8, 0x0FFFFFFF, 0x04FFFFFF);
-        Ui.rrect(x1 + 8, y1, x2 - 8, y1 + 0.5f, 0, 0x1CFFFFFF);
-        Ui.clip(x1, y1, x2, sy2);
-        try {
-            for (int k = 0; k < 5; k++) {   // a soft cone of light from above
-                float hw = w * (0.14f + 0.075f * k), hh = h * (0.42f + 0.11f * k);
-                Ui.rrect(cx - hw, y1 - hh, cx + hw, y1 + hh, hw, 0x0CFFFFFF, 0x00FFFFFF);
-            }
-            Ui.rrect(cx - size * 1.3f, feet - size * 0.2f, cx + size * 1.3f, feet + size * 0.2f, size * 0.2f, 0x07FFFFFF);   // light pool
-            for (int k = 0; k < 4; k++) {   // contact shadow, densest under the feet
-                float fw = size * (0.78f - 0.15f * k), fh = size * (0.13f - 0.022f * k);
-                Ui.rrect(cx - fw, feet - fh, cx + fw, feet + fh, fh, 0x1E000000);
-            }
-        } finally { Ui.unclip(); }
+        Ui.rrect(x1, y1, x2, sy2, 5, 0xFF1D1E23, 0xFF141519);
+        if (!hats) for (int k = 1; k <= 3; k++) for (int i = -4; i <= 4; i++) {   // the shadow it stands on: an oval, darker to the middle
+            float fw = size * (0.35f + 0.17f * k) * (float) Math.sqrt(1 - i * i / 20f), fy = feet + i * size * (0.010f + 0.007f * k);
+            Ui.rrect(cx - fw, fy, cx + fw, fy + size * (0.012f + 0.007f * k), 0, 0x16000000);
+        }
         // what's worn in this category
         if (equipped(tab) != -999 && query.isEmpty()) {
             for (Item it : items(tab)) if (worn(tab, it)) {
-                Ui.text("WEARING", x1 + 8, y1 + 7, 0x59FFFFFF, 0.5f);
-                Ui.text(fit(it.name.split("  ·  ")[0], w - 16, 0.66f), x1 + 8, y1 + 13, 0xE6FFFFFF, 0.66f);
+                Ui.text("Wearing", x1 + 8, y1 + 7, Win.QUIET, 0.54f);
+                Ui.text(fit(it.name.split("  ·  ")[0], w - 16, 0.66f), x1 + 8, y1 + 14, 0xFFFFFFFF, 0.66f);
                 break;
             }
         }
-        Ui.text("Drag to spin", x1 + 8, sy2 - 10, 0x4DFFFFFF, 0.54f);
+        Ui.text("Drag to spin", x2 - 8 - Ui.width("Drag to spin", 0.54f), y1 + 7, Win.FAINT, 0.54f);
         hit(x1, y1, x2, sy2, "stage");
-        if (open > 0.4f) model(ctx, (int) x1, (int) bt, (int) w, (int) bh, size, delta);
+        if (open > 0.4f && bh >= 34) model(ctx, (int) x1, (int) bt, (int) w, (int) bh, size, delta);
         // options
         float oy = sy2 + 7;
         if (tab == 3 || tab == 4) {   // auras and hands: their screen effect can be turned off
             String key = tab == 3 ? "edges" : "handsScreen";
             boolean v = Hud.b("cos", key, true);
             float hv = hover("flag", "flag".equals(hoverAct), dt);
-            Ui.rrect(x1, oy, x2, oy + 16, 5, mix(0x0BFFFFFF, 0x15FFFFFF, hv));
-            Ui.text(fit(tab == 3 ? "Screen edge effect" : "Flames on my screen", w - 34, 0.62f), x1 + 8, oy + 5.2f, 0xE6FFFFFF, 0.62f);
+            Ui.rrect(x1, oy, x2, oy + 16, 4, mix(Win.PLATE, Win.PLATE_HOT, hv));
+            Ui.text(fit(tab == 3 ? "Screen edge effect" : "Flames on my screen", w - 34, 0.62f), x1 + 8, Win.mid(oy + 8, 0.62f), 0xE6FFFFFF, 0.62f);
             flagT = flagT < 0 ? (v ? 1 : 0) : approach(flagT, v ? 1 : 0, dt, 0.045f);
-            float sw = 15, sh = 8, sx = x2 - 8 - sw, sy = oy + 4;
-            Ui.rrect(sx, sy, sx + sw, sy + sh, sh / 2, mix(0xFF2A2D35, ACC, flagT));
-            float kx = sx + 1 + (sw - sh) * flagT;
-            Ui.rrect(kx, sy + 1, kx + sh - 2, sy + sh - 1, (sh - 2) / 2, mix(0xFF6B707C, INK, flagT));
+            Win.toggle(x2 - 25, oy + 3, flagT);
             hit(x1, oy, x2, oy + 16, "flag");
         } else if (tab == 5) {
-            segmented(x1, oy, x2, new String[] { "Front view", "Back view", "Off" }, (int) Hud.f("pets", "emoteCam", 1), "cam:", dt);
+            segmented(x1, oy, x2, new String[] { "Front", "Back", "Off" }, (int) Hud.f("pets", "emoteCam", 1), "cam:", dt);
             // the wheel's 4 slots: pick a slot, then click an emote on the right to put it there
             float wy = oy + 24;
-            Ui.text("WHEEL  ·  pick a slot, then an emote", x1 + 2, wy, 0x80FFFFFF, 0.54f);
+            Ui.text("On your wheel", x1 + 1, wy, Win.QUIET, 0.56f);
             int[] sl = Pets.slots();
-            float sw = (x2 - x1 - 3) / 2f, sh = 15;
+            float sw = (x2 - x1 - 3 * (slotCols - 1)) / slotCols, sh = 15;
             for (int k = 0; k < 4; k++) {
-                float bx = x1 + (k % 2) * (sw + 3), by = wy + 10 + (k / 2) * (sh + 3);
+                float bx = x1 + (k % slotCols) * (sw + 3), by = wy + 10 + (k / slotCols) * (sh + 3);
                 boolean on = k == wheelSlot;
                 float hv = hover("slot" + k, ("slot:" + k).equals(hoverAct), dt);
-                Ui.rrect(bx, by, bx + sw, by + sh, 5, on ? ACC : mix(0x0BFFFFFF, 0x18FFFFFF, hv));
-                Ui.text(String.valueOf(k + 1), bx + 5, by + 5, on ? 0x99121317 : 0x59FFFFFF, 0.52f);
-                Ui.text(fit(Pets.NAMES[sl[k]], sw - 18, 0.58f), bx + 13, by + 4.8f, on ? INK : 0xE6FFFFFF, 0.58f);
+                Ui.rrect(bx, by, bx + sw, by + sh, 4, on ? 0xFF34373F : mix(Win.PLATE, Win.PLATE_HOT, hv));
+                Ui.text(String.valueOf(k + 1), bx + 5, Win.mid(by + sh / 2, 0.54f), on ? 0xFFFFFFFF : Win.QUIET, 0.54f);
+                if (slotCols == 2) Ui.text(fit(Pets.NAMES[sl[k]], sw - 18, 0.58f), bx + 13, Win.mid(by + sh / 2, 0.58f), on ? 0xFFFFFFFF : Win.SOFT, 0.58f);
                 hit(bx, by, bx + sw, by + sh, "slot:" + k);
             }
         }
-        else if (tab == 0 || tab == 9) segmented(x1, oy, x2, new String[] { "On shoulder", "On head" }, Pets.myCos()[1] - 1, "seat:", dt);
+        else if ((tab == 0 || tab == 9) && seat) segmented(x1, oy, x2, new String[] { "On shoulder", "On head" }, Pets.myCos()[1] - 1, "seat:", dt);
         else if (tab == 2) {
             int[] c = Pets.myCos();
             for (int r = 0; r < ADJ.length; r++) {
@@ -464,12 +388,11 @@ public final class Wardrobe {
     /** A segmented control: one white segment slides to the selected option. */
     private static void segmented(float x1, float y, float x2, String[] labels, int sel, String act, float dt) throws Exception {
         float h = 16, sw = (x2 - x1 - 3) / labels.length;
-        Ui.rrect(x1, y, x2, y + h, 5, 0xFF16181C);
-        Ui.rrect(x1, y, x2, y + h, 5, 0x0AFFFFFF);
+        Ui.rrect(x1, y, x2, y + h, 4, Win.PLATE);
         float tx = x1 + 1.5f + Math.max(0, sel) * sw;
         segX = segX < 0 || !segFor.equals(act) ? tx : approach(segX, tx, dt, 0.05f);
         segFor = act;
-        if (sel >= 0 && sel < labels.length) Ui.rrect(segX, y + 1.5f, segX + sw, y + h - 1.5f, 4, ACC);
+        if (sel >= 0 && sel < labels.length) Ui.rrect(segX, y + 1.5f, segX + sw, y + h - 1.5f, 3, 0xFF34373F);
         for (int i = 0; i < labels.length; i++) {
             float bx = x1 + 1.5f + i * sw;
             boolean on = i == sel;
@@ -478,15 +401,22 @@ public final class Wardrobe {
             String l = fit(labels[i], sw - 6, 0.62f);
             float lw = Ui.width(l, 0.62f);
             boolean under = Math.abs(segX - bx) < sw * 0.5f;   // the white segment is here (as it slides)
-            Ui.text(l, bx + (sw - lw) / 2, y + 5.3f, under && sel >= 0 ? INK : mix(0x99FFFFFF, 0xF0FFFFFF, hv), 0.62f);
+            Ui.text(l, bx + (sw - lw) / 2, Win.mid(y + h / 2, 0.62f), under && sel >= 0 ? 0xFFFFFFFF : mix(Win.QUIET, 0xFFFFFFFF, hv), 0.62f);
             hit(bx, y, bx + sw, y + h, act + i);
         }
     }
 
+    private static int wornTab = -1; static Object shownState; private static float focus = 0.6f;
+    /** In the preview your pet is only there where you pick one. */
+    static boolean upClose() { return tab == 1 && !Booth.ON; }   // hats: no auras and hand flames, their light is made of squares
+    static boolean petHere() { return Booth.ON || tab == 0 || tab == 9 || !query.isEmpty(); }
     private static void model(Object ctx, int px, int py, int pw, int ph, int size, float delta) throws Exception {
         boolean idle = Double.isNaN(dragStart) && System.currentTimeMillis() - lastTouch > 4000 && lastTouch < Long.MAX_VALUE / 4;
         if (idle && (tab == 6 || tab == 10) && query.isEmpty()) {   // capes: turn to show the back (a little off-centre, so the cloth reads in depth) and hold there
             float goal = 200 + 360 * Math.round((spinYaw - 200) / 360f);
+            spinYaw += (goal - spinYaw) * Math.min(1, delta * 0.08f);
+        } else if (idle && petHere()) {   // a pet stands at your side: from the front it never hides behind you
+            float goal = 14 + 360 * Math.round((spinYaw - 14) / 360f) + 16 * (float) Math.sin(System.currentTimeMillis() / 2600.0);
             spinYaw += (goal - spinYaw) * Math.min(1, delta * 0.08f);
         } else if (idle) spinYaw += delta * 0.6f;   // turns slowly by itself until you grab it
         Object p = player.get(Hud.client());
@@ -496,14 +426,16 @@ public final class Wardrobe {
         }
         try {   // full 360: build the player's render state ourselves and turn it with a quaternion
             if (stateOf == null) throw new IllegalStateException("no spin");
-            Object st = stateOf.invoke(null, p);
+            Object st = shownState = stateOf.invoke(null, p);
+            for (String hand : new String[] { "field_55305", "field_55307" }) { Object it = st.getClass().getField(hand).get(st); it.getClass().getMethod("method_65605").invoke(it); }   // empty hands
+            if (Booth.ON) { st.getClass().getField("field_53333").setBoolean(st, true); st.getClass().getField("field_53461").setBoolean(st, true); }
             fBodyYaw.setFloat(st, 180f); fHeadYaw.setFloat(st, 0f); fPitch.setFloat(st, 0f);
             float h = (Float) getHeight.invoke(p);
             Object rot = quat.getConstructor().newInstance();
             quat.getMethod("rotateZ", float.class).invoke(rot, (float) Math.PI);
             quat.getMethod("rotateX", float.class).invoke(rot, (float) Math.toRadians(spinTilt));
             quat.getMethod("rotateY", float.class).invoke(rot, (float) Math.toRadians(spinYaw));
-            Object at = vec3.getConstructor(float.class, float.class, float.class).newInstance(0f, h * 0.6f, 0f);
+            Object at = vec3.getConstructor(float.class, float.class, float.class).newInstance(0f, h * focus, 0f);
             addEntity.invoke(ctx, st, (float) size, at, rot, null, px, py, px + pw, py + ph);
         } catch (Throwable t) {   // fall back to Minecraft's own (turns only a little)
             float cx = px + pw / 2f, cy = py + ph / 2f;
@@ -513,13 +445,11 @@ public final class Wardrobe {
 
     private static void grid(float x1, float y1, float x2, float y2, float dt, float content) throws Exception {
         GX1 = x1; GY1 = y1; GX2 = x2; GY2 = y2;
-        List<Entry> list = shown();
-        String title = query.isEmpty() ? TABS[tab] : "Results";
-        Ui.text(title, x1, y1 + 2, 0xFFFFFFFF, 0.85f);
-        Ui.text(String.valueOf(list.size()), x1 + Ui.width(title, 0.85f) + 5, y1 + 3.2f, 0x59FFFFFF, 0.62f);
+        List<Entry> list = shown(); float top = y1;
         if (tab == 10 && query.isEmpty()) {   // the calendar's progress: days played of the 27 to New Year
             String pts = String.format("%,d pts", Winter.points());
-            float bx1 = x1 + Ui.width(title, 0.85f) + 22, bx2 = Math.min(x2 - Ui.width(pts, 0.62f) - 8, bx1 + 140), by = y1 + 4.5f;
+            float bx1 = x1, bx2 = x2 - Ui.width(pts, 0.62f) - 8, by = y1 + 4.5f;
+            top += 14;
             if (bx2 - bx1 > 40) {
                 float k = Math.min(1f, Winter.days() / 27f);
                 Ui.rrect(bx1, by, bx2, by + 3, 1.5f, 0x1FFFFFFF);
@@ -528,10 +458,10 @@ public final class Wardrobe {
                 Ui.text(pts, bx2 + 8, y1 + 3.2f, 0xCCFFFFFF, 0.62f);
             }
         }
-        float top = y1 + 15, gap = 6, pad = 2;
-        int cols = Math.max(1, Math.min(4, (int) ((x2 - x1 + gap) / (76 + gap))));
-        float cw = (x2 - x1 - (cols - 1) * gap) / cols, th = Math.max(26, Math.min(50, cw * 0.5f)), ch = th + 22;
+        float gap = 6, pad = 0; int cols = Math.max(1, (int) ((x2 - x1 + gap) / (78 + gap)));
+        float cw = (x2 - x1 - (cols - 1) * gap) / cols, th = 52, ch = th + 17;
         int rows = (list.size() + cols - 1) / cols;
+        if (wornTab != tab && query.isEmpty()) { wornTab = tab; for (int i = 0; i < list.size(); i++) if (worn(list.get(i).t, list.get(i).it)) { scroll = scrollTo = Math.max(0, i / cols * (ch + gap) - (ch + gap) / 2); break; } }   // what you wear is in view
         maxScroll = Math.max(0, pad * 2 + rows * (ch + gap) - gap - (y2 - top));
         scrollTo = Math.max(0, Math.min(maxScroll, scrollTo));
         scroll = approach(scroll, scrollTo, dt, 0.06f);
@@ -546,67 +476,41 @@ public final class Wardrobe {
                 card(list.get(i), cx, cy, cw, ch, th, dt, Math.max(cy, top), Math.min(cy + ch, y2));
             }
         } finally { Ui.unclip(); Ui.alpha = prev; }
-        if (maxScroll > 0) {   // thin scrollbar
-            float th2 = Math.max(16, (y2 - top) * (y2 - top) / (y2 - top + maxScroll)), ty = top + (y2 - top - th2) * (scroll / maxScroll);
-            Ui.rrect(x2 + 4, ty, x2 + 5.5f, ty + th2, 0.75f, 0x33FFFFFF);
-        }
+        Win.scrollbar(top, y2, scroll, maxScroll);
     }
 
     private static void card(Entry e, float x, float y, float w, float h, float th, float dt, float visTop, float visBot) throws Exception {
-        String act = "item:" + e.t + ":" + e.idx;
-        float hv = hover(act, act.equals(hoverAct), dt);
-        boolean on = worn(e.t, e.it);
-        String[] parts = e.it.name.split("  ·  ", 2);
-        boolean locked = parts.length > 1;
-        float lift = hv * 1.5f;   // hover: the card rises a little and its shadow grows
-        y -= lift;
-        if (hv > 0.01f) Ui.rrect(x + 1, y + 2 + lift, x + w - 1, y + h + 1.5f + lift, 7, Math.round(0x30 * hv) << 24);
-        if (on) { Ui.rrect(x - 1, y - 1, x + w + 1, y + h + 1, 8, 0xB3E8EAED); Ui.rrect(x, y, x + w, y + h, 7, 0xFF111215); }
-        Ui.rrect(x, y, x + w, y + h, 7, mix(on ? 0x10FFFFFF : 0x0BFFFFFF, 0x17FFFFFF, hv));
-        // preview tile: the item's colours, muted into the glass, with the category's glyph
-        int[] cs = e.it.colors;
-        float tx1 = x + 4, ty1 = y + 4, tx2 = x + w - 4, ty2 = ty1 + th, tcx = (tx1 + tx2) / 2, tcy = (ty1 + ty2) / 2;
-        int c1 = locked ? 0x24262B : cs[0], c2 = locked || cs.length < 2 ? c1 : cs[1];
-        Ui.rrect(tx1, ty1, tx2, ty2, 5, mix(0xFF1C1E23, 0xFF000000 | Ui.lighten(c1), 0.7f), mix(0xFF131418, 0xFF000000 | c1, 0.5f));
-        if (c2 != c1) Ui.rrect(tx1, ty1 + th * 0.35f, tx2, ty2, 5, 0x00000000 | c2, 0x5C000000 | c2);
-        Ui.rrect(tx1 + 1, ty1 + 0.5f, tx2 - 1, ty1 + th * 0.5f, 4.5f, 0x18FFFFFF, 0x00FFFFFF);   // gloss
+        String act = "item:" + e.t + ":" + e.idx, key = e.t + "/" + e.it.value; String[] parts = e.it.name.split("  \u00B7  ", 2);
+        boolean on = worn(e.t, e.it), locked = parts.length > 1;
+        float hv = hover(act, act.equals(hoverAct), dt), wo = Win.hov("w" + key, on, dt), cx = x + w / 2, cy = y + th / 2;
+        int plate = mix(mix(0xFF32353D, 0xFF393C45, wo), 0xFF444853, hv * 0.6f);
+        Win.tile(x, y, w, th, h - th, plate, mix(mix(Win.STRIP, Win.STRIP_HOT, hv), ACC, wo));
         boolean cape = (e.t == 6 || e.t == 10) && (e.it.value >= 0 || e.it.value <= -100);
-        if (cape) {   // the cape's front, as a picture (locked ones too)
-            String cn = Capes.CAPES[e.it.value >= 0 ? e.it.value : -100 - e.it.value];
-            Object tid = Capes.textureId(cn);
-            int[] ts = Capes.size(cn);
-            float fh = th - 8, fw = fh * 10 / 16f, k = ts[0] / 64f;
-            Ui.rrect(tcx - fw / 2 - 1, ty1 + 3.5f, tcx + fw / 2 + 1, ty2 - 3.5f, 1.5f, 0x40000000);
-            Ui.image(tid, tcx - fw / 2, ty1 + 4, fw, fh, k, k, 10 * k, 16 * k, ts[0], ts[1]);
-        } else if (iconOf(e.t, e.it.value) != null && Modules.stackOf(iconOf(e.t, e.it.value)) != null
-                && Hud.item(Modules.stackOf(iconOf(e.t, e.it.value)), tcx, tcy, Math.min(36, Math.max(16, th * 0.7f)))) {
-            // emotes, hats, backpacks: a vanilla item that reads as the thing
-        } else {
-            float gs = Math.min(th * 0.42f, 16);
-            glyph(e.t, tcx - gs / 2, tcy - gs / 2 + 0.6f, gs, 0x38000000);   // a soft drop under the glyph
-            glyph(e.t, tcx - gs / 2, tcy - gs / 2, gs, locked ? 0x4DFFFFFF : 0xEBFFFFFF);
-        }
-        if (cs.length > 1 && !locked) for (int k = 0; k < cs.length; k++) {   // its colours as small dots
-            float dx = tx1 + 4.5f + k * 4.6f, dy = ty2 - 6.5f;
-            Ui.rrect(dx - 0.6f, dy - 0.6f, dx + 3.6f, dy + 3.6f, 2.1f, 0x66000000);
-            Ui.rrect(dx, dy, dx + 3, dy + 3, 1.5f, 0xFF000000 | cs[k]);
-        }
-        if (locked) {   // why it's locked: a small chip, top left
-            String tag = parts[1];
-            float tw = Ui.width(tag, 0.5f) + 7;
-            Ui.rrect(tx1 + 3, ty1 + 3, tx1 + 3 + tw, ty1 + 11, 4, 0xCC0D0E11);
-            Ui.text(tag, tx1 + 6.5f, ty1 + 5, 0xB3FFFFFF, 0.5f);
-        }
-        if (on) {   // Equipped chip, top right
-            String t = w >= 74 ? "Equipped" : "On";
-            if (e.t == 5) { int[] sl = Pets.slots(); for (int k = 0; k < 4; k++) if (sl[k] == e.it.value) { t = "Slot " + (k + 1); break; } }
-            float tw = Ui.width(t, 0.5f) + 8;
-            Ui.rrect(tx2 - 3 - tw, ty1 + 3, tx2 - 3, ty1 + 11, 4, ACC);
-            Ui.text(t, tx2 - 3 - tw + 4, ty1 + 5, INK, 0.5f);
-        }
-        Ui.text(fit(parts[0], w - 10, 0.66f), x + 5, ty2 + 5.5f, locked ? 0x80FFFFFF : on ? 0xFFFFFFFF : mix(0xD0FFFFFF, 0xFFFFFFFF, hv), 0.66f);
+        boolean none = parts[0].endsWith("None");
+        Object[] pic = cape || none ? null : Ui.png("/orbit/thumbs/" + thumbOf(e.t, e.it.value) + ".png");
+        if (cape) {   // the cape's front (locked ones too)
+            String cn = Capes.CAPES[e.it.value >= 0 ? e.it.value : -100 - e.it.value]; Object tid = Capes.textureId(cn); int[] ts = Capes.size(cn);
+            float fh = th - 9, fw = fh * 10 / 16f, k = ts[0] / 64f;
+            Ui.image(tid, cx - fw / 2, y + 4.5f, fw, fh, k, k, 10 * k, 16 * k, ts[0], ts[1], locked ? 0x8CFFFFFF : 0xFFFFFFFF);
+        } else if (none) {   // nothing: a circle with a line through it
+            Ui.rrect(cx - 8, cy - 8, cx + 8, cy + 8, 8, 0x8CFFFFFF); Ui.rrect(cx - 6.8f, cy - 6.8f, cx + 6.8f, cy + 6.8f, 6.8f, plate); Ui.line(cx - 5.2f, cy + 5.2f, cx + 5.2f, cy - 5.2f, 1.2f, 0x8CFFFFFF);
+        } else if (pic != null) {   // its own picture (the photo booth's)
+            int pw = (Integer) pic[1], ph = (Integer) pic[2]; float fh = th - 4 + hv * 2, fw = fh * pw / ph;
+            Ui.image(pic[0], cx - fw / 2, cy - fh / 2, fw, fh, 0, 0, pw, ph, pw, ph, locked ? 0x66FFFFFF : 0xFFFFFFFF);
+        } else if (iconOf(e.t, e.it.value) == null || Modules.stackOf(iconOf(e.t, e.it.value)) == null || !Hud.item(Modules.stackOf(iconOf(e.t, e.it.value)), cx, cy, 22)) glyph(e.t, cx - 7, cy - 7, 14, locked ? 0x4DFFFFFF : 0xA6FFFFFF);
+        if (locked) { float tw = Ui.width(parts[1], 0.5f) + 7; Ui.rrect(x + 4, y + 4, x + 4 + tw, y + 12.5f, 2.5f, 0xE60D0E11); Ui.text(parts[1], x + 7.5f, y + 6.2f, 0xCCFFFFFF, 0.5f); }
+        String tail = null;
+        if (e.t == 5) { int[] sl = Pets.slots(); for (int k = 0; k < 4; k++) if (sl[k] == e.it.value) tail = String.valueOf(k + 1); }
+        int ink = mix(locked ? 0xFF85888F : mix(Win.SOFT, 0xFFFFFFFF, hv), INK, wo);
+        Ui.text(fit(parts[0], w - 13 - (tail == null ? 0 : 9), 0.62f), x + 6.5f, Win.mid(y + th + 8.5f, 0.62f), ink, 0.62f);
+        if (tail != null) Ui.text(tail, x + w - 11, Win.mid(y + th + 8.5f, 0.62f), ink, 0.62f);
         float hy1 = Math.max(y, visTop), hy2 = Math.min(y + h, visBot);
         if (hy2 > hy1) hit(x, hy1, x + w, hy2, act);
+    }
+    /** The Trapper tab's things are pictured where they come from (value = slot * 100 + choice). */
+    private static String thumbOf(int t, int v) {
+        if (t == 9) return v < 100 ? "0-" + v : v / 100 == 4 ? "1-" + v % 100 : v / 100 == 10 ? "7-" + v % 100 : "9-" + v;
+        return t + "-" + v;
     }
 
     /** A small line glyph per category, s units square (sidebar icons and card tiles). */
@@ -671,14 +575,13 @@ public final class Wardrobe {
         Ui.line(cx + d, cy - d, cx - d, cy + d, lw, col);
     }
 
-    private static void footer(float x1, float x2) throws Exception {
-        String help = !query.isEmpty() ? "Results from every category  ·  Esc clears the search"
-                : tab == 8 ? String.format("Playtime on Orbit: %.1f h  ·  rewards unlock at the hours shown", Playtime.hours())
+    private static String help() {
+        return !query.isEmpty() ? "From every category"
+                : tab == 8 ? String.format("%.1f hours on Orbit. Rewards unlock at the hours shown.", Playtime.hours())
                 : tab == 10 ? Winter.status()
-                : tab == 9 ? (Pets.trapper() ? "Made for trappers  ·  click again to take an item off" : "The Trapper catalog is inwardo's  ·  pets and the pack are free for everyone")
-                : tab == 5 ? "Click an emote to put it in the picked slot  ·  in game: hold " + HudEditor.keyName((int) Hud.f("pets", "key", Pets.KEY_B)) + " and scroll"
-                : "Click to wear  ·  click again to take off  ·  type to search  ·  Esc closes";
-        Ui.text(fit(help, x2 - x1, 0.56f), x1, Y2 - 11, 0x59FFFFFF, 0.56f);
+                : tab == 9 ? (Pets.trapper() ? "Made for trappers" : "The Trapper catalog is inwardo's. The pets and the pack are free for everyone.")
+                : tab == 5 ? "Pick a slot, then an emote. In game: hold " + HudEditor.keyName((int) Hud.f("pets", "key", Pets.KEY_B)) + " and scroll."
+                : "Every Orbit player sees what you wear";
     }
 
     // ------------------------------------------------------------------ input
@@ -693,6 +596,8 @@ public final class Wardrobe {
             switch (a[0]) {
                 case "cat" -> { int t = Integer.parseInt(a[1]); if (t != tab || !query.isEmpty()) { catDir = row(t) >= row(tab) ? 1 : -1; tab = t; query = ""; scroll = scrollTo = 0; catAt = System.currentTimeMillis(); if (t == 6 || t == 10) lastTouch = Math.min(lastTouch, System.currentTimeMillis() - 4001); } }
                 case "close" -> requestClose();
+                case "go" -> Win.go(Integer.parseInt(a[1]));
+                case "clear" -> { query = ""; scroll = scrollTo = 0; }
                 case "seat" -> Pets.cosSet(1, Integer.parseInt(a[1]) + 1);
                 case "slot" -> wheelSlot = Integer.parseInt(a[1]);
                 case "cam" -> { Hud.put("pets", "emoteCam", Integer.parseInt(a[1])); Hud.save(); }

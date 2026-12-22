@@ -12,7 +12,7 @@ public final class Counts {
         if (t - at < 5_000_000_000L) return;
         double frames = Math.max(1, net.minecraft.class_310.method_1551().method_47599() * 5.0);
         StringBuilder b = new StringBuilder("[Orbit crowd] draws per frame:");
-        now.entrySet().stream().sorted((x, y) -> y.getValue()[1] - x.getValue()[1]).limit(24).forEach(e -> b.append(String.format(java.util.Locale.ROOT, " | %s %.1f x %d faces", e.getKey(), e.getValue()[0] / frames, e.getValue()[1] / Math.max(1, e.getValue()[0]))));
+        now.entrySet().stream().sorted((x, y) -> y.getValue()[0] - x.getValue()[0]).limit(40).forEach(e -> b.append(String.format(java.util.Locale.ROOT, " | %s %.1f x %d faces", e.getKey(), e.getValue()[0] / frames, e.getValue()[1] / Math.max(1, e.getValue()[0]))));
         System.out.println(b); now.clear(); at = t;
     }
 }

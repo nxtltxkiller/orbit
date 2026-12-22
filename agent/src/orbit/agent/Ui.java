@@ -59,7 +59,9 @@ final class Ui {
     private static RuntimeException wrap(Throwable t) { return t instanceof RuntimeException r ? r : new RuntimeException(t); }
     private static void pushScale(float sx, float sy) { try { hPush.invokeExact(mat); hScale.invokeExact(mat, sx, sy); } catch (Throwable t) { throw wrap(t); } }
     private static void popM() { try { hPop.invokeExact(mat); } catch (Throwable t) { throw wrap(t); } }
-    private static void grad(int x1, int y1, int x2, int y2, int top, int bottom) { try { hGradient.invokeExact(ctx, x1, y1, x2, y2, top, bottom); } catch (Throwable t) { throw wrap(t); } }
+    private static void grad(int x1, int y1, int x2, int y2, int top, int bottom) {
+        if (top == bottom && dot != null) { if (x2 != x1 && y2 != y1) tex(dot.id, Math.min(x1, x2), Math.min(y1, y2), dot.u + 1.5f, dot.v + 1.5f, Math.abs(x2 - x1), Math.abs(y2 - y1), 1, 1, AS, AS, top); return; }
+        try { hGradient.invokeExact(ctx, x1, y1, x2, y2, top, bottom); } catch (Throwable t) { throw wrap(t); } }
     private static void tex(Object id, int x, int y, float u, float v, int w, int h, int uw, int vh, int tw, int th, int color) {
         try { hDrawTex.invokeExact(ctx, pipeline, id, x, y, u, v, w, h, uw, vh, tw, th, color); } catch (Throwable t) { throw wrap(t); }
     }
@@ -90,11 +92,22 @@ final class Ui {
                 Object id = identifier.invoke(null, "orbit", "ui/png_" + pngs.size());
                 java.util.function.Supplier<String> label = () -> "Orbit UI " + path;
                 out = new Object[] { id, pngW.invoke(im), pngH.invoke(im) };
-                register.invoke(textureManager.invoke(mc()), id, backed.newInstance(label, im));
+                Object tex = backed.newInstance(label, im);
+                if (path.startsWith("/orbit/thumbs/")) smooth(tex);
+                register.invoke(textureManager.invoke(mc()), id, tex);
             }
         }
         pngs.put(path, out);
         return out;
+    }
+    /** Pictures that are not drawn 1:1: Minecraft picks the nearest pixel unless told otherwise. */
+    private static void smooth(Object tex) {
+        try {
+            ClassLoader cl = ctx.getClass().getClassLoader(); Class<?> filter = Class.forName("com.mojang.blaze3d.textures.FilterMode", false, cl);
+            Object cache = Class.forName("com.mojang.blaze3d.systems.RenderSystem", false, cl).getMethod("getSamplerCache").invoke(null);
+            java.lang.reflect.Field f = Class.forName("net.minecraft.class_1044", false, cl).getDeclaredField("field_63613"); f.setAccessible(true);
+            f.set(tex, cache.getClass().getMethod("method_76521", filter, boolean.class).invoke(cache, filter.getField("LINEAR").get(null), false));
+        } catch (Throwable t) { System.out.println("[Orbit] smooth pictures off: " + t); }
     }
     private static final int[] WORD_H = { 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 112, 128 };
     /** The Orbit lockup (planet + ORBIT) about `h` GUI units tall, drawn 1:1 in real pixels from the baked size nearest
@@ -111,12 +124,16 @@ final class Ui {
         return w;
     }
     /** Scales everything drawn until pop() by s around (cx, cy): menu open / close. */
+    private static void translate() throws Exception {
+        if (hTranslate != null) return;
+        Class<?> m = mat.getClass();
+        hTranslate = mh(m.getMethod("translate", float.class, float.class), void.class, Object.class, float.class, float.class);
+        hRotate = mh(m.getMethod("rotate", float.class), void.class, Object.class, float.class);
+    }
+    /** The nearest size to `want` at which a 16-pixel item picture lands on whole screen pixels. */
+    static float crisp(float want) { return Math.max(1, Math.round(want * gs / 16)) * 16 / gs; }
     static void push(float cx, float cy, float sc) throws Exception {
-        if (hTranslate == null) {
-            Class<?> m = mat.getClass();
-            hTranslate = mh(m.getMethod("translate", float.class, float.class), void.class, Object.class, float.class, float.class);
-            hRotate = mh(m.getMethod("rotate", float.class), void.class, Object.class, float.class);
-        }
+        translate();
         try { hPush.invokeExact(mat); hTranslate.invokeExact(mat, cx, cy); hScale.invokeExact(mat, sc, sc); hTranslate.invokeExact(mat, -cx, -cy); } catch (Throwable t) { throw wrap(t); }
     }
     static void pop() { popM(); }
@@ -179,7 +196,7 @@ final class Ui {
     // Rounded corners come from a small texture per radius (a white anti-aliased circle, made once and kept), drawn
     // tinted: a box is 4 corner quads + 3 fills. Drawing corners as 1-pixel strips was ~70 draw calls a box and
     // dropped FPS with the Right Shift panel open.
-    private static final java.util.Map<Integer, Object> circles = new java.util.HashMap<>();
+    private static final java.util.Map<Integer, Spot> circles = new java.util.HashMap<>();
     private static Method drawTex, setColor, register, identifier, textureManager;
     private static java.lang.reflect.Constructor<?> newImage, backed;
     private static Object pipeline;
@@ -231,6 +248,37 @@ final class Ui {
         return id;
     }
     static void texReady() throws Exception { texInit(); }
+
+    // The atlas: every small shape, and a white dot for plain fills, in one texture. Minecraft makes one draw of everything
+    // that follows each other with the same texture, and a draw costs the same whatever its size: three waypoint markers
+    // were 17 of a fight's 26 GUI draws. Shapes over 24k pixels (windows, tiles) keep a texture of their own.
+    private static final int AS = 1024;
+    private record Spot(Object id, int u, int v) {}
+    private static Spot dot; private static Object sheetId, sheetImage, sheetGpu; private static int shelfX, shelfY, shelfH; private static boolean noAtlas;
+    private static Method getDevice, encoder, writePart;
+    /** Room for w x h pixels, or null when there is none. Write them with hSetArgb on sheetImage, then sheetDone. */
+    private static Spot spot(int w, int h) throws Exception {
+        if (noAtlas || w > 400 || h > 200 || w * h > 24_000) return null;
+        texInit();
+        if (hSetArgb == null) hSetArgb = mh(setColor, void.class, Object.class, int.class, int.class, int.class);
+        if (sheetId == null) try {
+            ClassLoader cl = ctx.getClass().getClassLoader(); Class<?> rs = Class.forName("com.mojang.blaze3d.systems.RenderSystem", false, cl), gpu = Class.forName("com.mojang.blaze3d.textures.GpuTexture", false, cl), im = newImage.getDeclaringClass();
+            getDevice = rs.getMethod("getDevice"); encoder = getDevice.getReturnType().getMethod("createCommandEncoder");
+            writePart = encoder.getReturnType().getMethod("writeToTexture", gpu, im, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class);
+            sheetImage = newImage.newInstance(AS, AS, true);
+            for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) setColor.invoke(sheetImage, x, y, 0xFFFFFFFF);
+            java.util.function.Supplier<String> label = () -> "Orbit UI atlas";
+            Object id = identifier.invoke(null, "orbit", "ui/atlas"), t = backed.newInstance(label, sheetImage);
+            register.invoke(textureManager.invoke(mc()), id, t);
+            sheetGpu = Class.forName("net.minecraft.class_1044", false, cl).getMethod("method_68004").invoke(t); sheetId = id; dot = new Spot(id, 0, 0); shelfX = 6; shelfH = 4;
+        } catch (Throwable t) { noAtlas = true; System.out.println("[Orbit] UI atlas off: " + t); return null; }
+        if (shelfX + w + 1 > AS) { shelfX = 0; shelfY += shelfH + 1; shelfH = 0; }
+        if (shelfY + h + 1 > AS) return null;   // full: until the GUI scale changes the rest have textures of their own
+        Spot s = new Spot(sheetId, shelfX, shelfY); shelfX += w + 1; shelfH = Math.max(shelfH, h);
+        return s;
+    }
+    private static void sheetDone(Spot s, int w, int h) throws Exception { writePart.invoke(encoder.invoke(getDevice.invoke(null)), sheetGpu, sheetImage, 0, 0, s.u, s.v, w, h, s.u, s.v); }
+    private static int aw(Spot s, int w) { return s.id == sheetId ? AS : w; }
     /** A NativeImage filled from ARGB pixels: no GPU work, so any thread may call it once texReady() ran. */
     static Object nativeImage(int w, int h, int[] argb) throws Exception {
         Object im = newImage.newInstance(w, h, false);
@@ -287,23 +335,27 @@ final class Ui {
             identifier = ident.getMethod("method_60655", String.class, String.class);
         }
     }
-    private static Object circle(int r) throws Exception {
-        Object id = circles.get(r);
+    private static Spot circle(int r) throws Exception {
+        Spot id = circles.get(r);
         if (id != null) return id;
         texInit();
         int d = r * 2;
-        Object im = newImage.newInstance(d, d, false);
+        Spot at = spot(d, d);
+        Object im = at != null ? sheetImage : newImage.newInstance(d, d, false); int ox = at == null ? 0 : at.u, oy = at == null ? 0 : at.v;
         for (int y = 0; y < d; y++) for (int x = 0; x < d; x++) {
             int hits = 0;   // 4x4 samples per pixel for smooth edges
             for (int sy = 0; sy < 4; sy++) for (int sx = 0; sx < 4; sx++) {
                 double px = x + (sx + 0.5) / 4 - r, py = y + (sy + 0.5) / 4 - r;
                 if (px * px + py * py <= (double) r * r) hits++;
             }
-            setColor.invoke(im, x, y, (Math.round(hits * 255 / 16f) << 24) | 0xFFFFFF);
+            setColor.invoke(im, ox + x, oy + y, (Math.round(hits * 255 / 16f) << 24) | 0xFFFFFF);
         }
-        id = identifier.invoke(null, "orbit", "ui/circle_" + r);
-        java.util.function.Supplier<String> label = () -> "Orbit UI corner";
-        register.invoke(textureManager.invoke(mc()), id, backed.newInstance(label, im));
+        if (at != null) sheetDone(id = at, d, d);
+        else {
+            Object own = identifier.invoke(null, "orbit", "ui/circle_" + r);
+            java.util.function.Supplier<String> label = () -> "Orbit UI corner";
+            register.invoke(textureManager.invoke(mc()), own, backed.newInstance(label, im)); id = new Spot(own, 0, 0);
+        }
         circles.put(r, id);
         return id;
     }
@@ -315,18 +367,18 @@ final class Ui {
     // pixels, 6M pixels in total; past that new shapes use the corner-quad path, never unbounded memory.
     private record Shape(int w, int h, int r, int top, int bottom) {}
     private static final java.util.HashMap<Shape, Integer> seen = new java.util.HashMap<>();
-    private static final java.util.HashMap<Shape, Object> bakedShapes = new java.util.HashMap<>();
+    private static final java.util.HashMap<Shape, Spot> bakedShapes = new java.util.HashMap<>();
     private static long bakedPixels;
     private static float bakedScale;
     private static int bakedSeq;
     private static java.lang.invoke.MethodHandle hSetArgb;
     private static Method destroy;
-    private static Object baked(int w, int h, int r, int top, int bottom) throws Exception {
+    private static Spot baked(int w, int h, int r, int top, int bottom) throws Exception {
         if (w <= 0 || h <= 0) return null;
         if (bakedScale != gs) clearBaked();
         boolean solid = top == bottom;
         Shape k = solid ? new Shape(w, h, r, -1, -1) : new Shape(w, h, r, top, bottom);   // solid: one white mask per size, tinted at draw
-        Object id = bakedShapes.get(k);
+        Spot id = bakedShapes.get(k);
         if (id != null) return id;
         long px = (long) w * h;
         if (px > 250_000) return null;
@@ -338,7 +390,8 @@ final class Ui {
         if (bakedPixels + px > 6_000_000) clearBaked();   // budget full: start over rather than refuse every new shape
         texInit();
         if (hSetArgb == null) hSetArgb = mh(setColor, void.class, Object.class, int.class, int.class, int.class);
-        Object im = newImage.newInstance(w, h, false);
+        Spot at = spot(w, h);
+        Object im = at != null ? sheetImage : newImage.newInstance(w, h, false); int ox = at == null ? 0 : at.u, oy = at == null ? 0 : at.v;
         try {
             for (int y = 0; y < h; y++) {
                 int col = solid ? 0xFFFFFFFF : lerp(top, bottom, (y + 0.5f) / h), a = col >>> 24, rgb = col & 0xFFFFFF;
@@ -347,23 +400,27 @@ final class Ui {
                     float pxc = x + 0.5f, cx = Math.max(r, Math.min(w - r, pxc));
                     float dx = pxc - cx, dy = py - cy;
                     float cover = dx == 0 && dy == 0 ? 1 : Math.max(0, Math.min(1, r - (float) Math.sqrt(dx * dx + dy * dy) + 0.5f));
-                    hSetArgb.invokeExact(im, x, y, (Math.round(a * cover) << 24) | rgb);
+                    hSetArgb.invokeExact(im, ox + x, oy + y, (Math.round(a * cover) << 24) | rgb);
                 }
             }
         } catch (Throwable t) { throw wrap(t); }
-        id = identifier.invoke(null, "orbit", "ui/shape_" + (bakedSeq++));
-        java.util.function.Supplier<String> label = () -> "Orbit UI shape";
-        register.invoke(textureManager.invoke(mc()), id, backed.newInstance(label, im));
+        if (at != null) sheetDone(id = at, w, h);
+        else {
+            Object own = identifier.invoke(null, "orbit", "ui/shape_" + (bakedSeq++));
+            java.util.function.Supplier<String> label = () -> "Orbit UI shape";
+            register.invoke(textureManager.invoke(mc()), own, backed.newInstance(label, im)); id = new Spot(own, 0, 0);
+            bakedPixels += px;
+        }
         bakedShapes.put(k, id);
-        bakedPixels += px;
         return id;
     }
     private static void clearBaked() throws Exception {
         if (!bakedShapes.isEmpty()) {
             if (destroy == null) destroy = Class.forName("net.minecraft.class_1060", false, ctx.getClass().getClassLoader()).getMethod("method_4615", Class.forName("net.minecraft.class_2960", false, ctx.getClass().getClassLoader()));
             Object tm = textureManager.invoke(mc());
-            for (Object id : bakedShapes.values()) destroy.invoke(tm, id);
+            for (Spot s : bakedShapes.values()) if (s.id != sheetId) destroy.invoke(tm, s.id);
         }
+        if (sheetId != null) { shelfX = 6; shelfY = 0; shelfH = 4; circles.clear(); }   // the atlas starts over
         bakedShapes.clear(); bakedPixels = 0; bakedScale = gs;
     }
 
@@ -380,6 +437,35 @@ final class Ui {
         return (float) Math.sqrt(ax * ax + ay * ay) + Math.min(Math.max(qx, qy), 0) - r;   // sqrt, not hypot: hypot is StrictMath-slow
     }
     private static long bakedAt;
+    /** A flat rounded box, one image, corners smoothed at PS texels a GUI pixel (as panelImage: baked once per size and colour, one at a time). */
+    static Object flatImage(int w, int h, int bg, int ol) throws Exception {
+        if (w <= 2 || h <= 2 || w > 340 || h > 340) return null;
+        long k = ~(((long) w << 52) ^ ((long) h << 40) ^ ((long) bg * 0x9E3779B1L) ^ ((long) ol << 7));
+        Object id = panels.get(k);
+        if (id != null) { int[] kk = panelKeys.get(k); if (kk[0] == w && kk[1] == h && kk[2] == bg && kk[3] == ol) return id; }
+        long t0 = System.nanoTime();
+        if (t0 - bakedAt < 4_000_000L && BAKE == 0) return null;
+        bakedAt = t0;
+        if (panels.size() > 256) clearPanels();
+        texInit();
+        int tw = w * PS, th = h * PS; int[] px = new int[tw * th]; float r = Math.min(3.2f, Math.min(w, h) / 2f);
+        for (int y = 0; y < th; y++) for (int x = 0; x < tw; x++) {
+            float d = rbox((x + 0.5f) / PS, (y + 0.5f) / PS, w, h, r), cov = Math.max(0, Math.min(1, 0.5f - d * PS));
+            if (cov <= 0) continue;
+            int c = bg; if (ol != 0) { float ring = Math.max(0, Math.min(1, (d + 1f) * PS + 0.5f)); if (ring > 0) c = over(bg, Math.round((ol >>> 24) * ring) << 24 | ol & 0xFFFFFF); }
+            px[y * tw + x] = Math.round((c >>> 24) * cov) << 24 | c & 0xFFFFFF;
+        }
+        id = image("flat/" + (flats++), tw, th, px);
+        panels.put(k, id); panelKeys.put(k, new int[] { w, h, bg, ol });
+        return id;
+    }
+    private static int flats;
+    /** Test only (-Dorbit.test.bake=n): n new boxes every frame, drawn once: does the driver stand many small uploads? */
+    private static final int BAKE = Integer.getInteger("orbit.test.bake", 0); private static int baked;
+    static void bakeTest() throws Exception {
+        for (int i = 0; i < BAKE; i++) { int w = 20 + ++baked % 97, h = 14 + baked % 31; Object id = flatImage(w, h, 0xA6000000 | baked * 2654435 & 0xFFFFFF, 0); if (id != null) imageGui(id, 300 + i * 4, 60, w, h, 0, 0, w * PS, h * PS, w * PS, h * PS); }
+        if (BAKE > 0 && baked % 5000 < BAKE) System.out.println("[Orbit] baked " + baked);
+    }
     static Object panelImage(int w, int h, int bg, int ol) throws Exception {
         if (w <= 2 || h <= 2 || w > 340 || h > 340) return null;
         long k = ((long) w << 52) ^ ((long) h << 40) ^ ((long) bg * 0x9E3779B1L) ^ ((long) ol << 7);
@@ -464,30 +550,30 @@ final class Ui {
         try {
             if (R == 0) { grad(X1, Y1, X2, Y2, top, bottom); return; }
             if (texOff) { strips(X1, Y1, X2, Y2, R, top, bottom); return; }
-            Object baked = baked(X2 - X1, Y2 - Y1, R, top, bottom);
-            if (baked != null) { int bw = X2 - X1, bh = Y2 - Y1; tex(baked, X1, Y1, 0f, 0f, bw, bh, bw, bh, bw, bh, top == bottom ? top : 0xFFFFFFFF); return; }
-            Object tex = circle(R);
+            Spot baked = baked(X2 - X1, Y2 - Y1, R, top, bottom);
+            if (baked != null) { int bw = X2 - X1, bh = Y2 - Y1; tex(baked.id, X1, Y1, baked.u, baked.v, bw, bh, bw, bh, aw(baked, bw), aw(baked, bh), top == bottom ? top : 0xFFFFFFFF); return; }
+            Spot tex = circle(R);
             int H = Math.max(1, Y2 - Y1), d = R * 2;
             if (top == bottom && H == d) {   // a solid pill or circle (switches, knobs, dots): 2 half-circles + 1 fill, not 4-6 draws
-                tex(tex, X1, Y1, 0f, 0f, R, d, R, d, d, d, top);
-                tex(tex, X2 - R, Y1, (float) R, 0f, R, d, R, d, d, d, top);
+                part(tex, d, X1, Y1, 0f, 0f, R, d, top);
+                part(tex, d, X2 - R, Y1, (float) R, 0f, R, d, top);
                 if (X2 - X1 > d) grad(X1 + R, Y1, X2 - R, Y2, top, top);
                 return;
             }
             if (top == bottom && (top >>> 24) == 255 && X2 - X1 > d && H > d) {   // solid opaque box: overlapping fills are safe, 6 draws not 7
-                tex(tex, X1, Y1, 0f, 0f, R, R, R, R, d, d, top);
-                tex(tex, X2 - R, Y1, (float) R, 0f, R, R, R, R, d, d, top);
-                tex(tex, X1, Y2 - R, 0f, (float) R, R, R, R, R, d, d, top);
-                tex(tex, X2 - R, Y2 - R, (float) R, (float) R, R, R, R, R, d, d, top);
+                part(tex, d, X1, Y1, 0f, 0f, R, R, top);
+                part(tex, d, X2 - R, Y1, (float) R, 0f, R, R, top);
+                part(tex, d, X1, Y2 - R, 0f, (float) R, R, R, top);
+                part(tex, d, X2 - R, Y2 - R, (float) R, (float) R, R, R, top);
                 grad(X1 + R, Y1, X2 - R, Y2, top, top);
                 grad(X1, Y1 + R, X2, Y2 - R, top, top);
                 return;
             }
             int midTop = lerp(top, bottom, R / (float) H), midBottom = lerp(top, bottom, (H - R) / (float) H);
-            tex(tex, X1, Y1, 0f, 0f, R, R, R, R, d, d, top);                 // corners
-            tex(tex, X2 - R, Y1, (float) R, 0f, R, R, R, R, d, d, top);
-            tex(tex, X1, Y2 - R, 0f, (float) R, R, R, R, R, d, d, bottom);
-            tex(tex, X2 - R, Y2 - R, (float) R, (float) R, R, R, R, R, d, d, bottom);
+            part(tex, d, X1, Y1, 0f, 0f, R, R, top);                 // corners
+            part(tex, d, X2 - R, Y1, (float) R, 0f, R, R, top);
+            part(tex, d, X1, Y2 - R, 0f, (float) R, R, R, bottom);
+            part(tex, d, X2 - R, Y2 - R, (float) R, (float) R, R, R, bottom);
             if (X2 - X1 > d) {
                 grad(X1 + R, Y1, X2 - R, Y1 + R, top, midTop);                         // top band
                 grad(X1 + R, Y2 - R, X2 - R, Y2, midBottom, bottom);                    // bottom band
@@ -501,6 +587,7 @@ final class Ui {
             popM();
         }
     }
+    private static void part(Spot s, int d, int x, int y, float u, float v, int w, int h, int color) { tex(s.id, x, y, s.u + u, s.v + v, w, h, w, h, aw(s, d), aw(s, d), color); }
     private static void strips(int X1, int Y1, int X2, int Y2, int R, int top, int bottom) throws Exception {
         int H = Math.max(1, Y2 - Y1);
         for (int y = Y1; y < Y2; y++) {
@@ -578,8 +665,9 @@ final class Ui {
     static void centered(String s, float cx, float y, int argb) throws Exception { text(s, cx - width(s) / 2f, y, argb); }
     /** Text drawn smaller (or larger) than the GUI scale: sc 0.75 = three quarters size. */
     static void text(String s, float x, float y, int argb, float sc) throws Exception {
-        pushScale(sc, sc);
-        try { text(s, x / sc, y / sc, argb); } finally { popM(); }
+        translate();
+        try { hPush.invokeExact(mat); hTranslate.invokeExact(mat, Math.round(x * gs) / gs, Math.round(y * gs) / gs); hScale.invokeExact(mat, sc, sc); } catch (Throwable t) { throw wrap(t); }
+        try { text(s, 0, 0, argb); } finally { popM(); }
     }
     static float width(String s, float sc) throws Exception { return width(s) * sc; }
     static float widthSafe(String s, float sc) { try { return width(s, sc); } catch (Throwable t) { return s.length() * 4 * sc; } }

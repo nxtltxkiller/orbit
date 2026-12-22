@@ -49,7 +49,7 @@ final class Net {
         int n = Math.min(pingCount, pings.length), jitter = 0;
         for (int i = 1; i < n; i++) jitter += Math.abs(pings[(pingCount - i) % pings.length] - pings[(pingCount - i - 1) % pings.length]);
         jitter = n > 1 ? Math.round(jitter / (float) (n - 1)) : 0;
-        out.add(ping + " ms" + (n > 2 ? "  ±" + jitter : ""));
+        out.add(Hud.b("ping", "on", false) ? "±" + jitter + " ms jitter" : ping + " ms" + (n > 2 ? "  ±" + jitter : ""));   // the Ping box says the rest
         long since = lastPacketNs == 0 ? 0 : (System.nanoTime() - lastPacketNs) / 1_000_000;
         if (serverNow.isEmpty()) return;   // singleplayer: no network to watch
         if (tps >= 0) out.add(String.format("TPS ~%.1f", tps));   // estimate from the server's time packets

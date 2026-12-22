@@ -739,13 +739,14 @@ public final class Waypoints {
         try { if (player == null) return; init(player); load(); open(player); } catch (Throwable t) { System.out.println("[Orbit] waypoints screen: " + t); }
     }
     /** The Waypoints card's gear in the Right Shift menu: the settings page. */
-    static void openSettings() {
+    static void openSettings() { openSettings(V_SETTINGS); }
+    static void openSettings(int v) {
         try {
             Hud.save();
             Object p = Refl.field(Hud.client(), "field_1724").get(Hud.client());
             if (p == null) return;
             init(p); load();
-            view = V_SETTINGS;
+            view = v;
             open(p);
         } catch (Throwable t) { System.out.println("[Orbit] waypoint settings: " + t); }
     }
@@ -1105,7 +1106,7 @@ public final class Waypoints {
     static void hud(Object ctx, int W, int H, Object player) {
         aimed = null;   // set again only by drawMarkers this frame: Delete never removes a marker you can't see
         try {
-            if (player == null) return;
+            if (player == null || HudEditor.arranging()) return;
             init(player); load();
             Ui.frame(ctx);
             String here = place(player);
@@ -1237,14 +1238,17 @@ public final class Waypoints {
         Mk aim = null; float best = 16 * ls;
         for (List<Mk> c : cl) { Mk a = c.get(0); if (c.size() == 1 && !a.edge) { float d = (float) Math.hypot(a.sx - W / 2f, a.sy - H / 2f); if (d < best) { best = d; aim = a; } } }
         aimed = aim == null || aim.s.mirrored ? null : aim.s.w; aimedAt = System.currentTimeMillis();
+        boolean fight = !Hud.zooming && System.currentTimeMillis() - Fight.lastHitAt < 6000;
         for (int i = cl.size() - 1; i >= 0; i--) {   // far first: near ones draw on top
             List<Mk> c = cl.get(i);
             Mk a = c.get(0);
+            if (!a.edge && !Hud.zooming && Math.hypot(a.sx - W / 2f, a.sy - H / 2f) < 9) a.a *= 0.35f;   // the crosshair stays readable through it
+            if (fight && !a.edge && Math.hypot(a.sx - W / 2f, a.sy - H / 2f) < 34) { a.a *= 0.3f; point(a, ls * a.k * 0.8f); continue; }   // in a fight nothing sits on the crosshair
             float s = ls * a.k, top = a.sy - 5.2f * s - 3 * s - oLabelLift * s;
             boolean dist = oDist && (oDistAlways || a == aim);
             if (c.size() == 1) {
                 point(a, s);
-                boolean named = a == aim || a.edge || Hud.zooming || !nameNear || a.dist < 48;
+                boolean named = a == aim || Hud.zooming || !nameNear || !a.edge && a.dist < 48;   // off screen: only how far
                 String d = dist || oDist && a.edge ? distText(a.dist) : "";   // off screen the distance is the point
                 label(a, named ? a.s.w.name : "", d, a.sx, top, s, W, true);
                 if (a == aim && aimed != null) hint(a, a.sx, a.sy + 5.2f * s + 3 * s, s, W);
@@ -1307,7 +1311,7 @@ public final class Waypoints {
         float nw = name.isEmpty() ? 0 : Ui.width(name, sc), dw = d.isEmpty() ? 0 : Ui.width(d, sc * 0.9f);
         float lw = nw + gap + dw + 8 * s, lh = Math.max(7.5f, 9 * s), y1 = ly - lh;
         float lx = Math.max(2, Math.min(W - lw - 2, cx - lw / 2));
-        if (oLabelBg > 0.01f) Ui.rrect(lx, y1, lx + lw, ly, lh / 2, (deep(Math.round(al * oLabelBg)) << 24) | 0x0E0F12);
+        if (oLabelBg > 0.01f) Ui.rrect(lx, y1, lx + lw, ly, 2.5f * s, (deep(Math.round(al * oLabelBg)) << 24) | 0x0E0F12);
         float ty = y1 + (lh - 7 * sc) / 2 + 0.3f;
         int nameRgb = oColorNames ? bright(m.s.w.color) : 0xF4F5F8;
         if (!name.isEmpty()) shadowed(name, lx + 4 * s, ty, al, nameRgb, sc);
@@ -1511,12 +1515,10 @@ public final class Waypoints {
         return ("local".equals(server) ? "Singleplayer" : server.startsWith("local:") ? "Singleplayer: " + server.substring(6) : server) + ", " + d;
     }
 
-    private static void layout() {
-        int W = Hud.width(), H = Hud.height();
-        float pw = Math.min(W - 16, 640), ph = Math.min(H - 16, 360);
-        X1 = Math.round((W - pw) / 2); Y1 = Math.round((H - ph) / 2); X2 = X1 + pw; Y2 = Y1 + ph;
-        SB = pw < 460 ? 104 : 124;
+    private static void layout() {   // the shared window; inside it the views and groups on the left, as before
+        Win.layout(); X1 = Win.X1; X2 = Win.X2; Y1 = Win.Y1 + Win.HEAD + 1; Y2 = Win.Y2; SB = 108;
     }
+    private static void winHit(float x1, float y1, float x2, float y2, String act) { hit(x1, y1, x2, y2, act, null); }
 
     public static void background(Object ctx, int mx, int my, float d) { }
     public static void render(Object ctx, int mx, int my, float delta) {
@@ -1535,18 +1537,16 @@ public final class Waypoints {
                 open = Math.min(open, 1 - c * c);
                 if (c >= 1) { setScreen.invoke(Hud.client(), (Object) null); return; }
             }
-            Hud.fillOn(ctx, 0, 0, Hud.width(), Hud.height(), Math.round(0x8C * open) << 24 | 0x050608);
+            Hud.fillOn(ctx, 0, 0, Hud.width(), Hud.height(), Math.round(0x70 * open) << 24);
             edAnim = approach(edAnim, edOpen ? 1 : 0, dt, 0.055f);
             hits.clear();
             float prev = Ui.alpha;
             Ui.alpha = open;
-            Ui.push((X1 + X2) / 2, (Y1 + Y2) / 2, 0.95f + 0.05f * open);
+            Ui.push((X1 + X2) / 2, (Y1 + Y2) / 2, 0.97f + 0.03f * open);
             try {
-                for (int i = 3; i >= 1; i--) Ui.rrect(X1 - i * 2, Y1 - i * 2 + 3, X2 + i * 2, Y2 + i * 2 + 3, 10 + i * 2, (0x16 / i) << 24);
-                Ui.rrect(X1, Y1, X2, Y2, 10, 0xE6101114);
-                Ui.rrect(X1, Y1, X1 + SB, Y2, 10, 0x40000000);
-                Ui.rrect(X1 + SB, Y1 + 8, X1 + SB + 0.5f, Y2 - 8, 0, 0x14FFFFFF);
-                Ui.rrect(X1 + 10, Y1, X2 - 10, Y1 + 0.5f, 0, 0x22FFFFFF);
+                Win.frame(open);
+                Win.head(-1 - 0, view == V_SETTINGS || edOpen || renamingGroup != null ? null : search.toString(), hoverAct, dt, Waypoints::winHit);
+                Ui.rrect(X1 + SB, Win.Y1 + Win.HEAD + 0.5f, X1 + SB + 0.5f, Y2 - Win.FOOT, 0, Win.LINE);
                 sidebar(dt);
                 float fade = ease((now - viewAt) / 170f), p2 = Ui.alpha;
                 Ui.alpha = p2 * fade;
@@ -1563,36 +1563,28 @@ public final class Waypoints {
     // ------------------------------------------------------------------ sidebar: views and groups
     private static void sidebar(float dt) throws Exception {
         float x1 = X1, x2 = X1 + SB;
-        Ui.text("Orbit", x1 + 12, Y1 + 11, 0xFFF4F5F8, 0.85f);
-        Ui.text("Waypoints", x1 + 12 + Ui.width("Orbit ", 0.85f), Y1 + 11, 0x80FFFFFF, 0.85f);
-        float y = Y1 + 34, rh = 17;
+        float y = Y1 + 5.5f, rh = 17;
         String here = place(owner);
         int nHere = 0;
         for (Wp w : all) if (w.place.equals(here)) nHere++;
         nav(x1, x2, y, "This world", 0, view == V_HERE, nHere, V_HERE, dt); y += rh;
         nav(x1, x2, y, "All worlds", 1, view == V_ALL, all.size(), V_ALL, dt); y += rh + 6;
         Ui.rrect(x1 + 12, y - 3, x2 - 12, y - 2.5f, 0, 0x12FFFFFF);
-        Ui.text("GROUPS", x1 + 12, y + 2, 0x59FFFFFF, 0.52f);
+        Ui.text("Groups", x1 + 12, y + 2, Win.QUIET, 0.56f);
         boolean po = over("gnew", null);
         Ui.line(x2 - 16, y + 4.5f, x2 - 10, y + 4.5f, 1, po ? 0xFFFFFFFF : 0x80FFFFFF);
         Ui.line(x2 - 13, y + 1.5f, x2 - 13, y + 7.5f, 1, po ? 0xFFFFFFFF : 0x80FFFFFF);
         hit(x2 - 19, y - 1, x2 - 7, y + 10, "gnew", null);
-        sbTop = y + 11; sbBot = Y2 - 30;
-        sbMax = Math.max(0, (groups.size() + 1) * rh - (sbBot - sbTop));
+        sbTop = y + 11; sbBot = Y2 - Win.FOOT - 22;
+        sbMax = Math.max(0, groups.size() * rh - (sbBot - sbTop));
         sbScrollTo = Math.max(0, Math.min(sbMax, sbScrollTo));
         sbScroll = approach(sbScroll, sbScrollTo, dt, 0.06f);
         Ui.clip(x1, sbTop, x2, sbBot);
         try {
-            for (int i = 0; i <= groups.size(); i++) {
+            for (int i = 0; i < groups.size(); i++) {
                 float ry = sbTop + i * rh - sbScroll;
                 if (ry + rh < sbTop || ry > sbBot) continue;
                 boolean vis = ry >= sbTop - 1 && ry + rh - 2 <= sbBot + 1;
-                if (i == groups.size()) {   // "+ New group"
-                    boolean o = over("gnew", "row");
-                    Ui.text("+ New group", x1 + 26, ry + 4.6f, o ? 0xE6FFFFFF : 0x66FFFFFF, 0.66f);
-                    if (vis) hit(x1 + 6, ry, x2 - 6, ry + rh - 2, "gnew", "row");
-                    continue;
-                }
                 Group g = groups.get(i);
                 boolean on = view == V_GROUP && viewGroup.equals(g.name), o = over("group", g);
                 float a = anim("sb:" + g.name, on, dt, 0.05f), ho = anim("sbh:" + g.name, o, dt, 0.05f);
@@ -1603,14 +1595,14 @@ public final class Waypoints {
                 for (Wp w : all) if (w.group.equals(g.name)) n++;
                 String cnt = String.valueOf(n);
                 float cw = Ui.width(cnt, 0.56f);
-                Ui.text(fit(g.name, x2 - x1 - 54 - cw, 0.68f), x1 + 26, ry + 4.6f, g.hidden ? 0x59FFFFFF : on ? 0xFFFFFFFF : o ? 0xE6FFFFFF : 0x99FFFFFF, 0.68f);
-                Ui.text(cnt, x2 - 12 - cw, ry + 5.4f, 0x59FFFFFF, 0.56f);
+                Ui.text(fit(g.name, x2 - x1 - 54 - cw, 0.68f), x1 + 26, Win.mid(ry + 7.5f, 0.68f), g.hidden ? 0x59FFFFFF : on ? 0xFFFFFFFF : o ? 0xE6FFFFFF : 0x99FFFFFF, 0.68f);
+                Ui.text(cnt, x2 - 12 - cw, Win.mid(ry + 7.5f, 0.56f), Win.QUIET, 0.56f);
                 boolean eo = over("geye", g);
                 if (o || eo || g.hidden) eye(x2 - 26 - cw, ry + 3.5f, 8, !g.hidden, eo ? 0xFFFFFFFF : 0x80FFFFFF);
                 if (vis) { hit(x1 + 6, ry, x2 - 6, ry + rh - 2, "group", g); hit(x2 - 28 - cw, ry, x2 - 16 - cw, ry + rh - 2, "geye", g); }
             }
         } finally { Ui.unclip(); }
-        nav(x1, x2, Y2 - 24, "Settings", 3, view == V_SETTINGS, -1, V_SETTINGS, dt);
+        nav(x1, x2, Y2 - Win.FOOT - 20, "Settings", 3, view == V_SETTINGS, -1, V_SETTINGS, dt);
     }
     private static void nav(float x1, float x2, float y, String label, int glyph, boolean on, int count, int v, float dt) throws Exception {
         float rh = 17;
@@ -1623,8 +1615,8 @@ public final class Waypoints {
         if (glyph == 0) { Ui.rrect(gx + 1, gy, gx + 7, gy + 6, 3, col); Ui.line(gx + 4, gy + 5, gx + 4, gy + 8.5f, 1, col); }
         else if (glyph == 1) { float q = 3.4f; for (int i = 0; i < 4; i++) { float ox = gx + (i % 2) * (8 - q), oy = gy + (i / 2) * (8 - q); Ui.rrect(ox, oy, ox + q, oy + q, 1, col); } }
         else sliders(gx, gy, col);
-        Ui.text(label, x1 + 26, y + 4.6f, on ? 0xFFFFFFFF : o ? 0xE6FFFFFF : 0x99FFFFFF, 0.7f);
-        if (count >= 0) { String n = String.valueOf(count); Ui.text(n, x2 - 12 - Ui.width(n, 0.56f), y + 5.4f, 0x59FFFFFF, 0.56f); }
+        Ui.text(label, x1 + 26, Win.mid(y + 7.5f, 0.68f), on ? 0xFFFFFFFF : o ? 0xE6FFFFFF : 0x99FFFFFF, 0.68f);
+        if (count >= 0) { String n = String.valueOf(count); Ui.text(n, x2 - 12 - Ui.width(n, 0.56f), Win.mid(y + 7.5f, 0.56f), Win.QUIET, 0.56f); }
         hit(x1 + 6, y, x2 - 6, y + rh - 2, "view", v);
     }
 
@@ -1632,32 +1624,10 @@ public final class Waypoints {
     private static float btn(float x, float y, String label, String act, Object ref, boolean primary) throws Exception {
         float w = Ui.width(label, 0.62f) + 14, h = 14;
         boolean o = over(act, ref);
-        if (primary) Ui.rrect(x, y, x + w, y + h, 4, o ? 0xFFFFFFFF : ACC);
-        else Ui.rrect(x, y, x + w, y + h, 4, o ? 0x24FFFFFF : 0x10FFFFFF);
-        Ui.text(label, x + 7, y + 4.2f, primary ? INK : o ? 0xFFFFFFFF : 0xCCFFFFFF, 0.62f);
+        Ui.rrect(x, y, x + w, y + h, 3, o ? 0xFF3A3D46 : primary ? 0xFF30333B : 0xFF212328);
+        Ui.text(label, x + 7, Win.mid(y + h / 2, 0.62f), primary || o ? 0xFFFFFFFF : Win.SOFT, 0.62f);
         hit(x, y, x + w, y + h, act, ref);
         return w;
-    }
-    private static void closeX(float kx, float ky) throws Exception {
-        boolean o = over("close", null);
-        if (o) Ui.rrect(kx, ky, kx + 15, ky + 15, 7.5f, 0x14FFFFFF);
-        Ui.line(kx + 5, ky + 5, kx + 10, ky + 10, 1.1f, o ? 0xFFFFFFFF : 0x99FFFFFF);
-        Ui.line(kx + 10, ky + 5, kx + 5, ky + 10, 1.1f, o ? 0xFFFFFFFF : 0x99FFFFFF);
-        hit(kx, ky, kx + 15, ky + 15, "close", null);
-    }
-    private static void searchBox(float sx, float sy, float sw) throws Exception {
-        float sh = 15;
-        boolean active = search.length() > 0 || searchFocus;
-        Ui.rrect(sx, sy, sx + sw, sy + sh, sh / 2, active ? 0xFF1C1E24 : 0xFF16181C);
-        Ui.rrect(sx, sy, sx + sw, sy + sh, sh / 2, active ? 0x14FFFFFF : 0x08FFFFFF);
-        float cx = sx + 9, cy = sy + sh / 2 - 0.6f;
-        Ui.rrect(cx - 3, cy - 3, cx + 3, cy + 3, 3, 0x99FFFFFF);
-        Ui.rrect(cx - 2, cy - 2, cx + 2, cy + 2, 2, active ? 0xFF1C1E24 : 0xFF16181C);
-        Ui.line(cx + 2, cy + 2, cx + 4.3f, cy + 4.3f, 1.1f, 0x99FFFFFF);
-        boolean caret = typingTarget() == search && (System.currentTimeMillis() / 530) % 2 == 0;
-        if (search.length() > 0) Ui.text(fit(search.toString(), sw - 24, 0.68f) + (caret ? "|" : ""), sx + 17, sy + 4.4f, 0xFFFFFFFF, 0.68f);
-        else Ui.text("Search waypoints", sx + 17, sy + 4.4f, 0x66FFFFFF, 0.68f);
-        hit(sx, sy, sx + sw, sy + sh, "search", null);
     }
     private static boolean matches(Wp w) {
         String q = search.toString().trim().toLowerCase(Locale.ROOT);
@@ -1680,32 +1650,30 @@ public final class Waypoints {
     }
 
     private static void listPage(float dt, float slide) throws Exception {
-        float x1 = X1 + SB + 12, x2 = X2 - 12;
+        float x1 = X1 + SB + 12, x2 = X2 - Win.PAD;
         String here = place(owner);
         Group vg = view == V_GROUP ? findGroup(viewGroup) : null;
         if (view == V_GROUP && vg == null) { view = V_HERE; vg = null; }
         // title
         String title = view == V_HERE ? "This world" : view == V_ALL ? "All worlds" : viewGroup;
-        float sw = Math.min(150, (x2 - x1) * 0.4f), sx = x2 - 20 - sw;
+        float sx = x2;
         if (renamingGroup != null && view == V_GROUP) {
             field(x1, Y1 + 7, sx - x1 - 10, grpInput.toString(), "Group name", true, "grpfield", null);
         } else {
-            Ui.text(fit(title, sx - x1 - 10, 0.85f), x1, Y1 + 10, 0xFFFFFFFF, 0.85f);
+            float x0 = back(x1); title = fit(title, sx - x0 - 10, 0.7f); Ui.text(title, x0, Win.mid(Y1 + 13, 0.7f), 0xFFFFFFFF, 0.7f);
             String sub = view == V_HERE ? placeName(here) : view == V_ALL ? "Every server and dimension" : "Group";
-            float tw = Ui.width(fit(title, sx - x1 - 10, 0.85f), 0.85f) + 6;
-            if (tw + 30 < sx - x1) Ui.text(fit(sub, sx - x1 - tw - 10, 0.56f), x1 + tw, Y1 + 11.6f, 0x59FFFFFF, 0.56f);
+            float tw = Ui.width(title, 0.7f) + 7;
+            if (tw + 30 < sx - x0) Ui.text(fit(sub, sx - x0 - tw - 10, 0.56f), x0 + tw, Win.mid(Y1 + 13.4f, 0.56f), Win.QUIET, 0.56f);
         }
-        searchBox(sx, Y1 + 7, sw);
-        closeX(x2 - 15, Y1 + 7);
         // toolbar
         float ty = Y1 + 28, bx = x1;
-        bx += btn(bx, ty, "+ New waypoint", "new", null, true) + 5;
+        bx += btn(bx, ty, x2 - x1 < 260 && vg != null ? "+ New" : "+ New waypoint", "new", null, true) + 5;
         int nm = marksHere(here);
         if (nm > 0) bx += btn(bx, ty, "Save " + nm + " marked block" + (nm == 1 ? "" : "s"), "savemarks", null, false) + 5;
         if (vg != null) {
             bx += btn(bx, ty, vg.hidden ? "Show group" : "Hide group", "geye", vg, false) + 5;
             if (renamingGroup == null) bx += btn(bx, ty, "Rename", "grename", null, false) + 5;
-            if (!GENERAL.equals(vg.name)) bx += btn(bx, ty, System.currentTimeMillis() - grpDelArmed < 3000 ? "Click again to delete" : "Delete group", "gdelete", null, false) + 5;
+            if (!GENERAL.equals(vg.name)) bx += btn(bx, ty, System.currentTimeMillis() - grpDelArmed < 3000 ? x2 - bx < 80 ? "Sure?" : "Click again to delete" : x2 - bx < 70 ? "Delete" : "Delete group", "gdelete", null, false) + 5;
         }
         int unlocked = unlockedHere(here);
         if (unlocked > 0 && view != V_GROUP) {
@@ -1714,7 +1682,7 @@ public final class Waypoints {
             if (x2 - pw > bx) btn(x2 - pw, ty, pl, "purge", null, false);
         }
         // the list: group headers (collapsible) and cards
-        float top = ty + 20, bot = Y2 - 18;
+        float top = ty + 20, bot = Y2 - Win.FOOT - 3;
         List<Shown> src = rowsFor(here);
         List<Object> rows = new ArrayList<>();
         if (view == V_GROUP) rows.addAll(src);
@@ -1734,7 +1702,7 @@ public final class Waypoints {
             String m = search.length() > 0 ? "Nothing matches “" + search + "”" : view == V_GROUP ? "This group is empty" : view == V_HERE ? "No waypoints in this world yet" : "No waypoints yet";
             String h = search.length() > 0 ? "Esc clears the search" : keyLabel(bind("createKey", 74)) + " drops one where you stand  ·  " + keyLabel(markKey()) + " marks blocks";
             Ui.text(m, (x1 + x2) / 2 - Ui.width(m, 0.75f) / 2, (top + bot) / 2 - 10, 0x99FFFFFF, 0.75f);
-            Ui.text(h, (x1 + x2) / 2 - Ui.width(h, 0.58f) / 2, (top + bot) / 2 + 2, 0x59FFFFFF, 0.58f);
+            Ui.text(h, (x1 + x2) / 2 - Ui.width(h, 0.58f) / 2, (top + bot) / 2 + 2, Win.QUIET, 0.58f);
             return;
         }
         double ppx = px(owner), ppy = py(owner), ppz = pz(owner);
@@ -1750,10 +1718,7 @@ public final class Waypoints {
                 y += o instanceof Group ? headH : cardH + gap;
             }
         } finally { Ui.unclip(); }
-        if (maxScroll > 0) {
-            float th = Math.max(16, (bot - top) * (bot - top) / (bot - top + maxScroll)), tyy = top + (bot - top - th) * (scroll / maxScroll);
-            Ui.rrect(x2 + 4, tyy, x2 + 5.5f, tyy + th, 0.75f, 0x33FFFFFF);
-        }
+        Win.scrollbar(top, bot, scroll, maxScroll);
     }
     private static void header(Group g, float x1, float y, float x2, float top, float bot, float dt) throws Exception {
         boolean o = over("gcollapse", g);
@@ -1766,7 +1731,7 @@ public final class Waypoints {
         Ui.line(cx + ay * 2.5f - ax * 1.5f, cy - ax * 2.5f - ay * 1.5f, cx + ax * 1.8f, cy + ay * 1.8f, 1, col);
         int n = 0;
         for (Wp w : all) if (w.group.equals(g.name)) n++;
-        String t = g.name.toUpperCase(Locale.ROOT);
+        String t = g.name;
         Ui.text(t, x1 + 12, y + 5.5f, g.hidden ? 0x59FFFFFF : o ? 0xE6FFFFFF : 0x99FFFFFF, 0.6f);
         float tw = Ui.width(t, 0.6f);
         Ui.text(String.valueOf(n), x1 + 17 + tw, y + 6, 0x4DFFFFFF, 0.54f);
@@ -1842,10 +1807,7 @@ public final class Waypoints {
         hit(x, y, x + w, y + h, act, ref);
     }
     private static void sw(float x, float y, boolean on, Object key, float dt) throws Exception {
-        float t = anim(key, on, dt, 0.045f), w = 15, h = 8;
-        Ui.rrect(x, y, x + w, y + h, h / 2, mix(0xFF2A2D35, ACC, t));
-        float kx = x + 1 + (w - h) * t;
-        Ui.rrect(kx, y + 1, kx + h - 2, y + h - 1, (h - 2) / 2f, mix(0xFF6B707C, INK, t));
+        Win.toggle(x, y, anim(key, on, dt, 0.045f));
     }
 
     // ------------------------------------------------------------------ editor
@@ -1943,7 +1905,7 @@ public final class Waypoints {
     }
 
     private static void editor(float dt) throws Exception {
-        float cx1 = X1 + SB + 1, top = Y1 + 1, bot = Y2 - 1;
+        float cx1 = X1 + SB + 1, top = Y1 + 3, bot = Y2 - Win.FOOT;
         float ew = Math.min(252, (X2 - cx1) * 0.66f), e = ease(edAnim), ex = X2 - ew * e;
         Ui.rrect(cx1, top, X2 - 1, bot, 0, Math.round(0x70 * edAnim) << 24);   // dim the list
         hit(cx1, top, X2, bot, "ed:close", null);
@@ -1981,7 +1943,7 @@ public final class Waypoints {
                 int nm = marksHere(here), nb = edWp.isBlock() ? edWp.blocks.length / 3 : 0;
                 Ui.text(nb > 0 ? nb + " block" + (nb == 1 ? "" : "s") : "No blocks", x, y + 1, 0x80FFFFFF, 0.56f);
                 if (nm > 0) btn(x + w - Ui.width("Add " + nm + " marked", 0.62f) - 14, y - 2, "Add " + nm + " marked", "ed:addmarks", null, true);
-                else { String tip = keyLabel(markKey()) + " on blocks to add more"; Ui.text(tip, x + w - Ui.width(tip, 0.5f), y + 1.5f, 0x59FFFFFF, 0.5f); }
+                else { String tip = keyLabel(markKey()) + " on blocks to add more"; Ui.text(tip, x + w - Ui.width(tip, 0.5f), y + 1.5f, Win.QUIET, 0.5f); }
                 y += 18;
             }
             label("COLOUR", x, y); y += 8;
@@ -2007,7 +1969,7 @@ public final class Waypoints {
                 hit(ix, y, ix + is, y + is, "ed:icon", i);
             }
             y += is + 3;
-            Ui.text(ICONS[edIcon], x, y, 0x59FFFFFF, 0.52f);
+            Ui.text(ICONS[edIcon], x, y, Win.QUIET, 0.52f);
             y += 10;
             label("GROUP", x, y); y += 8;
             float gx = x;
@@ -2023,13 +1985,13 @@ public final class Waypoints {
             y += 20;
             // switches
             Ui.text("Locked", x, y + 1, 0xE6FFFFFF, 0.64f);
-            Ui.text("Survives Delete unlocked", x, y + 9.5f, 0x59FFFFFF, 0.5f);
-            sw(x + w - 15, y + 2, edLock, "ed:lock", dt);
+            Ui.text("Survives Delete unlocked", x, y + 9.5f, Win.QUIET, 0.5f);
+            sw(x + w - 18, y + 1.5f, edLock, "ed:lock", dt);
             hit(x, y - 2, x + w, y + 16, "ed:lock", null);
             y += 20;
             Ui.text("Visible", x, y + 1, 0xE6FFFFFF, 0.64f);
-            Ui.text("Show its marker in the world", x, y + 9.5f, 0x59FFFFFF, 0.5f);
-            sw(x + w - 15, y + 2, edVisible, "ed:vis", dt);
+            Ui.text("Show its marker in the world", x, y + 9.5f, Win.QUIET, 0.5f);
+            sw(x + w - 18, y + 1.5f, edVisible, "ed:vis", dt);
             hit(x, y - 2, x + w, y + 16, "ed:vis", null);
             // buttons at the bottom
             float byy = Math.max(y + 22, bot - 24);
@@ -2046,7 +2008,7 @@ public final class Waypoints {
             }
         } finally { Ui.unclip(); Ui.alpha = prev; }
     }
-    private static void label(String t, float x, float y) throws Exception { Ui.text(t, x, y, 0x59FFFFFF, 0.52f); }
+    private static void label(String t, float x, float y) throws Exception { Ui.text(t, x, y, Win.QUIET, 0.52f); }
 
     // ------------------------------------------------------------------ settings page
     // { kind, label, description, key, default, (steps), (unit) }: b = switch, s = stepper, k = key, h = heading
@@ -2104,7 +2066,7 @@ public final class Waypoints {
         List<Object[]> r = new ArrayList<>();
         for (Object[] o : OPTS) {
             r.add(o);
-            if ("xaero".equals(o[3])) for (Path p : backups()) {
+            if (o.length > 3 && "xaero".equals(o[3])) for (Path p : backups()) {
                 String[] l = backupLabel(p);
                 long n = 0;
                 try (var s = Files.lines(p.resolve(FILE.getFileName()), StandardCharsets.UTF_8)) { n = s.filter(x -> !x.isBlank()).count(); } catch (Exception ignored) {}
@@ -2113,12 +2075,17 @@ public final class Waypoints {
         }
         return backupRows = r;
     }
+    /** "< Modules" before a page's name; returns where the name starts. */
+    private static float back(float x) throws Exception {
+        float h = Win.hov("wpback", over("go:0", "back"), 0.016f); int c = Win.mix(Win.DIM, 0xFFFFFFFF, h);
+        Win.chevron(x + 3, Y1 + 13, -1, c); Ui.text("Modules", x + 9, Win.mid(Y1 + 13, 0.6f), c, 0.6f);
+        float w = 17 + Ui.width("Modules", 0.6f); hit(x - 4, Y1 + 4, x + w - 5, Y1 + 22, "go:0", "back");
+        return x + w;
+    }
     private static void settingsPage(float dt, float slide) throws Exception {
-        float x1 = X1 + SB + 12, x2 = X2 - 12;
-        Ui.text("Settings", x1, Y1 + 10, 0xFFFFFFFF, 0.85f);
-        Ui.text("Waypoints", x1 + Ui.width("Settings", 0.85f) + 6, Y1 + 11.6f, 0x59FFFFFF, 0.56f);
-        closeX(x2 - 15, Y1 + 7);
-        float top = Y1 + 30, bot = Y2 - 18, rowH = 26, headH = 20, total = 0;
+        float x1 = X1 + SB + 12, x2 = X2 - Win.PAD;
+        float x0 = back(x1); Ui.text("Waypoints", x0, Win.mid(Y1 + 13, 0.7f), 0xFFFFFFFF, 0.7f);
+        float top = Y1 + 30, bot = Y2 - Win.FOOT - 3, rowH = 26, headH = 20, total = 0;
         List<Object[]> rows = rows();
         for (Object[] o : rows) total += "h".equals(o[0]) ? headH : rowH;
         maxScroll = Math.max(0, total - (bot - top));
@@ -2133,21 +2100,21 @@ public final class Waypoints {
                 if (y + h < top || y > bot) { y += h; continue; }
                 float x = x1 + slide, xr = x2 + slide;
                 if ("h".equals(kind)) {
-                    Ui.text(((String) o[1]).toUpperCase(Locale.ROOT), x, y + 9, 0x59FFFFFF, 0.54f);
+                    Ui.text((String) o[1], x, y + 8, Win.QUIET, 0.58f);
                     y += h; continue;
                 }
                 String key = o[3] instanceof String k ? k : "";
                 boolean ov = hoverRef == o;
                 float a = anim(o, ov, dt, 0.05f);
-                Ui.rrect(x, y, xr, y + rowH - 3, 5, mix(0x08FFFFFF, 0x12FFFFFF, a));
+                Ui.rrect(x, y, xr, y + rowH - 3, 4.5f, mix(Win.PLATE, Win.PLATE_HOT, a));
                 Ui.text((String) o[1], x + 8, y + 5, 0xFFF4F5F8, 0.68f);
-                Ui.text(fit((String) o[2], xr - x - 120, 0.54f), x + 8, y + 14.5f, 0x66FFFFFF, 0.54f);
+                Ui.text(fit((String) o[2], xr - x - 96, 0.54f), x + 8, y + 14.5f, Win.QUIET, 0.54f);
                 float hy1 = Math.max(y, top), hy2 = Math.min(y + rowH - 3, bot);
                 boolean hv = hy2 > hy1, full = y >= top && y + rowH - 3 <= bot;
                 float cy = y + (rowH - 3) / 2;
                 switch (kind) {
                     case "b" -> {
-                        sw(xr - 23, cy - 4, opt(key, (Boolean) o[4]), "sw:" + key, dt);
+                        sw(xr - 25, cy - 5, opt(key, (Boolean) o[4]), "sw:" + key, dt);
                         if (hv) hit(x, hy1, xr, hy2, "opt", o);
                     }
                     case "a", "r" -> {
@@ -2162,15 +2129,11 @@ public final class Waypoints {
                     case "s", "c" -> {
                         float v = Hud.f("waypoints", key, (Float) o[4]);
                         String vs = "c".equals(kind) ? ((String[]) o[5])[Math.max(0, Math.min(((String[]) o[5]).length - 1, Math.round(v)))]
-                                : ("x".equals(o[6]) ? String.format(Locale.ROOT, "%.2f", v).replaceAll("0$", "") : String.valueOf(Math.round(v))) + o[6];
-                        float vw = Ui.width(vs, 0.6f), r = xr - 8, vx = r - vw - 9;
-                        boolean l = over("dec", o), rr = over("inc", o);
-                        Ui.rrect(vx - 11, cy - 6, r, cy + 6, 4, 0xFF15171B);
-                        Ui.text("‹", vx - 8, cy - 3.5f, l ? 0xFFFFFFFF : 0x80FFFFFF, 0.66f);
-                        Ui.text(vs, vx, cy - 2.6f, 0xE6FFFFFF, 0.6f);
-                        Ui.text("›", r - 6, cy - 3.5f, rr ? 0xFFFFFFFF : 0x80FFFFFF, 0.66f);
+                                : "x".equals(o[6]) ? Math.round(v * 100) + "%" : Math.round(v) + (String) o[6];
+                        float r = xr - 7, bx = r - 82;
+                        Win.stepper(r, cy, 82, vs, Win.hov("wpl" + key, over("dec", o), dt), Win.hov("wpr" + key, over("inc", o), dt));
                         if (hv) hit(x, hy1, xr, hy2, "row", o);
-                        if (full) { hit(vx - 12, cy - 7, vx + vw / 2, cy + 7, "dec", o); hit(vx + vw / 2, cy - 7, r + 1, cy + 7, "inc", o); }
+                        if (full) { hit(bx, cy - 7, bx + 41, cy + 7, "dec", o); hit(bx + 41, cy - 7, r + 1, cy + 7, "inc", o); }
                     }
                     case "k" -> {
                         String k = key.equals(bindingKey) ? "Press a key" : keyLabel(bind(key, (Integer) o[4]));
@@ -2186,20 +2149,17 @@ public final class Waypoints {
                 y += h;
             }
         } finally { Ui.unclip(); }
-        if (maxScroll > 0) {
-            float th = Math.max(16, (bot - top) * (bot - top) / (bot - top + maxScroll)), tyy = top + (bot - top - th) * (scroll / maxScroll);
-            Ui.rrect(x2 + 4, tyy, x2 + 5.5f, tyy + th, 0.75f, 0x33FFFFFF);
-        }
+        Win.scrollbar(top, bot, scroll, maxScroll);
     }
 
     private static void footer() throws Exception {
-        float x1 = X1 + SB + 12, x2 = X2 - 12;
+        float x1 = X1 + SB + 12, x2 = X2 - Win.PAD;
         String help = bindingKey != null ? "Press a key to bind  ·  Backspace clears  ·  Esc cancels"
                 : flashing() ? flash
                 : view == V_SETTINGS ? "Settings save as you change them"
                 : edOpen ? "Tab next field  ·  Enter saves  ·  Esc closes the editor"
                 : "Click a waypoint to edit  ·  type to search  ·  Esc closes";
-        Ui.text(fit(help, x2 - x1, 0.56f), x1, Y2 - 12, flashing() || bindingKey != null ? 0xE6FFFFFF : 0x59FFFFFF, 0.56f);
+        Ui.text(fit(help, x2 - x1, 0.56f), x1, Win.mid(Y2 - Win.FOOT / 2, 0.56f), flashing() || bindingKey != null ? 0xE6FFFFFF : Win.QUIET, 0.56f);
     }
 
     // ------------------------------------------------------------------ input
@@ -2217,7 +2177,7 @@ public final class Waypoints {
             if (closingAt != 0) return true;
             bindingKey = null;
             Object[] h = hitAt(x, y);
-            if (h == null) { if (x < X1 || x >= X2 || y < Y1 || y >= Y2) requestClose(); return true; }
+            if (h == null) { if (x < X1 || x >= X2 || y < Win.Y1 || y >= Y2) requestClose(); return true; }
             String act = (String) h[4];
             Object ref = h[5];
             long now = System.currentTimeMillis();
@@ -2225,6 +2185,8 @@ public final class Waypoints {
             if (renamingGroup != null && !act.equals("grpfield")) commitRename();
             switch (act) {
                 case "close" -> requestClose();
+                case "clear" -> search.setLength(0);
+                case String s when s.startsWith("go:") -> Win.go(Integer.parseInt(s.substring(3)));
                 case "view" -> setView((Integer) ref);
                 case "group" -> { viewGroup = ((Group) ref).name; if (view != V_GROUP) setView(V_GROUP); else { viewAt = now; scroll = scrollTo = 0; edOpen = false; } }
                 case "geye" -> { Group g = (Group) ref; g.hidden = !g.hidden; save(); }
