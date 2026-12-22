@@ -31,8 +31,10 @@ final class FsrKeys {
     // Not installed yet: the button queues it. The launcher reads this file at the next Play and installs FSR Reloaded
     // (same as its Tune > FPS Boost switch), since a mod can only load when the game starts.
     static final java.nio.file.Path REQUEST = java.nio.file.Path.of(System.getProperty("user.home"), ".orbit", "fsr-request");
-    static boolean queued() { return java.nio.file.Files.exists(REQUEST); }
+    private static boolean asked; private static long askedAt;
+    static boolean queued() { long now = System.currentTimeMillis(); if (now - askedAt > 700) { askedAt = now; asked = java.nio.file.Files.exists(REQUEST); } return asked; }   // the menu asks every frame
     static void queue(boolean on) {
+        askedAt = 0;
         try { if (on) java.nio.file.Files.writeString(REQUEST, "on"); else java.nio.file.Files.deleteIfExists(REQUEST); }
         catch (Exception e) { System.out.println("[Orbit] FSR request not saved: " + e); }
     }

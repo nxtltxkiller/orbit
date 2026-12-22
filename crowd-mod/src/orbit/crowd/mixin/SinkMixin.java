@@ -22,7 +22,7 @@ abstract class SinkMixin implements orbit.crowd.Sink {
     @org.spongepowered.asm.mixin.Unique private int orbit$plain;
     @Override public void orbit$plain(int n) { orbit$plain += n; }
     @Override public int orbit$plain() { return orbit$plain; }
-    @Override public int orbit$kind() { return field_52073 != VertexFormat.class_5596.field_27382 ? 0 : field_1565 == class_290.field_1580 ? 1 : field_1565 == class_290.field_1585 ? 2 : field_1565 == class_290.field_20888 ? 3 : field_1565 == class_290.field_21468 ? 4 : 0; }
+    @Override public int orbit$kind() { return field_52073 == VertexFormat.class_5596.field_27377 && field_1565 == class_290.field_63455 && field_52074 == 24 ? 5 : field_52073 != VertexFormat.class_5596.field_27382 ? 0 : field_1565 == class_290.field_1580 ? 1 : field_1565 == class_290.field_1585 ? 2 : field_1565 == class_290.field_20888 ? 3 : field_1565 == class_290.field_21468 ? 4 : 0; }
     @Override public long orbit$take(int n) {
         method_60802(); method_60806();
         if (field_1554 + n > 16777215) throw new IllegalStateException("Trying to write too many vertices (>16777215) into BufferBuilder");

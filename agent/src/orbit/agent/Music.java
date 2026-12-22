@@ -29,7 +29,13 @@ final class Music {
     }
 
     // the title menu's music card reads the same state
-    static boolean live() { long now = System.currentTimeMillis(); if (now - readAt > 1000) { readAt = now; read(); } return !title.isEmpty() && now - at < 10_000; }
+    /** The launcher's file, once a second and never on the game's thread: one slow disk read was a 100 ms hitch on the title screen. */
+    private static void poll(long now) {
+        if (now - readAt <= 1000) return;
+        readAt = now;
+        java.util.concurrent.CompletableFuture.runAsync(Music::read);
+    }
+    static boolean live() { long now = System.currentTimeMillis(); poll(now); return !title.isEmpty() && now - at < 10_000; }
     static String title() { return title; }
     static String artist() { return artist; }
     static boolean playing() { return playing; }
@@ -40,7 +46,7 @@ final class Music {
 
     static void lines(List<String> out, boolean editing) {
         long now = System.currentTimeMillis();
-        if (now - readAt > 1000) { readAt = now; read(); }
+        poll(now);
         if (title.isEmpty() || now - at > 10_000) {   // nothing playing, or the launcher's loop stopped
             if (editing) { out.add("♪ Song title"); out.add("Artist  ·  1:23 / 3:45"); }
             return;
@@ -64,7 +70,7 @@ final class Music {
     /** The Lyrics module: { the line being sung (or what's going on), the next line } ; both empty when nothing plays. */
     static String[] nowNext() {
         long now = System.currentTimeMillis();
-        if (now - readAt > 1000) { readAt = now; read(); }
+        poll(now);
         if (title.isEmpty() || now - at > 10_000) return new String[] { "", "" };
         double p = Math.min(len, pos + (playing ? (now - at) / 1000.0 : 0));
         String cur = lyric(p);
@@ -113,7 +119,7 @@ final class Music {
         return cur;
     }
 
-    private static void read() {
+    private static synchronized void read() {
         try {
             long m = Files.getLastModifiedTime(FILE).toMillis();
             if (m == fileStamp) return;

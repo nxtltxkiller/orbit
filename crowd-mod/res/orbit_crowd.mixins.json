@@ -3,6 +3,6 @@
   "package": "orbit.crowd.mixin",
   "priority": 1500,
   "compatibilityLevel": "JAVA_21",
-  "client": ["SinkMixin", "PartMixin", "MeshAccessor", "SortMixin", "QuadMixin", "BothAccessor", "ItemsMixin", "CountsMixin", "GuiCountMixin", "SpriteAccessor", "SetupAccessor", "PictureAccessor", "TypeMixin", "CrowdMixin", "LabelsMixin", "StorageAccessor", "WidthMixin"],
+  "client": ["SinkMixin", "PartMixin", "MeshAccessor", "SortMixin", "QuadMixin", "BothAccessor", "ItemsMixin", "CountsMixin", "GuiCountMixin", "SpriteAccessor", "SetupAccessor", "PictureAccessor", "TypeMixin", "CrowdMixin", "LabelsMixin", "StorageAccessor", "WidthMixin", "LineMixin", "LinesMixin"],
   "injectors": { "defaultRequire": 1 }
 }
