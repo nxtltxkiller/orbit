@@ -401,26 +401,20 @@ public final class Hud {
             Class<?> reg = Class.forName("net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry", false, cl);
             Class<?> el = Class.forName("net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement", false, cl);
             Class<?> idc = Class.forName("net.minecraft.class_2960", false, cl);
-            // Gnetum fills its layer over a few frames, one element at a time, and one element cannot be split. As a single
-            // element Orbit's HUD made one frame in forty 0.4-0.7 ms longer: most of the slowest 1% of a fight. So: PARTS of them.
-            for (int k = 0; k < PARTS; k++) {
-            int part = k;
-            Object id = idc.getMethod("method_60655", String.class, String.class).invoke(null, "orbit", k == 0 ? "hud" : "hud" + (k + 1));
+            Object id = idc.getMethod("method_60655", String.class, String.class).invoke(null, "orbit", "hud");
             Object element = java.lang.reflect.Proxy.newProxyInstance(cl, new Class<?>[] { el }, (proxy, m, a) -> {
                 switch (m.getName()) {
-                    case "render" -> cachedRender(a[0], part);
+                    case "render" -> cachedRender(a[0]);
                     case "hashCode" -> { return System.identityHashCode(proxy); }
                     case "equals" -> { return proxy == a[0]; }
                     case "toString" -> { return "Orbit HUD"; }
                 }
                 return null;
             });
-            reg.getMethod("addLast", idc, el).invoke(null, id, element);
-            }
-            addElements(cl);
             try { hRendering = java.lang.invoke.MethodHandles.lookup().findStaticGetter(Class.forName("me.decce.gnetum.Gnetum", false, cl), "rendering", boolean.class);
                 hUncached = java.lang.invoke.MethodHandles.lookup().findStatic(Class.forName("me.decce.gnetum.Gnetum", false, cl), "isCurrentElementUncached", java.lang.invoke.MethodType.methodType(boolean.class)); }
             catch (Throwable t) { System.out.println("[Orbit] live markers also go into the cached layer: " + t); }
+            reg.getMethod("addLast", idc, el).invoke(null, id, element);
             cached = true;
             System.out.println("[Orbit] HUD modules draw in Gnetum's cached layer");
         } catch (Throwable t) { System.out.println("[Orbit] cached HUD off: " + t); }
@@ -430,55 +424,13 @@ public final class Hud {
     /** Gnetum really keeps Orbit's modules in its layer (not just installed: it can be switched off, or told not to keep them). */
     static boolean layered() { return cached && System.nanoTime() - fxCachedAt < 500_000_000L; }
     private static long fxCachedAt;
-    // ---- the HUD in parts: which module goes into which, by what each costs, so the parts come out equally long
-    private static final int PARTS = 6;
-    private static final java.util.HashMap<String, long[]> took = new java.util.HashMap<>();   // module -> {ns lately, its part}
-    private static int splitVersion = -1; private static long splitAt;
-    /** At the first part only: a module that changed parts in the middle of a round would be drawn twice, or not at all. */
-    private static void split() {
-        long now = System.nanoTime();
-        if (splitVersion == version && now - splitAt < 5_000_000_000L) return;
-        splitVersion = version; splitAt = now;
-        String[] ids = enabled().clone();
-        for (String id : ids) took.computeIfAbsent(id, k -> new long[] { 5_000, 0 });
-        java.util.Arrays.sort(ids, (a, b) -> Long.compare(took.get(b)[0], took.get(a)[0]));
-        long[] sum = new long[PARTS]; sum[0] = 15_000;   // the screen effects are in the first
-        for (String id : ids) { int k = 0; for (int i = 1; i < PARTS; i++) if (sum[i] < sum[k]) k = i; long[] t = took.get(id); t[1] = k; sum[k] += t[0]; }
-    }
-    /**
-     * How many frames Gnetum may spread one round over: five, as long as that still leaves a new HUD every 1/60 s (ten cost
-     * more in overhead than they gave: -3% FPS, five +3%, same-game test 2026-12-22). The player's own number (its config
-     * file) is not touched. From the game tick: in the middle of a round the HUD would flash.
-     */
-    static void steps() {
-        long now = System.nanoTime();
-        if (gnetConfig == null || now - stepsAt < 3_000_000_000L) return;
-        stepsAt = now;
-        try {
-            int fps = (Integer) getFps.invoke(client), want = Math.max(gnetSteps, Math.min(5, fps / 150)), is = (Integer) gnetGet.invoke(gnetConfig);
-            if (Math.abs(want - is) > 1 || want == gnetSteps && is != want) gnetSet.invoke(gnetConfig, want);
-        } catch (Throwable t) { gnetConfig = null; System.out.println("[Orbit] HUD steps stay as they are: " + t); }
-    }
-    private static Object gnetConfig; private static Method gnetGet, gnetSet; private static int gnetSteps; private static long stepsAt;
-    /** Gnetum only knows the elements in its config file: ours that are new to it would all count as one ("unknown"). */
-    @SuppressWarnings("unchecked") private static void addElements(ClassLoader cl) {
-        try {
-            Object c = Class.forName("me.decce.gnetum.Gnetum", false, cl).getField("config").get(null);
-            java.util.Map<String, Object> map = (java.util.Map<String, Object>) c.getClass().getField("map").get(c);
-            java.lang.reflect.Constructor<?> make = Class.forName("me.decce.gnetum.CachedElement", false, cl).getConstructor(String.class);
-            for (int k = 0; k < PARTS; k++) { String id = "orbit:hud" + (k == 0 ? "" : k + 1); if (!map.containsKey(id)) map.put(id, make.newInstance(id)); }
-            gnetGet = c.getClass().getMethod("getNumberOfPasses"); gnetSet = c.getClass().getMethod("setNumberOfPasses", int.class);
-            gnetSteps = (Integer) gnetGet.invoke(c); gnetConfig = c;
-        } catch (Throwable t) { System.out.println("[Orbit] HUD parts count as one for Gnetum: " + t); }
-    }
-    private static void cachedRender(Object context, int part) {
+    private static void cachedRender(Object context) {
         if (!cached || editing || failed || !ready || context == null) return;
-        if (part == 0) split();
-        if (part == 0 && Boolean.getBoolean("orbit.bench")) { cachedCalls++; long n = System.currentTimeMillis(); if (n - cachedLog > 5000) { System.out.println("[Orbit] cached HUD redraws/s " + cachedCalls * 1000 / Math.max(1, n - cachedLog)); cachedCalls = 0; cachedLog = n; } }
+        if (Boolean.getBoolean("orbit.bench")) { cachedCalls++; long n = System.currentTimeMillis(); if (n - cachedLog > 5000) { System.out.println("[Orbit] cached HUD redraws/s " + cachedCalls * 1000 / Math.max(1, n - cachedLog)); cachedCalls = 0; cachedLog = n; } }
         try {
             boolean layer = intoLayer();
             if (layer) fxCachedAt = System.nanoTime();
-            for (int i = layer && part == 0 ? 0 : 4; i < 4; i++) Pets.screenFx(context, sW(context), sH(context), System.currentTimeMillis());   // the full glow: it was four layers deep before, when live drawing also ended up in this layer
+            for (int i = layer ? 0 : 4; i < 4; i++) Pets.screenFx(context, sW(context), sH(context), System.currentTimeMillis());   // the full glow: it was four layers deep before, when live drawing also ended up in this layer
             boolean hudOn = Boolean.parseBoolean(cfg.getProperty("hud.enabled", "true")) && !cfg.isEmpty() && !Pets.wheelOpen();   // the emote wheel gets a clean screen
             if (!hudOn) return;
             Object player = fPlayer.get(client);
@@ -488,7 +440,7 @@ public final class Hud {
             Ui.frame(ctx);
             matrixHandles();
             W = sW(ctx); H = sH(ctx);
-            modules(player, part);
+            modules(player);
             if (prevCtx != null) { ctx = prevCtx; }
         } catch (Throwable t) {
             cached = false;   // fall back to drawing every frame
@@ -496,15 +448,12 @@ public final class Hud {
             t.printStackTrace(System.out);
         }
     }
-    /** Those of this part; -1: all. */
-    private static void modules(Object player, int part) throws Exception {
+    private static void modules(Object player) throws Exception {
             boolean aiOn = Ai.isOn();
             for (String id : aiOn && !editing ? withGlass() : enabled()) {
                 if (!editing && !aiOn && GLASS.contains(id)) continue;   // the Glass panels are the AI's HUD: only while it plays (F8)
                 if (aiOn && !editing && (id.equals("effects") || id.equals("net") || id.equals("ping"))) continue;   // Glass covers these then
-                long[] t = part < 0 ? null : took.get(id);
-                if (part >= 0 && (t == null ? 0 : t[1]) != part) continue;   // not sorted in yet (just switched on): the first
-                long m0 = Cost.start(), p0 = System.nanoTime();
+                long m0 = Cost.start();
                 switch (id) {
                     case "keystrokes" -> keystrokes(id);
                     case "armor" -> armor(id, player);
@@ -536,7 +485,6 @@ public final class Hud {
                     case "minimap" -> { if (!cached || editing) minimap(id, player); }   // live, like the markers
                     default -> textModule(id, player);
                 }
-                if (t != null) t[0] += (System.nanoTime() - p0 - t[0]) / 16;
                 Cost.end(id, m0);
             }
     }
@@ -626,7 +574,7 @@ public final class Hud {
                 if (isOn("waypoints")) Waypoints.hud(ctx, W, H, player);
                 if (isOn("lyrics") && s("lyrics", "style", "world").equals("world")) LyricWorld.draw(ctx, W, H, player);   // hangs in the world: live like the markers
                 if (isOn("minimap")) { long m0 = Cost.start(); minimap("minimap", player); Cost.end("minimap", m0); }   // turns with you every frame: never cached
-            } else if (hudOn) modules(player, -1);
+            } else if (hudOn) modules(player);
             if (hudOn) try { profileTick(player); } catch (Throwable ignored) {}
             if (botInv) try { botInventory(player); } catch (Throwable t) { botInv = false; System.out.println("[Orbit] bot inventory off: " + t); }
             if (ai != null) {
