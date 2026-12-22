@@ -228,16 +228,16 @@ public final class ClipsScreen {
         float x = X1 + Win.PAD, cy = Y1 + Win.HEAD + 14, r = X2 - Win.PAD;
         boolean rec = "recording".equals(state);
         String st = error != null ? "Orbit isn't open" : rec ? "Recording, " + mmss(buffered) + " kept" : "starting".equals(state) ? "Starting…" : "error".equals(state) ? "Can't record" + (detail.isEmpty() ? "" : ": " + detail) : !enabled ? "Recording is off" : "Waiting for the game";
-        r = option("Record", enabled, r, cy, "rec", dt); r = option("Clip won fights", autoWin, r, cy, "auto", dt);
+        r = option("Record", enabled, r, cy, "rec", dt); r = option(Win.cols < 3 ? "Won fights" : "Clip won fights", autoWin, r, cy, "auto", dt);
         String kn = HudEditor.keyName(key); float kw = Math.max(13, Ui.width(kn, 0.58f) + 9), kh = Win.hov("clipkey", over("key", null), dt);
         Ui.rrect(r - kw, cy - 5.5f, r, cy + 6.5f, 2.5f, 0xFF0C0D0F); Ui.rrect(r - kw, cy - 5.5f, r, cy + 5.5f, 2.5f, Win.mix(0xFF33353C, 0xFF484B54, kh)); Win.centre(kn, r - kw / 2, Win.mid(cy, 0.58f), 0xFFFFFFFF, 0.58f); hit(r - kw, cy - 7, r, cy + 7, "key", null); r -= kw + 5;
-        r -= Ui.width("Key", 0.6f); Ui.text("Key", r, Win.mid(cy, 0.6f), Win.QUIET, 0.6f); r -= 14;
+        if (Win.cols > 2) { r -= Ui.width("Key", 0.6f); Ui.text("Key", r, Win.mid(cy, 0.6f), Win.QUIET, 0.6f); r -= 14; }
         for (int s : new int[] { 60, 30 }) {
             String t = s == 60 ? "1 min" : "30 s"; float w = Ui.width(t, 0.6f) + 10, h = Win.hov("cliplen" + s, over("len", s), dt); boolean on = s == 60 ? seconds >= 60 : seconds == s;
             if (on) Ui.rrect(r - w, cy - 6, r, cy + 6, 3, Win.CHIP); Ui.text(t, r - w + 5, Win.mid(cy, 0.6f), on ? 0xFFFFFFFF : Win.mix(Win.QUIET, 0xFFFFFFFF, h), 0.6f); hit(r - w, cy - 7, r, cy + 7, "len", s); r -= w + 2;
         }
         Ui.rrect(x, cy - 2.2f, x + 4.4f, cy + 2.2f, 2.2f, rec ? 0xFF8FD6AA : 0xFF6B7180);
-        Ui.text(Modules.fit(st, r - x - 16, 0.62f), x + 9, Win.mid(cy, 0.62f), 0xFFFFFFFF, 0.62f);
+        if (r - x > 40) Ui.text(Modules.fit(st, r - x - 16, 0.62f), x + 9, Win.mid(cy, 0.62f), 0xFFFFFFFF, 0.62f);
     }
     private static float option(String t, boolean on, float r, float cy, String act, float dt) throws Exception {
         float w = Ui.width(t, 0.6f), h = Win.hov("clipo" + act, over(act, null), dt); sw(r - 18, cy - 5, on, act, dt);

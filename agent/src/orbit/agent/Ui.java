@@ -387,10 +387,10 @@ final class Ui {
         if (seen.size() > 2048) seen.clear();
         if (seen.merge(k, 1, Integer::sum) < 20) return null;
         seen.remove(k);
-        if (bakedPixels + px > 6_000_000) clearBaked();   // budget full: start over rather than refuse every new shape
         texInit();
         if (hSetArgb == null) hSetArgb = mh(setColor, void.class, Object.class, int.class, int.class, int.class);
         Spot at = spot(w, h);
+        if (at == null && bakedPixels + px > 6_000_000) dropOwn();   // budget full: start over rather than refuse every new shape
         Object im = at != null ? sheetImage : newImage.newInstance(w, h, false); int ox = at == null ? 0 : at.u, oy = at == null ? 0 : at.v;
         try {
             for (int y = 0; y < h; y++) {
@@ -414,14 +414,17 @@ final class Ui {
         bakedShapes.put(k, id);
         return id;
     }
-    private static void clearBaked() throws Exception {
-        if (!bakedShapes.isEmpty()) {
-            if (destroy == null) destroy = Class.forName("net.minecraft.class_1060", false, ctx.getClass().getClassLoader()).getMethod("method_4615", Class.forName("net.minecraft.class_2960", false, ctx.getClass().getClassLoader()));
-            Object tm = textureManager.invoke(mc());
-            for (Spot s : bakedShapes.values()) if (s.id != sheetId) destroy.invoke(tm, s.id);
-        }
-        if (sheetId != null) { shelfX = 6; shelfY = 0; shelfH = 4; circles.clear(); }   // the atlas starts over
-        bakedShapes.clear(); bakedPixels = 0; bakedScale = gs;
+    /** The shapes with a texture of their own go; the atlas stays, this frame's boxes still point into it. */
+    private static void dropOwn() throws Exception {
+        if (destroy == null) destroy = Class.forName("net.minecraft.class_1060", false, ctx.getClass().getClassLoader()).getMethod("method_4615", Class.forName("net.minecraft.class_2960", false, ctx.getClass().getClassLoader()));
+        Object tm = textureManager == null ? null : textureManager.invoke(mc());
+        for (var it = bakedShapes.values().iterator(); it.hasNext(); ) { Spot s = it.next(); if (s.id != sheetId) { it.remove(); if (tm != null) destroy.invoke(tm, s.id); } }
+        bakedPixels = 0;
+    }
+    private static void clearBaked() throws Exception {   // another GUI scale: everything has another size
+        dropOwn();
+        if (sheetId != null) { shelfX = 6; shelfY = 0; shelfH = 4; }
+        circles.clear(); bakedShapes.clear(); bakedScale = gs;
     }
 
     // HUD module panels, baked at GUI resolution (1 texel per GUI pixel; Hud scales modules with its own matrix):

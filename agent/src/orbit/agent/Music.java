@@ -98,20 +98,23 @@ final class Music {
     private static final Path LYRICS = DIR.resolve("lyrics.txt");
     private static long lyricStamp; private static double[] lt = {}; private static String[] ll = {}; private static String lyricTitle = "";
     private static long lyricCheckAt; private static String normFor = null, norm = "";
+    private record Song(String title, double[] at, String[] line) {}
+    private static volatile Song fresh;
+    private static synchronized void readLyrics() {
+        try {
+            long m = Files.getLastModifiedTime(LYRICS).toMillis();
+            if (m == lyricStamp) return;
+            List<String> rows = Files.readAllLines(LYRICS, StandardCharsets.UTF_8);
+            int n = Math.max(0, rows.size() - 1); double[] t2 = new double[n]; String[] l2 = new String[n];
+            for (int i = 0; i < n; i++) { String r = rows.get(i + 1); int tab = r.indexOf('\t'); t2[i] = tab > 0 ? Double.parseDouble(r.substring(0, tab)) : 0; l2[i] = tab > 0 ? r.substring(tab + 1) : ""; }
+            fresh = new Song(rows.isEmpty() ? "" : rows.get(0), t2, l2); lyricStamp = m;   // only a fully parsed file replaces the old one
+        } catch (Exception e) { lyricStamp = 0; }
+    }
     private static String lyric(double p) {
         long now = System.currentTimeMillis();
-        if (now - lyricCheckAt > 500) {   // the file is stat'ed twice a second, not every frame
-            lyricCheckAt = now;
-            try {
-                long m = Files.getLastModifiedTime(LYRICS).toMillis();
-                if (m != lyricStamp) {
-                    List<String> rows = Files.readAllLines(LYRICS, StandardCharsets.UTF_8);
-                    int n = Math.max(0, rows.size() - 1); double[] t2 = new double[n]; String[] l2 = new String[n];
-                    for (int i = 0; i < n; i++) { String r = rows.get(i + 1); int tab = r.indexOf('\t'); t2[i] = tab > 0 ? Double.parseDouble(r.substring(0, tab)) : 0; l2[i] = tab > 0 ? r.substring(tab + 1) : ""; }
-                    lyricTitle = rows.isEmpty() ? "" : rows.get(0); lt = t2; ll = l2; lyricStamp = m;   // only a fully parsed file replaces the old one
-                }
-            } catch (Exception e) { lyricStamp = 0; }
-        }
+        if (now - lyricCheckAt > 500) { lyricCheckAt = now; java.util.concurrent.CompletableFuture.runAsync(Music::readLyrics); }
+        Song s = fresh;
+        if (s != null) { fresh = null; lyricTitle = s.title; lt = s.at; ll = s.line; }   // swapped here, on the game's thread, all three at once
         if (normFor != title) { normFor = title; norm = title.replaceAll("\\s+", " "); }
         if (!lyricTitle.equals(norm)) return "";
         String cur = "";

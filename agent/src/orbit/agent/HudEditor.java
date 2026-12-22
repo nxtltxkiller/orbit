@@ -180,7 +180,7 @@ public final class HudEditor {
             Ui.rrect(x - 0.5f, y - 0.5f, x + w + 0.5f, y + 21.5f, 5.5f, 0x1FFFFFFF); Ui.rrect(x, y, x + w, y + 21, 5, Win.BODY);
             if (b == null) Ui.text(t, x + 9, Win.mid(y + 10.5f, 0.6f), Win.SOFT, 0.6f);
             else {
-                String n = name(hand), s = Math.round(b[4] * 100) + "%", k = "Scroll to resize, right-click for settings";
+                String n = name(hand), s = Math.round(b[4] * 100) + "%", k = Ui.width(n, 0.64f) + Ui.width(s, 0.6f) < tw - Ui.width("Scroll to resize, right-click for settings", 0.56f) - 12 ? "Scroll to resize, right-click for settings" : "Right-click for settings";
                 Ui.text(n, x + 9, Win.mid(y + 10.5f, 0.64f), 0xFFFFFFFF, 0.64f); Ui.text(s, x + 14 + Ui.width(n, 0.64f), Win.mid(y + 10.5f, 0.6f), Win.QUIET, 0.6f);
                 Ui.text(k, x + 9 + tw - Ui.width(k, 0.56f), Win.mid(y + 10.5f, 0.56f), Win.QUIET, 0.56f);
             }

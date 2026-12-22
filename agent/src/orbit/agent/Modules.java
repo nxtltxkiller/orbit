@@ -787,7 +787,7 @@ final class Modules {
         }
         if (!r.isEmpty()) { r.add(0, new Object[] { id.equals("keystrokes") ? "Keys" : "Options", "", "g" }); r.add(new Object[] { "Look", "", "g" }); }
         r.add(new Object[] { "Size", "scale", "n", 1f, 0.5f, 4f, 0.1f });
-        if (!NO_COLOR.contains(id)) r.add(new Object[] { "Text colour", "color", "c", "ffffff", new String[] { "ffffff", "f2e3bd", "9fdcc0", "a9c8f5", "d0bdf0", "f0c3a8", "9aa0aa" }, new String[] { "White", "Sand", "Mint", "Sky", "Lilac", "Peach", "Grey" }, 0f });
+        if (!NO_COLOR.contains(id)) r.add(new Object[] { "Text colour", "color", "c", id.equals("jr") ? "" : "ffffff", new String[] { "ffffff", "f2e3bd", "9fdcc0", "a9c8f5", "d0bdf0", "f0c3a8", "9aa0aa" }, new String[] { "White", "Sand", "Mint", "Sky", "Lilac", "Peach", "Grey" }, 0f });
         if (!NO_BG.contains(id)) r.add(bare(id) ? new Object[] { "Background", "bg", "c", "", new String[] { "", "4d0c0d10", "6f000000", "e60c0d10" }, new String[] { "None", "Lighter", "Normal", "Darker" }, 0f }
                 : new Object[] { "Background", "bg", "c", "", new String[] { "", "e60c0d10", "4d0c0d10", "00000000" }, new String[] { "Normal", "Darker", "Lighter", "None" }, 0f });
         r.add(new Object[] { "Text shadow", "shadow", "b", true, 0f, 0f, 0f });

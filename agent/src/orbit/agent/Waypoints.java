@@ -1629,6 +1629,10 @@ public final class Waypoints {
         hit(x, y, x + w, y + h, act, ref);
         return w;
     }
+    private static void tool(float[] at, float x1, float x2, String label, String act, Object ref, boolean primary) throws Exception {
+        if (at[0] > x1 && at[0] + Ui.width(label, 0.62f) + 14 > x2) { at[0] = x1; at[1] += 17; }
+        at[0] += btn(at[0], at[1], label, act, ref, primary) + 5;
+    }
     private static boolean matches(Wp w) {
         String q = search.toString().trim().toLowerCase(Locale.ROOT);
         return q.isEmpty() || w.name.toLowerCase(Locale.ROOT).contains(q) || w.group.toLowerCase(Locale.ROOT).contains(q) || placeName(w.place).toLowerCase(Locale.ROOT).contains(q);
@@ -1666,15 +1670,16 @@ public final class Waypoints {
             if (tw + 30 < sx - x0) Ui.text(fit(sub, sx - x0 - tw - 10, 0.56f), x0 + tw, Win.mid(Y1 + 13.4f, 0.56f), Win.QUIET, 0.56f);
         }
         // toolbar
-        float ty = Y1 + 28, bx = x1;
-        bx += btn(bx, ty, x2 - x1 < 260 && vg != null ? "+ New" : "+ New waypoint", "new", null, true) + 5;
+        float[] at = { x1, Y1 + 28 };   // where the next button goes: a second row when the first is full
+        tool(at, x1, x2, "+ New waypoint", "new", null, true);
         int nm = marksHere(here);
-        if (nm > 0) bx += btn(bx, ty, "Save " + nm + " marked block" + (nm == 1 ? "" : "s"), "savemarks", null, false) + 5;
+        if (nm > 0) tool(at, x1, x2, "Save " + nm + " marked block" + (nm == 1 ? "" : "s"), "savemarks", null, false);
         if (vg != null) {
-            bx += btn(bx, ty, vg.hidden ? "Show group" : "Hide group", "geye", vg, false) + 5;
-            if (renamingGroup == null) bx += btn(bx, ty, "Rename", "grename", null, false) + 5;
-            if (!GENERAL.equals(vg.name)) bx += btn(bx, ty, System.currentTimeMillis() - grpDelArmed < 3000 ? x2 - bx < 80 ? "Sure?" : "Click again to delete" : x2 - bx < 70 ? "Delete" : "Delete group", "gdelete", null, false) + 5;
+            tool(at, x1, x2, vg.hidden ? "Show group" : "Hide group", "geye", vg, false);
+            if (renamingGroup == null) tool(at, x1, x2, "Rename", "grename", null, false);
+            if (!GENERAL.equals(vg.name)) tool(at, x1, x2, System.currentTimeMillis() - grpDelArmed < 3000 ? "Click again to delete" : "Delete group", "gdelete", null, false);
         }
+        float bx = at[0], ty = at[1];
         int unlocked = unlockedHere(here);
         if (unlocked > 0 && view != V_GROUP) {
             String pl = System.currentTimeMillis() - purgeBtnArmed < 3000 ? "Delete " + unlocked + "? Click again" : "Delete unlocked";

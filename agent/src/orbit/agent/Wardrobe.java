@@ -315,7 +315,7 @@ public final class Wardrobe {
         float sy2 = y2 - oh, w = x2 - x1, h = sy2 - y1, cx = (x1 + x2) / 2;
         float bt = y1 + 22, bh = sy2 - bt;   // the model's box: under the Wearing label (the model draws over anything in its box)
         int[] cos = Pets.myCos();
-        boolean hats = tab == 1; float span = hats ? 1.3f : cos[5] != 0 || tab == 2 ? Math.min(3.6f, 2.6f + cos[6] / 100f * 0.8f) : petHere() ? 2.7f : 1.9f;   // wings: room for most of their tips; big wings may clip at the edge rather than shrink the player to a speck
+        boolean hats = upClose() || tab == 1 && Booth.ON; float span = hats ? 1.3f : cos[5] != 0 || tab == 2 ? Math.min(3.6f, 2.6f + cos[6] / 100f * 0.8f) : petHere() ? 2.7f : 1.9f;   // wings: room for most of their tips; big wings may clip at the edge rather than shrink the player to a speck
         int size = (int) Math.max(18, Math.min(bh / (hats ? 1.7f : 2.6f), w / span)); focus = hats ? 0.86f : 0.6f;   // hats: up close
         float feet = (bt + sy2) / 2 + size * 1.08f;   // the model is centred at 60% of its height (see model())
         Ui.rrect(x1, y1, x2, sy2, 5, 0xFF1D1E23, 0xFF141519);
@@ -408,7 +408,7 @@ public final class Wardrobe {
 
     private static int wornTab = -1; static Object shownState; private static float focus = 0.6f;
     /** In the preview your pet is only there where you pick one. */
-    static boolean upClose() { return tab == 1 && !Booth.ON; }   // hats: no auras and hand flames, their light is made of squares
+    static boolean upClose() { return tab == 1 && query.isEmpty() && !Booth.ON; }   // hats: no auras and hand flames, their light is made of squares
     static boolean petHere() { return Booth.ON || tab == 0 || tab == 9 || !query.isEmpty(); }
     private static void model(Object ctx, int px, int py, int pw, int ph, int size, float delta) throws Exception {
         boolean idle = Double.isNaN(dragStart) && System.currentTimeMillis() - lastTouch > 4000 && lastTouch < Long.MAX_VALUE / 4;
